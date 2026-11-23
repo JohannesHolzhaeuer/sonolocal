@@ -22,12 +22,50 @@ At runtime the tool uses system-specific binaries and builds:
   with a variety of models listed together with their estimated execution
   time and RAM usage.
 
+## Usage
+
+```bash
+transcribe doctor              # check the environment and set up missing tools
+transcribe doctor --check      # only check, download/build nothing
+transcribe doctor --dry-run    # show what would be downloaded/built, stop
+```
+
+`doctor` detects the system (OS, CPU, RAM, GPUs), picks a runtime backend
+(`--backend auto|cuda|vulkan|cpu`, default: auto-detect), verifies whether
+[whisper.cpp](https://github.com/ggerganov/whisper.cpp) and
+[llama.cpp](https://github.com/ggerganov/llama.cpp) are installed, and
+downloads the matching prebuilt binary (or builds from source when upstream
+ships none for the OS/arch/backend — this needs `git`, `cmake` and a C
+compiler) into the base directory:
+
+* `--dir DIR` — explicit base directory; otherwise on first run the tool
+  offers `%APPDATA%\transcribe` (Windows) or `~/.local/share/transcribe`
+  (POSIX), the current directory, or a custom path.
+* `--yes` — skip the confirmation prompt (also required when stdin is not a
+  terminal; the doctor never blocks on a prompt).
+
+Layout in the base directory:
+
+```
+<base>/
+├── environment.json       # doctor state (backend, tool versions/paths)
+└── tools/
+    ├── whisper/           # whisper.cpp binaries (+ DLLs) + manifest.json
+    └── llama/             # llama.cpp binaries (+ DLLs) + manifest.json
+```
+
+Files needed to *build* anything go to the temp area
+(`%TEMP%\transcribe` / `/tmp/transcribe`), never into the base directory.
+At the end, the doctor recommends a whisper and a llama model for the
+machine (by RAM tier and GPU VRAM) and prints the full model catalog with
+estimated runtime and RAM usage.
+
 ## Status
 
-In progress — the repository is freshly set up. The first implementation step
-is the requirement check and provisioning ("doctor"): detect the system,
-verify what is installed, and download/build the missing tools. Transcription
-and summarization come after.
+In progress. The **doctor** (requirement check and provisioning) is
+implemented: `transcribe doctor` detects the system, picks the backend,
+checks/downloads/builds whisper.cpp and llama.cpp, and recommends models.
+Transcription and summarization come in the next steps.
 
 ## Development
 

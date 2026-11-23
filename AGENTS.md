@@ -23,10 +23,10 @@ Distribution & self-provisioning design:
   for < 32 GB RAM) and offers a variety of models with estimated execution
   time and RAM usage.
 
-**First implementation step (current scope):** only the requirement check and
-provisioning ("doctor") — detect the system, verify what is installed, and
-download/build the missing tools. Everything else (using the tools) comes in
-later steps.
+**First implementation step:** the requirement check and provisioning
+("doctor", `transcribe doctor`) — detect the system, verify what is
+installed, and download/build the missing tools, then recommend models.
+Everything else (using the tools) comes in later steps.
 
 ## Repository layout
 
@@ -41,7 +41,15 @@ later steps.
 ├── src/transcribe/                # the CLI package
 │   ├── __init__.py                # exposes __version__
 │   ├── version.py                 # runtime version mirror (release-please-managed)
-│   └── cli.py                     # argparse entry point (skeleton: --version only)
+│   ├── cli.py                     # argparse entry point (--version, doctor subcommand)
+│   └── doctor/                    # requirement check + provisioning ("doctor")
+│       ├── doctor.py              # run_doctor flow, prompts, exit codes
+│       ├── system_info.py         # OS/CPU/RAM/GPU detection
+│       ├── backends.py            # cuda/vulkan/cpu backend selection
+│       ├── tools.py               # ToolSpec (whisper/llama) + prebuilt asset matching
+│       ├── provisioner.py         # check / download / build from source
+│       ├── state.py               # environment.json (atomic writes)
+│       └── models.py              # model catalog + per-system recommendations
 ├── tests/                         # pytest suite (imports the package from src/)
 └── .github/                       # workflows, release-please, dependabot
 ```
