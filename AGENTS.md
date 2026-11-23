@@ -41,8 +41,8 @@ Everything else (using the tools) comes in later steps.
 ├── src/transcribe/                # the CLI package
 │   ├── __init__.py                # exposes __version__
 │   ├── version.py                 # runtime version mirror (release-please-managed)
-│   ├── cli.py                     # argparse entry point (--version, doctor subcommand)
-│   └── doctor/                    # requirement check + provisioning ("doctor")
+│   ├── cli.py                     # argparse entry point (--version, doctor + plaud subcommands)
+│   ├── doctor/                    # requirement check + provisioning ("doctor")
 │       ├── doctor.py              # run_doctor flow, prompts, exit codes
 │       ├── system_info.py         # OS/CPU/RAM/GPU detection
 │       ├── backends.py            # cuda/vulkan/cpu backend selection
@@ -50,6 +50,9 @@ Everything else (using the tools) comes in later steps.
 │       ├── provisioner.py         # check / download / build from source
 │       ├── state.py               # environment.json (atomic writes)
 │       └── models.py              # model catalog + per-system recommendations
+│   └── plaud/                     # Plaud Note access via the external plaude CLI
+│       ├── client.py              # plaude invocations, JSON parsing, exit-code mapping
+│       └── plaud.py               # `transcribe plaud list` flow (table/JSON output)
 ├── tests/                         # pytest suite (imports the package from src/)
 └── .github/                       # workflows, release-please, dependabot
 ```

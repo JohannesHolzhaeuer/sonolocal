@@ -60,12 +60,31 @@ At the end, the doctor recommends a whisper and a llama model for the
 machine (by RAM tier and GPU VRAM) and prints the full model catalog with
 estimated runtime and RAM usage.
 
+### Plaud Note recordings
+
+```bash
+transcribe plaud list                          # list the device's recordings (Bluetooth)
+transcribe plaud list --backend usb --mount DIR  # complete listing via USB mass storage
+transcribe plaud list --json                   # machine-readable output
+```
+
+The recorder is reached through the external
+[plaude](https://github.com/Sumatoshi-tech/plaude-cli) CLI — over Bluetooth
+Low Energy (default) or USB, **fully offline**: no Plaud cloud, no phone
+app. `plaude` is user-provisioned (Rust toolchain; Linux with BlueZ for the
+BLE backend); after a one-time `plaude auth bootstrap` (or
+`plaude auth set-token <32-hex>`), `transcribe plaud list` connects to the
+device and lists the recordings stored on it. Over BLE only *unsynced*
+recordings are reported; use `--backend usb` for the complete listing.
+
 ## Status
 
-In progress. The **doctor** (requirement check and provisioning) is
-implemented: `transcribe doctor` detects the system, picks the backend,
-checks/downloads/builds whisper.cpp and llama.cpp, and recommends models.
-Transcription and summarization come in the next steps.
+In progress. The **doctor** (requirement check and provisioning) and the
+**Plaud Note integration** are implemented: `transcribe doctor` detects the
+system, picks the backend, checks/downloads/builds whisper.cpp and llama.cpp,
+and recommends models; `transcribe plaud list` connects to a Plaud Note via
+the plaude CLI and lists its recordings. Downloading and transcribing the
+recordings come in the next steps.
 
 ## Development
 

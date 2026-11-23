@@ -5,6 +5,9 @@ Subcommands:
 * ``doctor`` - check the local environment and download/build the missing
   tools (whisper.cpp, llama.cpp). See the module docstring of
   :mod:`transcribe.doctor.doctor`.
+* ``plaud`` - work with a Plaud Note voice recorder through the plaude CLI
+  (``plaud list`` lists the recordings stored on the device). See the
+  module docstring of :mod:`transcribe.plaud.plaud`.
 
 Transcription and summarization subcommands are added in later steps.
 """
@@ -15,8 +18,10 @@ import argparse
 import sys
 
 from transcribe import __version__
-from transcribe.doctor.backends import BACKENDS
+from transcribe.doctor.backends import BACKENDS as DOCTOR_BACKENDS
 from transcribe.doctor.doctor import DoctorArgs, DoctorError, run_doctor
+from transcribe.plaud.client import BACKENDS as PLAUD_BACKENDS
+from transcribe.plaud.plaud import PlaudListArgs, run_plaud_list
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -49,7 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument(
         "--backend",
-        choices=("auto", *BACKENDS),
+        choices=("auto", *DOCTOR_BACKENDS),
         default="auto",
         help="runtime backend to provision (default: auto-detect)",
     )
@@ -68,12 +73,56 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="do not ask for confirmation before downloading",
     )
+
+    plaud = sub.add_parser(
+        "plaud",
+        help="work with a Plaud Note voice recorder (via the plaude CLI)",
+        description=(
+            "Talk to a Plaud Note voice recorder through the plaude CLI "
+            "(Bluetooth Low Energy or USB). The device is offline; nothing "
+            "goes through the Plaud cloud or a phone."
+        ),
+    )
+    plaud_sub = plaud.add_subparsers(dest="plaud_command", metavar="command")
+    plaud_list = plaud_sub.add_parser(
+        "list",
+        help="list the recordings stored on the device",
+    )
+    plaud_list.add_argument(
+        "--backend",
+        choices=PLAUD_BACKENDS,
+        default="ble",
+        help="transport to the device (default: ble)",
+    )
+    plaud_list.add_argument(
+        "--mount",
+        default=None,
+        metavar="DIR",
+        help="USB mount point of the device (required with --backend usb)",
+    )
+    plaud_list.add_argument(
+        "--json",
+        dest="plaud_json",
+        action="store_true",
+        help="print the recordings as JSON",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "plaud":
+        if getattr(args, "plaud_command", None) != "list":
+            # `transcribe plaud` without a subcommand: print its help (exit 0)
+            parser.parse_args(["plaud", "--help"])
+        return run_plaud_list(
+            PlaudListArgs(
+                backend=args.backend,
+                mount=args.mount,
+                as_json=args.plaud_json,
+            )
+        )
     if args.command != "doctor":
         parser.print_help()
         return 0
