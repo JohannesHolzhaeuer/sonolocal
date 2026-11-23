@@ -11,7 +11,7 @@ verifies the sync in CI. Do not hand-edit the value.
 
 from __future__ import annotations
 
-__version__ = "0.1.0"  # x-release-please-version
+__version__ = "0.2.0"  # x-release-please-version
 
 #: ``(major, minor, patch)`` tuple for programmatic comparison.
 VERSION_TUPLE: tuple[int, int, int] = tuple(int(part) for part in __version__.split("."))  # type: ignore[assignment]
