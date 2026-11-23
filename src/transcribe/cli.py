@@ -6,8 +6,9 @@ Subcommands:
   tools (whisper.cpp, llama.cpp). See the module docstring of
   :mod:`transcribe.doctor.doctor`.
 * ``plaud`` - work with a Plaud Note voice recorder through the plaude CLI
-  (``plaud list`` lists the recordings stored on the device). See the
-  module docstring of :mod:`transcribe.plaud.plaud`.
+  (``plaud list`` lists the recordings on the device, ``plaud download``
+  lets the user pick which recordings to download). See the module
+  docstring of :mod:`transcribe.plaud.plaud`.
 
 Transcription and summarization subcommands are added in later steps.
 """
@@ -21,7 +22,12 @@ from transcribe import __version__
 from transcribe.doctor.backends import BACKENDS as DOCTOR_BACKENDS
 from transcribe.doctor.doctor import DoctorArgs, DoctorError, run_doctor
 from transcribe.plaud.client import BACKENDS as PLAUD_BACKENDS
-from transcribe.plaud.plaud import PlaudListArgs, run_plaud_list
+from transcribe.plaud.plaud import (
+    PlaudDownloadArgs,
+    PlaudListArgs,
+    run_plaud_download,
+    run_plaud_list,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -106,6 +112,34 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the recordings as JSON",
     )
+    plaud_download = plaud_sub.add_parser(
+        "download",
+        help="choose which recordings to download from the device",
+    )
+    plaud_download.add_argument(
+        "--backend",
+        choices=PLAUD_BACKENDS,
+        default="ble",
+        help="transport to the device (default: ble)",
+    )
+    plaud_download.add_argument(
+        "--mount",
+        default=None,
+        metavar="DIR",
+        help="USB mount point of the device (required with --backend usb)",
+    )
+    plaud_download.add_argument(
+        "--dir",
+        default=None,
+        metavar="DIR",
+        help="directory to save the recordings into (default: first-run prompt, "
+        "then a 'transcribe' subfolder of the Documents folder)",
+    )
+    plaud_download.add_argument(
+        "--yes",
+        action="store_true",
+        help="download all not-yet-downloaded recordings without asking",
+    )
     return parser
 
 
@@ -113,15 +147,28 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "plaud":
-        if getattr(args, "plaud_command", None) != "list":
+        plaud_command = getattr(args, "plaud_command", None)
+        if plaud_command not in ("list", "download"):
             # `transcribe plaud` without a subcommand: print its help (exit 0)
             parser.parse_args(["plaud", "--help"])
-        return run_plaud_list(
-            PlaudListArgs(
+        if plaud_command == "list":
+            return run_plaud_list(
+                PlaudListArgs(
+                    backend=args.backend,
+                    mount=args.mount,
+                    as_json=args.plaud_json,
+                )
+            )
+        # Like the doctor: never block on a prompt without a tty stdin.
+        plaud_input_fn = input if sys.stdin.isatty() else None
+        return run_plaud_download(
+            PlaudDownloadArgs(
                 backend=args.backend,
                 mount=args.mount,
-                as_json=args.plaud_json,
-            )
+                dir=args.dir,
+                yes=args.yes,
+            ),
+            input_fn=plaud_input_fn,
         )
     if args.command != "doctor":
         parser.print_help()
