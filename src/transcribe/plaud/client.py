@@ -19,6 +19,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 #: ``plaude`` exit codes (see the plaude-cli user guide, "Exit Codes").
 EXIT_OK = 0
@@ -180,6 +181,12 @@ def find_plaud() -> str | None:
     return shutil.which("plaude")
 
 
+def is_downloaded(rec_dir: str | Path, rec_id: str) -> bool:
+    """True when at least one file of the recording is in the directory."""
+    base = Path(rec_dir)
+    return (base / f"{rec_id}.wav").is_file() or (base / f"{rec_id}.asr").is_file()
+
+
 def default_runner(cmd: Sequence[str], timeout: float = 120.0) -> tuple[int, str, str]:
     """Run one plaude command; expected failures are reported, never raised."""
     try:
@@ -189,6 +196,24 @@ def default_runner(cmd: Sequence[str], timeout: float = 120.0) -> tuple[int, str
     return proc.returncode, proc.stdout, proc.stderr
 
 
+#: One streaming plaude invocation: stdout/stderr go to the console
+#: (so plaude's progress bar is visible), the return code comes back.
+StreamRunner = Callable[[Sequence[str]], int]
+
+
+def default_stream_runner(cmd: Sequence[str]) -> int:
+    """Run one plaude command with inherited stdio.
+
+    Used for downloads: BLE transfers run at ~500 B/s, so a 1 MB recording
+    takes ~30 minutes and the user needs to see plaude's progress bar.
+    """
+    try:
+        proc = subprocess.run(cmd)
+    except (OSError, subprocess.SubprocessError):
+        return 1
+    return proc.returncode
+
+
 class PlaudClient:
     """Runs ``plaude`` commands; the runner is injectable for offline tests."""
 
@@ -196,6 +221,7 @@ class PlaudClient:
         self,
         plaude: str | None = None,
         runner: Runner | None = None,
+        stream_runner: StreamRunner | None = None,
         timeout: float = 120.0,
     ) -> None:
         self.plaud = plaude or find_plaud()
@@ -203,6 +229,7 @@ class PlaudClient:
             raise PlaudError("the plaude CLI is not installed", hint=_INSTALL_HINT)
         self._timeout = timeout
         self._runner = runner or (lambda cmd: default_runner(cmd, self._timeout))
+        self._stream_runner = stream_runner or default_stream_runner
 
     def list_recordings(self, backend: str = "ble", mount: str | None = None) -> list[Recording]:
         """List the recordings on the device.
@@ -222,3 +249,28 @@ class PlaudClient:
         if returncode != EXIT_OK:
             raise describe_failure(returncode, stderr)
         return parse_recordings(stdout)
+
+    def download_recording(
+        self,
+        rec_id: str,
+        dest_dir: str | Path,
+        backend: str = "ble",
+        mount: str | None = None,
+    ) -> None:
+        """Download one recording (``<id>.wav`` + ``<id>.asr``) into ``dest_dir``.
+
+        plaude creates the directory if needed, shows its own progress bar
+        (inherited stdio), and decodes the Opus payload to a playable WAV.
+        Raises :class:`PlaudError` on failure.
+        """
+        if backend not in BACKENDS:
+            raise PlaudError(
+                f"unknown plaude backend {backend!r}; expected one of {', '.join(BACKENDS)}"
+            )
+        cmd = [self.plaud, "--backend", backend]
+        if mount:
+            cmd += ["--mount", str(mount)]
+        cmd += ["files", "pull-one", str(rec_id), "-o", str(dest_dir)]
+        returncode = self._stream_runner(cmd)
+        if returncode != EXIT_OK:
+            raise describe_failure(returncode, "")

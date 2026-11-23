@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
 from transcribe.plaud import client as plaud_client
+from transcribe.plaud import plaud as plaud_flow
 from transcribe.plaud.client import (
     PlaudClient,
     PlaudError,
@@ -21,9 +23,19 @@ from transcribe.plaud.client import (
     find_plaud,
     format_bytes,
     format_duration,
+    is_downloaded,
     parse_recordings,
 )
-from transcribe.plaud.plaud import PlaudListArgs, format_recording, run_plaud_list
+from transcribe.plaud.plaud import (
+    PlaudDownloadArgs,
+    PlaudListArgs,
+    format_recording,
+    format_selection_row,
+    parse_selection,
+    resolve_recordings_dir,
+    run_plaud_download,
+    run_plaud_list,
+)
 
 # -- fixtures -----------------------------------------------------------------
 
@@ -68,16 +80,40 @@ def make_client(payload: str = SAMPLE_JSON, rc: int = 0, stderr: str = "") -> Pl
 
 
 class FakeClient:
-    def __init__(self, recordings: list[Recording] | None = None, error: Exception | None = None):
+    def __init__(
+        self,
+        recordings: list[Recording] | None = None,
+        error: Exception | None = None,
+        download_error: Exception | None = None,
+        downloads: dict[str, bool] | None = None,
+    ):
         self.calls: list[tuple[str, str | None]] = []
         self.recordings = recordings or []
         self.error = error
+        self.download_error = download_error
+        # id -> exception to raise on that download (or True for success)
+        self.downloads = downloads or {}
+        self.downloaded: list[str] = []
 
     def list_recordings(self, backend: str = "ble", mount: str | None = None):
         self.calls.append((backend, mount))
         if self.error:
             raise self.error
         return self.recordings
+
+    def download_recording(
+        self,
+        rec_id: str,
+        dest_dir,
+        backend: str = "ble",
+        mount: str | None = None,
+    ):
+        self.downloaded.append(rec_id)
+        outcome = self.downloads.get(rec_id, True)
+        if outcome is not True:
+            raise outcome
+        if self.download_error is not None:
+            raise self.download_error
 
 
 # -- find / default runner ------------------------------------------------------
@@ -386,3 +422,450 @@ def test_run_plaud_list_mount_requires_usb() -> None:
     )
     assert rc == 2
     assert "--mount is only used with --backend usb" in "\n".join(lines)
+
+
+# -- is_downloaded / default_stream_runner ----------------------------------------
+
+
+def test_is_downloaded(tmp_path) -> None:
+    assert is_downloaded(tmp_path, "123") is False
+    (tmp_path / "123.asr").write_bytes(b"o")
+    assert is_downloaded(tmp_path, "123") is True
+    (tmp_path / "123.asr").unlink()
+    (tmp_path / "123.wav").write_bytes(b"w")
+    assert is_downloaded(str(tmp_path), "123") is True  # str path works too
+
+
+def test_default_stream_runner() -> None:
+    assert plaud_client.default_stream_runner([sys.executable, "-c", "pass"]) == 0
+    assert (
+        plaud_client.default_stream_runner([sys.executable, "-c", "import sys; sys.exit(3)"]) == 3
+    )
+    assert plaud_client.default_stream_runner(["transcribe-definitely-not-a-real-binary"]) == 1
+
+
+# -- download_recording (PlaudClient) ---------------------------------------------
+
+
+def test_download_recording_builds_command() -> None:
+    seen: list[list[str]] = []
+
+    def stream(cmd):
+        seen.append(list(cmd))
+        return 0
+
+    client = PlaudClient(plaude="/opt/plaude", stream_runner=stream)
+    client.download_recording("123", "/tmp/recs")
+    assert seen[0] == [
+        "/opt/plaude",
+        "--backend",
+        "ble",
+        "files",
+        "pull-one",
+        "123",
+        "-o",
+        "/tmp/recs",
+    ]
+    client.download_recording("123", "/tmp/recs", backend="usb", mount="/mnt/p")
+    assert seen[1] == [
+        "/opt/plaude",
+        "--backend",
+        "usb",
+        "--mount",
+        "/mnt/p",
+        "files",
+        "pull-one",
+        "123",
+        "-o",
+        "/tmp/recs",
+    ]
+
+
+def test_download_recording_unknown_backend() -> None:
+    client = PlaudClient(plaude="plaude", stream_runner=lambda cmd: 0)
+    with pytest.raises(PlaudError, match="unknown plaude backend"):
+        client.download_recording("123", "/tmp/recs", backend="modem")
+
+
+def test_download_recording_maps_error_codes() -> None:
+    client = PlaudClient(plaude="plaude", stream_runner=lambda cmd: 69)
+    with pytest.raises(PlaudError, match="unreachable"):
+        client.download_recording("123", "/tmp/recs")
+    client = PlaudClient(plaude="plaude", stream_runner=lambda cmd: 77)
+    with pytest.raises(PlaudError, match="auth token"):
+        client.download_recording("123", "/tmp/recs")
+
+
+def test_download_recording_default_stream_runner(tmp_path) -> None:
+    # no stream_runner injected: the real one runs the command; the python
+    # interpreter rejects plaude's arguments and exits non-zero
+    client = PlaudClient(plaude=sys.executable)
+    with pytest.raises(PlaudError, match="exit code"):
+        client.download_recording("123", tmp_path)
+
+
+# -- parse_selection ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "d", "DEFAULT", ",, ", " ,"])
+def test_parse_selection_default(raw: str) -> None:
+    assert parse_selection(raw, 3) is None
+
+
+@pytest.mark.parametrize("raw", ["a", "all", "ALL"])
+def test_parse_selection_all(raw: str) -> None:
+    assert parse_selection(raw, 3) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("1", [1]),
+        ("1,3", [1, 3]),
+        ("1 3", [1, 3]),
+        ("3, 1", [1, 3]),
+        ("1,1,2", [1, 2]),
+        ("2  4", [2, 4]),
+    ],
+)
+def test_parse_selection_numbers(raw: str, expected: list[int]) -> None:
+    assert parse_selection(raw, 5) == expected
+
+
+@pytest.mark.parametrize("raw", ["0", "6", "-1", "x", "1,x", "1.5"])
+def test_parse_selection_invalid(raw: str) -> None:
+    with pytest.raises(ValueError):
+        parse_selection(raw, 5)
+
+
+# -- resolve_recordings_dir -------------------------------------------------------------
+
+
+def test_resolve_recordings_dir_explicit() -> None:
+    directory, persist = resolve_recordings_dir("/custom/dir")
+    assert directory == Path("/custom/dir")
+    assert persist is False
+
+
+def test_resolve_recordings_dir_saved_state() -> None:
+    directory, persist = resolve_recordings_dir(None, state={"recordings_dir": "/saved"})
+    assert directory == Path("/saved")
+    assert persist is False
+    # a non-string recordings_dir is ignored (falls back to the default path)
+    assert resolve_recordings_dir(None, state={"recordings_dir": 5}) == (
+        plaud_flow.default_recordings_dir(),
+        True,
+    )
+
+
+def test_resolve_recordings_dir_non_interactive_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(plaud_flow, "load_state", lambda *a, **kw: None)
+    assert resolve_recordings_dir(None, input_fn=None) == (
+        plaud_flow.default_recordings_dir(),
+        True,
+    )
+
+
+def test_resolve_recordings_dir_prompts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plaud_flow, "load_state", lambda *a, **kw: None)
+    default = plaud_flow.default_recordings_dir()
+    lines: list[str] = []
+    assert resolve_recordings_dir(None, print_fn=lines.append, input_fn=lambda p: "") == (
+        default,
+        True,
+    )
+    assert resolve_recordings_dir(None, print_fn=lines.append, input_fn=lambda p: "/custom") == (
+        Path("/custom"),
+        True,
+    )
+    assert any("First run" in line for line in lines)
+
+    def eof_input(prompt: str) -> str:
+        raise EOFError
+
+    assert resolve_recordings_dir(None, print_fn=lines.append, input_fn=eof_input) == (
+        default,
+        True,
+    )
+    assert any("No interactive input" in line for line in lines)
+
+
+# -- format_selection_row ----------------------------------------------------------------
+
+
+def test_format_selection_row() -> None:
+    row = format_selection_row(3, recording(), downloaded=False)
+    assert row.startswith(" 3  1775583902")
+    assert "[downloaded]" not in row
+    marked = format_selection_row(3, recording(), downloaded=True)
+    assert marked.endswith("[downloaded]")
+
+
+# -- run_plaud_download -------------------------------------------------------------------
+
+
+def _dl_args(tmp_path, **kwargs) -> PlaudDownloadArgs:
+    kwargs.setdefault("dir", str(tmp_path / "recs"))
+    return PlaudDownloadArgs(**kwargs)
+
+
+def _three() -> list[Recording]:
+    return [
+        recording(id="100"),
+        recording(id="200", t=1775589180, asr=ASR_64S),
+        recording(id="300", t=1775589501),
+    ]
+
+
+def test_run_plaud_download_invalid_backend() -> None:
+    lines: list[str] = []
+    assert (
+        run_plaud_download(
+            PlaudDownloadArgs(backend="modem"), print_fn=lines.append, client=FakeClient()
+        )
+        == 2
+    )
+    assert "unknown backend" in "\n".join(lines)
+
+
+def test_run_plaud_download_mount_requires_usb() -> None:
+    lines: list[str] = []
+    assert (
+        run_plaud_download(
+            PlaudDownloadArgs(backend="ble", mount="/mnt/p"),
+            print_fn=lines.append,
+            client=FakeClient(),
+        )
+        == 2
+    )
+    assert "--mount is only used with --backend usb" in "\n".join(lines)
+
+
+def test_run_plaud_download_not_installed(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(plaud_client, "find_plaud", lambda: None)
+    lines: list[str] = []
+    rc = run_plaud_download(_dl_args(tmp_path), print_fn=lines.append, client=None)
+    assert rc == 2
+    assert "error: the plaude CLI is not installed" in "\n".join(lines)
+    assert "hint:" in "\n".join(lines)
+
+
+def test_run_plaud_download_list_error(tmp_path) -> None:
+    fake = FakeClient(error=PlaudError("the Plaud Note is unreachable", hint="is it on?"))
+    lines: list[str] = []
+    assert run_plaud_download(_dl_args(tmp_path), print_fn=lines.append, client=fake) == 1
+    text = "\n".join(lines)
+    assert "error: the Plaud Note is unreachable" in text
+    assert "hint: is it on?" in text
+
+
+def test_run_plaud_download_empty_listing(tmp_path) -> None:
+    lines: list[str] = []
+    assert run_plaud_download(_dl_args(tmp_path), print_fn=lines.append, client=FakeClient()) == 0
+    assert "No recordings on the device." in "\n".join(lines)
+    assert "only unsynced recordings" in "\n".join(lines)
+
+
+def test_run_plaud_download_enter_selects_pending(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    rec_dir = tmp_path / "recs"
+    rec_dir.mkdir(parents=True)
+    (rec_dir / "200.wav").write_bytes(b"w")  # recording 200 is done already
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=lambda p: ""
+    )
+    text = "\n".join(lines)
+    assert rc == 0
+    assert fake.downloaded == ["100", "300"]
+    assert "Recordings will be saved to" in text and str(rec_dir) in text
+    assert "[downloaded]" in text  # 200 is marked in the table
+    assert "Saved 2 recording(s) to" in text
+
+
+def test_run_plaud_download_selection_numbers(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=lambda p: "2,3"
+    )
+    assert rc == 0
+    assert fake.downloaded == ["200", "300"]
+
+
+def test_run_plaud_download_selection_all_including_done(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    (tmp_path / "recs").mkdir(parents=True)
+    (tmp_path / "recs" / "100.asr").write_bytes(b"o")
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=lambda p: "all"
+    )
+    text = "\n".join(lines)
+    assert rc == 0
+    assert fake.downloaded == ["200", "300"]
+    assert "100 already downloaded; skipping" in text
+
+
+def test_run_plaud_download_invalid_selection_loops(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    answers = iter(["banana", "0", "1"])
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=lambda p: next(answers)
+    )
+    text = "\n".join(lines)
+    assert rc == 0
+    assert fake.downloaded == ["100"]
+    assert text.count("Invalid selection") == 2
+
+
+def test_run_plaud_download_selection_eof(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+
+    def eof_input(prompt: str) -> str:
+        raise EOFError
+
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=eof_input
+    )
+    assert rc == 0
+    assert fake.downloaded == ["100", "200", "300"]
+    assert "No interactive input" in "\n".join(lines)
+
+
+def test_run_plaud_download_yes_skips_prompt(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+
+    def no_prompt(prompt: str) -> str:
+        raise AssertionError("must not prompt with --yes")
+
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path, yes=True), print_fn=lines.append, client=fake, input_fn=no_prompt
+    )
+    assert rc == 0
+    assert fake.downloaded == ["100", "200", "300"]
+
+
+def test_run_plaud_download_non_interactive(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    lines: list[str] = []
+    rc = run_plaud_download(_dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=None)
+    assert rc == 0
+    assert fake.downloaded == ["100", "200", "300"]
+    assert "Which recordings" not in "\n".join(lines)
+
+
+def test_run_plaud_download_all_already_done(tmp_path) -> None:
+    fake = FakeClient(recordings=_three())
+    rec_dir = tmp_path / "recs"
+    rec_dir.mkdir(parents=True)
+    for rec in _three():
+        (rec_dir / f"{rec.id}.wav").write_bytes(b"w")
+
+    def no_prompt(prompt: str) -> str:
+        raise AssertionError("must not prompt when nothing is pending")
+
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=no_prompt
+    )
+    text = "\n".join(lines)
+    assert rc == 0
+    assert fake.downloaded == []
+    assert text.count("[downloaded]") == 3
+    assert "Nothing to download." in text
+
+
+def test_run_plaud_download_failure_continues_and_exits_1(tmp_path) -> None:
+    fake = FakeClient(
+        recordings=_three(),
+        downloads={"200": PlaudError("the Plaud Note is unreachable", hint="is it on?")},
+    )
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path), print_fn=lines.append, client=fake, input_fn=lambda p: ""
+    )
+    text = "\n".join(lines)
+    assert rc == 1
+    assert fake.downloaded == ["100", "200", "300"]  # 200 was attempted
+    assert "error: the Plaud Note is unreachable" in text
+    assert "hint: is it on?" in text
+    assert "1 download(s) failed" in text
+
+
+def test_run_plaud_download_mkdir_error(tmp_path) -> None:
+    blocker = tmp_path / "afile"
+    blocker.write_text("x")
+    lines: list[str] = []
+    rc = run_plaud_download(
+        _dl_args(tmp_path, dir=str(blocker / "recs")), print_fn=lines.append, client=FakeClient()
+    )
+    assert rc == 2
+    assert "cannot create recordings directory" in "\n".join(lines)
+
+
+def test_run_plaud_download_first_run_prompt_persists_default(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved: dict = {}
+    monkeypatch.setattr(plaud_flow, "load_state", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        plaud_flow, "default_recordings_dir", lambda: tmp_path / "Docs" / "transcribe"
+    )
+    monkeypatch.setattr(plaud_flow, "save_state", lambda d, **kw: saved.update(dir=d) or {})
+    fake = FakeClient(recordings=_three())
+    lines: list[str] = []
+    rc = run_plaud_download(
+        PlaudDownloadArgs(), print_fn=lines.append, client=fake, input_fn=lambda p: ""
+    )
+    assert rc == 0
+    assert saved == {"dir": tmp_path / "Docs" / "transcribe"}
+    assert "First run" in "\n".join(lines)
+    assert fake.downloaded == ["100", "200", "300"]
+
+
+def test_run_plaud_download_first_run_custom_dir(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: dict = {}
+    monkeypatch.setattr(plaud_flow, "load_state", lambda *a, **kw: None)
+    monkeypatch.setattr(plaud_flow, "save_state", lambda d, **kw: saved.update(dir=d) or {})
+    custom = tmp_path / "custom" / "recordings"
+    fake = FakeClient(recordings=_three())
+    answers = iter([str(custom), ""])  # directory prompt, then selection prompt
+    rc = run_plaud_download(
+        PlaudDownloadArgs(),
+        print_fn=lambda *a: None,
+        client=fake,
+        input_fn=lambda p: next(answers),
+    )
+    assert rc == 0
+    assert saved == {"dir": custom}
+    assert custom.is_dir()  # the directory was created
+
+
+def test_run_plaud_download_saved_state_is_used(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved_dir = tmp_path / "saved"
+    saved_dir.mkdir(parents=True)
+    (saved_dir / "100.wav").write_bytes(b"w")
+    monkeypatch.setattr(
+        plaud_flow, "load_state", lambda *a, **kw: {"recordings_dir": str(saved_dir)}
+    )
+
+    def no_save(*args, **kwargs):
+        raise AssertionError("must not re-save an existing choice")
+
+    monkeypatch.setattr(plaud_flow, "save_state", no_save)
+    fake = FakeClient(recordings=_three())
+    lines: list[str] = []
+    rc = run_plaud_download(
+        PlaudDownloadArgs(), print_fn=lines.append, client=fake, input_fn=lambda p: ""
+    )
+    text = "\n".join(lines)
+    assert rc == 0
+    assert str(saved_dir) in text
+    assert "First run" not in text  # the directory prompt is skipped
+    assert fake.downloaded == ["200", "300"]  # 100 is already there

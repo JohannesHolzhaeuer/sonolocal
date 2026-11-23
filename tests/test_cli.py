@@ -94,8 +94,64 @@ def test_plaud_defaults_to_ble(monkeypatch: pytest.MonkeyPatch) -> None:
     assert seen["args"].as_json is False
 
 
+def test_plaud_download_wires_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict = {}
+
+    def fake_run_plaud_download(args, print_fn=print, input_fn=None) -> int:
+        seen["args"] = args
+        seen["input_fn"] = input_fn
+        return 3
+
+    monkeypatch.setattr(cli, "run_plaud_download", fake_run_plaud_download)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+    code = cli.main(
+        [
+            "plaud",
+            "download",
+            "--backend",
+            "usb",
+            "--mount",
+            "/mnt/plaud",
+            "--dir",
+            "/tmp/recs",
+            "--yes",
+        ]
+    )
+    assert code == 3
+    args = seen["args"]
+    assert isinstance(args, cli.PlaudDownloadArgs)
+    assert args.backend == "usb"
+    assert args.mount == "/mnt/plaud"
+    assert args.dir == "/tmp/recs"
+    assert args.yes is True
+    # non-tty stdin never prompts
+    assert seen["input_fn"] is None
+
+
+def test_plaud_download_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict = {}
+
+    def fake_run_plaud_download(args, print_fn=print, input_fn=None) -> int:
+        seen["args"] = args
+        seen["input_fn"] = input_fn
+        return 0
+
+    monkeypatch.setattr(cli, "run_plaud_download", fake_run_plaud_download)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    assert cli.main(["plaud", "download"]) == 0
+    args = seen["args"]
+    assert args.backend == "ble"
+    assert args.mount is None
+    assert args.dir is None
+    assert args.yes is False
+    # a tty stdin gets interactive input
+    assert seen["input_fn"] is input
+
+
 def test_plaud_without_subcommand_prints_help(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as excinfo:
         cli.main(["plaud"])
     assert excinfo.value.code == 0
-    assert "list" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "list" in out
+    assert "download" in out

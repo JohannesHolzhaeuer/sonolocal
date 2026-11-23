@@ -63,9 +63,12 @@ estimated runtime and RAM usage.
 ### Plaud Note recordings
 
 ```bash
-transcribe plaud list                          # list the device's recordings (Bluetooth)
+transcribe plaud list                            # list the device's recordings (Bluetooth)
 transcribe plaud list --backend usb --mount DIR  # complete listing via USB mass storage
-transcribe plaud list --json                   # machine-readable output
+transcribe plaud list --json                     # machine-readable output
+transcribe plaud download                        # choose which recordings to download
+transcribe plaud download --yes                  # download everything new, no prompt
+transcribe plaud download --dir DIR              # save the recordings into DIR
 ```
 
 The recorder is reached through the external
@@ -77,14 +80,30 @@ BLE backend); after a one-time `plaude auth bootstrap` (or
 device and lists the recordings stored on it. Over BLE only *unsynced*
 recordings are reported; use `--backend usb` for the complete listing.
 
+`transcribe plaud download` shows the same table with row numbers and marks
+recordings that are already on disk as `[downloaded]`, then asks which ones
+to pull (numbers, `all`, or just <Enter> for everything not yet downloaded).
+Each recording is saved as `<id>.wav` (playable, 16-bit mono 16 kHz) plus an
+`<id>.asr` sidecar. On first run the tool asks where to save the recordings
+— default is a `transcribe` subfolder of the Documents folder — and
+remembers the choice in `plaud.json` next to the doctor's `environment.json`
+(`%APPDATA%\transcribe` / `~/.local/share/transcribe`). Already-downloaded
+recordings are skipped automatically; `--dir DIR` overrides the saved
+location for one invocation, and `--yes` selects all new recordings without
+prompting (also used automatically when stdin is not a terminal). BLE
+downloads are slow (~500 B/s); plaude's progress bar is shown while the
+transfer runs.
+
 ## Status
 
 In progress. The **doctor** (requirement check and provisioning) and the
 **Plaud Note integration** are implemented: `transcribe doctor` detects the
 system, picks the backend, checks/downloads/builds whisper.cpp and llama.cpp,
 and recommends models; `transcribe plaud list` connects to a Plaud Note via
-the plaude CLI and lists its recordings. Downloading and transcribing the
-recordings come in the next steps.
+the plaude CLI and lists its recordings; `transcribe plaud download` lets the
+user pick which recordings to download (already-downloaded ones are marked
+and skipped). Transcribing the downloaded recordings and summarizing them
+come in the next steps.
 
 ## Development
 
