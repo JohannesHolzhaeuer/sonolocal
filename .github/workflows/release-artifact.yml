@@ -1,0 +1,136 @@
+name: release-artifact
+
+# Builds the source archive and attaches it to a GitHub Release. Invoked by
+# `.github/workflows/release-please.yml` as a reusable workflow when a release
+# PR has bumped the version. Published releases are immutable, so this
+# workflow creates the release as a DRAFT (when it does not exist yet),
+# uploads the archive, and only then publishes it, so the asset is part of the
+# immutable snapshot.
+#
+# Placeholder artifact: until the tool is implemented, the release ships the
+# source archive (dist/transcribe-v<version>-source.zip) built by build.py.
+# Once the CLI exists, this workflow builds the PyInstaller transcribe.exe
+# (on windows-latest, per-platform backends as required) and uploads that
+# instead; the draft/publish/label-swap machinery stays unchanged.
+
+on:
+  workflow_call:
+    inputs:
+      tag_name:
+        description: Release tag to attach the source archive to
+        required: true
+        type: string
+      sha:
+        description: Commit SHA to build (falls back to the tag when empty)
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish the draft release after uploading the archive
+        required: false
+        default: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Draft release tag to attach the source archive to
+        required: true
+        type: string
+      sha:
+        description: Commit SHA to build (optional; defaults to the tag)
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish the draft release after uploading the archive
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+  # The last step finds the release PR from the tag's commit
+  # (/commits/{sha}/pulls -> pull-requests:read) and swaps its labels
+  # (pull-requests:write). write implies read, so one line covers both;
+  # issues:write would only cover *issue* labels, not PR labels.
+  pull-requests: write
+
+jobs:
+  build-and-upload:
+    name: Build + attach source archive
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha || inputs.tag_name }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Sync runtime version module
+        run: |
+          python build/sync_version.py --check || python build/sync_version.py
+
+      - name: Build source archive
+        run: python build.py
+
+      - name: Ensure draft release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag_name }}
+          TARGET_SHA: ${{ inputs.sha }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            draft=$(gh release view "$TAG_NAME" --json isDraft --jq '.isDraft')
+            if [ "$draft" != "true" ]; then
+              echo "::error::Release $TAG_NAME is already published; cannot attach assets."
+              exit 1
+            fi
+          else
+            target="$TARGET_SHA"
+            if [ -z "$target" ]; then
+              target="$TAG_NAME"
+            fi
+            gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
+          fi
+
+      - name: Upload source archive to draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          gh release upload "$TAG_NAME" dist/transcribe-v*-source.zip --clobber
+
+      - name: Publish release
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          gh release edit "$TAG_NAME" --draft=false
+
+      - name: Mark the release pull request as tagged
+        # release-please swaps the release PR's `autorelease: pending` label
+        # for `autorelease: tagged` while creating the release itself, and it
+        # refuses to open the NEXT release PR while a merged one is still
+        # pending - that release would be skipped. This workflow creates the
+        # release instead of release-please (`skip-github-release: true`), so
+        # it owns the swap. The release PR is the one whose merge commit the
+        # release tag points at.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ inputs.tag_name }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq '.object.sha')
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq '.[0].number')
+          if [ -z "$pr" ] || [ "$pr" = "null" ]; then
+            echo "No release PR for tag $TAG_NAME (manual run?); nothing to label."
+            exit 0
+          fi
+          # Both edits are idempotent (re-adding an existing label or removing
+          # a missing one is a no-op), so a retried run cannot fail here.
+          gh pr edit "$pr" --add-label "autorelease: tagged"
+          gh pr edit "$pr" --remove-label "autorelease: pending"
