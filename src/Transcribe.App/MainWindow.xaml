@@ -1,0 +1,31 @@
+<Window
+    x:Class="Transcribe.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="transcribe">
+    <Grid Padding="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border
+            Grid.Row="0"
+            Padding="24"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+            <ContentControl x:Name="PageHost" />
+        </Border>
+
+        <StackPanel
+            x:Name="NavBar"
+            Grid.Row="1"
+            Orientation="Horizontal"
+            HorizontalAlignment="Right"
+            Margin="0,16,0,0">
+            <TextBlock x:Name="StepText" Margin="0,0,16,0" VerticalAlignment="Center" />
+            <Button x:Name="BackButton" Content="Back" MinWidth="110" Margin="0,0,8,0" Click="OnBack" />
+            <Button x:Name="NextButton" Content="Next" MinWidth="110" Click="OnNext" />
+        </StackPanel>
+    </Grid>
+</Window>

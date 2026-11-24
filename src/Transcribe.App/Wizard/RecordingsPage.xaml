@@ -1,0 +1,26 @@
+<wz:WizardPage
+        x:Class="Transcribe.App.Wizard.RecordingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wz="using:Transcribe.App.Wizard">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Recordings" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.85">
+            Plaud Note recordings are downloaded into this folder (one
+            &lt;id&gt;.wav + &lt;id&gt;.asr per recording). The choice is remembered;
+            you can change it later by re-running the wizard.
+        </TextBlock>
+
+        <StackPanel Spacing="8">
+            <TextBlock Text="Recordings directory" />
+            <TextBox x:Name="DirBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnDirChanged" />
+        </StackPanel>
+
+        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="6">
+                <TextBlock Text="plaude CLI (Plaud Note access)" FontWeight="SemiBold" />
+                <TextBlock x:Name="PlaudText" TextWrapping="Wrap" FontSize="13" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</wz:WizardPage>

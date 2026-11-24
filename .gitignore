@@ -1,19 +1,17 @@
-# Build output: only what build.py produces into dist/
+# .NET build output
+bin/
+obj/
+*.user
+
+# MSIX packaging output (published by `dotnet publish -p:PublishAppxPackage`)
+src/Transcribe.App/AppPackages/
+
+# Local build output directory
 dist/
 
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.eggs/
-.pytest_cache/
-.ruff_cache/
-.mypy_cache/
-.coverage
-coverage.xml
-htmlcov/
-.venv/
-venv/
+# Coverage report (coverlet, written to the repo root by CI and local runs)
+coverage.cobertura.xml
+TestResults/
 
 # Node (commitlint tooling)
 node_modules/
@@ -22,7 +20,5 @@ node_modules/
 .DS_Store
 Thumbs.db
 
-# Local tooling
+# IDE
 .vs/
-*.pyproj.user
-obj/

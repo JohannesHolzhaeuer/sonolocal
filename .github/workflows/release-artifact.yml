@@ -1,23 +1,23 @@
 name: release-artifact
 
-# Builds the source archive and attaches it to a GitHub Release. Invoked by
+# Builds the MSIX and attaches it to a GitHub Release. Invoked by
 # `.github/workflows/release-please.yml` as a reusable workflow when a release
 # PR has bumped the version. Published releases are immutable, so this
 # workflow creates the release as a DRAFT (when it does not exist yet),
-# uploads the archive, and only then publishes it, so the asset is part of the
+# uploads the MSIX, and only then publishes it, so the asset is part of the
 # immutable snapshot.
 #
-# Placeholder artifact: until the tool is implemented, the release ships the
-# source archive (dist/transcribe-v<version>-source.zip) built by build.py.
-# Once the CLI exists, this workflow builds the PyInstaller transcribe.exe
-# (on windows-latest, per-platform backends as required) and uploads that
-# instead; the draft/publish/label-swap machinery stays unchanged.
+# The artifact is the packaged WinUI 3 app:
+# `Transcribe.App_<version>.0_x64.msix` (plus the bundled WindowsAppRuntime
+# dependency MSIXes under Dependencies/, which end users install via the
+# Add-AppDevPackage script when sideloading). Built on windows-latest because
+# the MSIX packaging tooling is Windows-only.
 
 on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the source archive to
+        description: Release tag to attach the MSIX to
         required: true
         type: string
       sha:
@@ -26,14 +26,14 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the archive
+        description: Publish the draft release after uploading the MSIX
         required: false
         default: true
         type: boolean
   workflow_dispatch:
     inputs:
       tag_name:
-        description: Draft release tag to attach the source archive to
+        description: Draft release tag to attach the MSIX to
         required: true
         type: string
       sha:
@@ -42,7 +42,7 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the archive
+        description: Publish the draft release after uploading the MSIX
         required: false
         default: true
         type: boolean
@@ -57,27 +57,43 @@ permissions:
 
 jobs:
   build-and-upload:
-    name: Build + attach source archive
-    runs-on: ubuntu-latest
+    name: Build + attach MSIX
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha || inputs.tag_name }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
         with:
-          python-version: "3.11"
+          dotnet-version: 11.0.x
 
-      - name: Sync runtime version module
+      - name: Build MSIX
+        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
+
+      # VALIDATE the artifact before attaching it: exactly one app MSIX (the
+      # bundled WindowsAppRuntime dependency MSIXes do not count) and its
+      # name carries the release version.
+      - name: Validate MSIX artifact
+        shell: pwsh
         run: |
-          python build/sync_version.py --check || python build/sync_version.py
+          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+          $msix = Get-ChildItem -Recurse src/Transcribe.App/AppPackages -Filter *.msix |
+            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
+          if ($msix.Count -ne 1) {
+            throw "expected exactly one app MSIX, found $($msix.Count)"
+          }
+          if ($msix[0].Name -ne "Transcribe.App_${ver}.0_x64.msix") {
+            throw "unexpected MSIX name: $($msix[0].Name) (expected Transcribe.App_${ver}.0_x64.msix)"
+          }
+          Write-Output "MSIX validation OK: $($msix[0].Name)"
 
-      - name: Build source archive
-        run: python build.py
-
+      # Git Bash: these steps predate the move to windows-latest and use bash
+      # constructs (the GitHub CLI is on the runner's PATH in both shells).
       - name: Ensure draft release exists
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
@@ -97,15 +113,22 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      - name: Upload source archive to draft release
+      # Upload exactly the validated app MSIX (the bundled WindowsAppRuntime
+      # dependency MSIXes under Dependencies/ are not release assets).
+      - name: Upload MSIX to draft release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
-          gh release upload "$TAG_NAME" dist/transcribe-v*-source.zip --clobber
+          $msix = Get-ChildItem -Recurse src/Transcribe.App/AppPackages -Filter *.msix |
+            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
+          if ($msix.Count -ne 1) { throw "expected exactly one app MSIX, found $($msix.Count)" }
+          gh release upload $env:TAG_NAME $msix.FullName --clobber
 
       - name: Publish release
         if: ${{ inputs.publish }}
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
@@ -120,6 +143,7 @@ jobs:
         # release instead of release-please (`skip-github-release: true`), so
         # it owns the swap. The release PR is the one whose merge commit the
         # release tag points at.
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}

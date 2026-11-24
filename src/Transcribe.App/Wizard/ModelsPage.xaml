@@ -1,0 +1,19 @@
+<wz:WizardPage
+        x:Class="Transcribe.App.Wizard.ModelsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wz="using:Transcribe.App.Wizard">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Model recommendations" FontSize="24" FontWeight="SemiBold" />
+        <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="8">
+                <TextBlock x:Name="WhisperText" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LlamaText" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="ReasonText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
+            </StackPanel>
+        </Border>
+        <ScrollViewer Height="220" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="CatalogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+        </ScrollViewer>
+    </StackPanel>
+</wz:WizardPage>
