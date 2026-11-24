@@ -9,6 +9,10 @@ src/Transcribe.App/AppPackages/
 # Local build output directory
 dist/
 
+# Self-contained publish output (`dotnet publish ... -o publish`; also the
+# release-artifact.yml build directory)
+publish/
+
 # Coverage report (coverlet, written to the repo root by CI and local runs)
 coverage.cobertura.xml
 TestResults/

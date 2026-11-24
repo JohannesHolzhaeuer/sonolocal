@@ -144,8 +144,11 @@ Test-suite conventions (keep them when adding tests):
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;
   `release-please.yml` detects the new version and `release-artifact.yml`
-  builds the MSIX, creates a **draft** release, uploads it, and then
-  publishes it (releases are immutable, so assets cannot be added later).
+  builds the self-contained release zip (`transcribe-<version>-windows-x64.zip`,
+  an unpackaged exe — MSIX sideloading requires a trusted certificate),
+  creates a **draft** release, uploads it, and then publishes it (releases
+  are immutable, so assets cannot be added later). The MSIX is still built
+  and uploaded as a workflow artifact by `ci.yml`.
 
 ## When adding a feature
 

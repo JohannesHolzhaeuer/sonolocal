@@ -10,8 +10,10 @@ transcription and summarization run fully offline.
 
 ## Distribution & self-provisioning
 
-`transcribe` ships as a packaged **MSIX** (Windows App SDK, x64). On first
-start it detects the system and checks whether all needed tools are available,
+`transcribe` ships as a **self-contained Windows x64 zip** (Windows App SDK,
+unpackaged): extract it and run `Transcribe.App.exe` — no installation and no
+certificate required. On first start it detects the system and checks whether
+all needed tools are available,
 downloading or building whatever is missing (Whisper with GPU support, a Llama
 runtime, ...). Runtime tools and models live in `%APPDATA%\transcribe`; files
 needed to *build* anything go to `%TEMP%\transcribe` only.
@@ -63,8 +65,10 @@ Low Energy (default) or USB, **fully offline**: no Plaud cloud, no phone app.
 
 In progress. The **setup wizard** (requirement check and provisioning — the
 GUI equivalent of the old `transcribe doctor` — plus the Plaud Note
-recordings setup) is implemented and ships as a packaged MSIX. Actually
-transcribing the recordings and summarizing them comes in the next steps.
+recordings setup) is implemented and ships as a self-contained zip (see the
+[releases](https://github.com/JohannesHolzhaeuer/transcribe-local/releases)).
+Actually transcribing the recordings and summarizing them comes in the next
+steps.
 
 ## Development
 
@@ -76,4 +80,5 @@ repository tour.
 dotnet build Transcribe.slnx                                                        # builds Core, App (x64), tests
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj                # Core test suite
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true   # MSIX
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish   # self-contained exe (the release artifact)
 ```

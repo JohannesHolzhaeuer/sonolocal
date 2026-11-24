@@ -12,9 +12,10 @@ name: release-please
 #   * release-please does NOT create the GitHub release itself. The
 #     "Detect version to publish" step notices when a release PR has just
 #     bumped the version and calls release-artifact.yml. That workflow
-#     creates a DRAFT release, builds and uploads the MSIX, and only then
-#     publishes it. This ordering is required because published releases are
-#     immutable and reject later asset uploads. It also means release-please
+#     creates a DRAFT release, builds and uploads the self-contained release
+#     zip (see release-artifact.yml for why it is an unpackaged exe rather
+#     than the MSIX), and only then publishes it. This ordering is required
+#     because published releases are immutable and reject later asset uploads. It also means release-please
 #     never sees its own release, so release-artifact.yml has to swap the
 #     merged release PR's "autorelease: pending" label for "autorelease:
 #     tagged" itself: release-please refuses to open the next release PR
@@ -28,8 +29,8 @@ name: release-please
 # Optional: when the `holzhaeuer-release` GitHub App is configured (repository
 # variable HOLZHAEUER_RELEASE_APP_ID and secret
 # HOLZHAEUER_RELEASE_PRIVATE_KEY), its token is used instead. This is not
-# required for attaching the MSIX, but makes release-please's own events
-# start other workflows.
+# required for attaching the release zip, but makes release-please's own
+# events start other workflows.
 #
 # Single place the version lives for release-please: `Directory.Build.props`.
 # The appxmanifest Identity Version is managed by the same release PR (three-
@@ -107,7 +108,7 @@ jobs:
           fi
 
   release-artifact:
-    name: Build + attach MSIX
+    name: Build + attach release zip
     needs: release-please
     if: needs.release-please.outputs.create_release == 'true'
     uses: ./.github/workflows/release-artifact.yml
