@@ -136,6 +136,10 @@ Test-suite conventions (keep them when adding tests):
   artifact-name validation (the MSIX must be
   `Transcribe.App_<version>.0_x64.msix`), and the MSIX is uploaded as a
   workflow artifact from PRs.
+- release-please runs in **manifest mode** and reads all settings from
+  `release-please-config.json` (`packages` at `.`). Never pass the action a
+  `release-type` input: with that input set the action ignores the config
+  file entirely (no `bump-minor-pre-major`, no `extra-files`).
 - Merging the release-please PR into `main` bumps
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;

@@ -1,8 +1,10 @@
 name: release-please
 
 # Release automation:
-#   * googleapis/release-please-action (release-type: simple) opens and
-#     maintains a release PR on every releasable merge into main: it bumps
+#   * googleapis/release-please-action opens and maintains a release PR on
+#     every releasable merge into main (release type `simple` is configured in
+#     release-please-config.json, not as an action input — see the note on the
+#     action step): it bumps
 #     the `<Version>` in Directory.Build.props and the appxmanifest Identity
 #     Version (via the `extra-files` xml entries in
 #     release-please-config.json), and regenerates CHANGELOG.md from
@@ -74,11 +76,15 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
 
+      # Do NOT pass the action a `release-type` input: when that input is set,
+      # the action builds its entire config from the inputs and ignores
+      # release-please-config.json, so the per-package settings there
+      # (bump-minor-pre-major, extra-files, changelog-sections) silently never
+      # apply. The release type is configured in the config file instead.
       - uses: googleapis/release-please-action@v5
         id: release
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
-          release-type: simple
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
