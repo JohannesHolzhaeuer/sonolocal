@@ -79,16 +79,23 @@ summarization of recordings come in later steps.
    (the `SyncAppxVersion` inline task in `Transcribe.App.csproj`); the
    checked-in appxmanifest value is a placeholder. The CI "version files in
    sync" pre-flight enforces this.
-5. **`dist/` and `AppPackages/` are build output only.** Gitignored, never
-   committed; `src/Transcribe.App/AppPackages/` is produced by
-   `dotnet publish -p:PublishAppxPackage=true`.
+5. **`dist/` is the single build output directory.** All build/publish
+   output of every project goes to `dist/` (flat, identical for Debug and
+   Release, incl. the MSIX under `dist/AppPackages/`), and all intermediate
+   (obj) files go to `%TEMP%\transcribe-build` — both configured in
+   `Directory.Build.props`. The test project is the one exception and
+   builds to `dist/tests/`: coverlet scans the test output directory for
+   the assemblies to report on, so a shared directory would pull an
+   unrelated `Transcribe.App.dll` into the coverage report (0% module,
+   breaking the 100% line threshold). Gitignored, never committed.
 
 ## How to build
 
 ```bash
 dotnet build Transcribe.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
+# → dist/Transcribe.App.exe (same location for Debug and Release)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
-# → src/Transcribe.App/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
+# → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
 ```
 
 ## How to test
@@ -181,6 +188,6 @@ Test-suite conventions (keep them when adding tests):
   exe. Verifying the UI without a screenshot: query the window's UI
   Automation tree (PrintWindow renders WinUI 3 client areas black).
 * MSIX packaging: `dotnet build` does NOT produce the MSIX; you need
-  `dotnet publish -p:PublishAppxPackage=true` (output in
-  `src/Transcribe.App/AppPackages/`, incl. the bundled WindowsAppRuntime
-  dependency MSIXes under `Dependencies/`).
+  `dotnet publish -p:PublishAppxPackage=true` (output in `dist/AppPackages/`,
+  incl. the bundled WindowsAppRuntime dependency MSIXes under
+  `Dependencies/`).

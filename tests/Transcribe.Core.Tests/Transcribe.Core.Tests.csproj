@@ -5,6 +5,12 @@
     <RootNamespace>Transcribe.Core.Tests</RootNamespace>
     <!-- Test method names use the Name_Scenario convention -->
     <NoWarn>$(NoWarn);CA1707</NoWarn>
+    <!-- The test assembly must not share its output directory with the app:
+         coverlet scans the test output directory for the assemblies to
+         report on, so a Transcribe.App.dll left in the shared dist/ (by a
+         solution build) would appear as a 0%-covered module and break the
+         100% line-coverage threshold. -->
+    <OutputPath>$(DistDir)tests\</OutputPath>
   </PropertyGroup>
 
   <ItemGroup>

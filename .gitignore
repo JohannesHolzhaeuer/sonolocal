@@ -3,10 +3,8 @@ bin/
 obj/
 *.user
 
-# MSIX packaging output (published by `dotnet publish -p:PublishAppxPackage`)
-src/Transcribe.App/AppPackages/
-
-# Local build output directory
+# All build output (build, publish, and the MSIX under dist/AppPackages);
+# intermediate (obj) files go to %TEMP%\transcribe-build (outside the repo)
 dist/
 
 # Self-contained publish output (`dotnet publish ... -o publish`; also the
