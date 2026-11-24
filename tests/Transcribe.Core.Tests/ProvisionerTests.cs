@@ -20,18 +20,6 @@ public class ProvisionerTests
 
     private static Func<string, Task<string>> FakeFetch(string json) => _ => Task.FromResult(json);
 
-    private sealed class PathScope : IDisposable
-    {
-        private readonly string _original;
-        public PathScope(string prepend)
-        {
-            _original = Environment.GetEnvironmentVariable("PATH")!;
-            Environment.SetEnvironmentVariable("PATH", prepend + Path.PathSeparator + _original);
-        }
-
-        public void Dispose() => Environment.SetEnvironmentVariable("PATH", _original);
-    }
-
     // -- checks ---------------------------------------------------------------
 
     [Fact]
@@ -254,14 +242,16 @@ public class ProvisionerTests
         Assert.Equal("45.8 MB", plan.Hint);
     }
 
-    [Fact]
-    public async Task PlanAsync_BuildFromSourceWhenNoPrebuilt()
+    [Theory]
+    [InlineData("cuda", "downloads a portable build toolchain (compiler, CMake, Ninja) and builds the source")]
+    [InlineData("vulkan", "downloads a portable build toolchain (compiler, CMake, Ninja, Vulkan SDK parts) and builds the source")]
+    public async Task PlanAsync_BuildFromSourceWhenNoPrebuilt(string backend, string hint)
     {
         using var dir = new TempDir();
         var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(CudaReleaseJson));
-        var plan = await provisioner.PlanAsync(Tools.Whisper, "cuda", "linux", "riscv64");
+        var plan = await provisioner.PlanAsync(Tools.Whisper, backend, "linux", "riscv64");
         Assert.Equal("build from source", plan!.Action);
-        Assert.Contains("git + cmake", plan.Hint);
+        Assert.Equal(hint, plan.Hint);
     }
 
     // -- provisioning: prebuilt ---------------------------------------------------
@@ -341,7 +331,7 @@ public class ProvisionerTests
         Assert.False(status.Ok);
         Assert.Contains("binary whisper-cli/main not found", status.Detail);
         // the failure is mirrored into the milestone log (the wizard shows it)
-        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ") && m.Contains("binary whisper-cli/main not found"));
+        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ", StringComparison.Ordinal) && m.Contains("binary whisper-cli/main not found"));
     }
 
     [Fact]
@@ -360,42 +350,80 @@ public class ProvisionerTests
 
     // -- provisioning: source build -------------------------------------------------
 
-    private static (Provisioner Provisioner, List<string[]> Calls, string BinDir) SourceSetup(
-        string baseDir, string buildArea, Action<string>? milestone = null)
+    /// <summary>Records runner calls; emulates cmake configure/build producing a <c>bin/</c> output.</summary>
+    private sealed class CMakeCalls
     {
-        var calls = new List<string[]>();
-        var runner = (SystemDetector.Runner)(cmd =>
+        public sealed record Call(string[] Command, IDictionary<string, string>? Environment);
+
+        public List<Call> Items { get; } = [];
+
+        public CMakeCalls(bool produceBinary = true)
         {
-            calls.Add(cmd);
-            if (cmd[0] == "git")
+            ProduceBinary = produceBinary;
+        }
+
+        public bool ProduceBinary { get; }
+
+        public (int, string) Run(string[] command, IDictionary<string, string>? environment)
+        {
+            Items.Add(new Call(command, environment));
+            if (command.Length >= 2 && command[1] == "-S")
             {
-                Directory.CreateDirectory(cmd[^1]); // clone target
+                Directory.CreateDirectory(command[4]); // -B build
                 return (0, "ok");
             }
 
-            if (cmd[1] == "-S")
-            {
-                Directory.CreateDirectory(cmd[4]); // -B build
-                return (0, "ok");
-            }
-
-            // cmake --build <build> --config Release -j
-            var build = cmd[2];
-            var bin = Path.Combine(build, "bin");
+            // cmake --build <build> -j
+            var bin = Path.Combine(command[2], "bin");
             Directory.CreateDirectory(Path.Combine(bin, "lib"));
-            File.WriteAllText(Path.Combine(bin, "main.exe"), "binary");
-            File.WriteAllText(Path.Combine(bin, "main.pdb"), "symbols");
-            File.WriteAllText(Path.Combine(bin, "lib", "ggml.dll"), "dll");
+            if (ProduceBinary)
+            {
+                File.WriteAllText(Path.Combine(bin, "main.exe"), "binary");
+                File.WriteAllText(Path.Combine(bin, "main.pdb"), "symbols");
+                File.WriteAllText(Path.Combine(bin, "lib", "ggml.dll"), "dll");
+            }
+            else
+            {
+                File.WriteAllText(Path.Combine(bin, "something.dll"), "dll");
+            }
+
             return (0, "ok");
-        });
-        var provisioner = new Provisioner(
-            baseDir,
-            buildArea: buildArea,
-            fetchJson: FakeFetch(NoAssetReleaseJson()),
-            runner: runner,
-            milestone: milestone);
-        return (provisioner, calls, Path.Combine(buildArea, "llama.cpp", "build", "bin"));
+        }
     }
+
+    /// <summary>A toolchain standing in for the self-provisioned one.</summary>
+    private static ToolchainResult FakeToolchain(string area, VulkanToolchain? vulkan = null, params string[] runtimeDlls)
+    {
+        var cmake = Path.Combine(area, "cmake.exe");
+        File.WriteAllBytes(cmake, [0x00]);
+        var gccDir = Path.Combine(area, "gcc");
+        Directory.CreateDirectory(gccDir);
+        var ninjaDir = Path.Combine(area, "ninja");
+        Directory.CreateDirectory(ninjaDir);
+        var dlls = runtimeDlls
+            .Select(name => Path.Combine(area, name))
+            .ToList();
+        foreach (var dll in dlls)
+        {
+            File.WriteAllBytes(dll, [0x00]);
+        }
+
+        return new ToolchainResult(
+            cmake, gccDir, ninjaDir, dlls, vulkan,
+            new Dictionary<string, string>
+            {
+                ["PATH"] = string.Join(Path.PathSeparator, gccDir, ninjaDir),
+            });
+    }
+
+    /// <summary>Download seam writing a real source tarball (<c>&lt;repo&gt;-&lt;tag&gt;/</c> layout).</summary>
+    private static Func<Uri, string, Action<long>?, Task<string>> FakeTarballDownload(string repoName, string tag) =>
+        (uri, dest, _) =>
+        {
+            Assert.Equal($"https://codeload.github.com/ggerganov/{repoName}/tar.gz/refs/tags/{tag}", uri.ToString());
+            Tarball.Create(dest, $"{repoName}-{tag}", ("CMakeLists.txt", "cmake"));
+            return Task.FromResult("deadbeef");
+        };
 
     private static string NoAssetReleaseJson(string tag = "b510") =>
         $$"""[{"tag_name": "{{tag}}", "draft": false, "assets": [{"name": "README.md", "browser_download_url": "https://example.org/readme", "size": 1}]}]""";
@@ -404,53 +432,63 @@ public class ProvisionerTests
     public async Task EnsureAsync_BuildsFromSourceWhenNoPrebuiltAsset()
     {
         using var dir = new TempDir();
-        using var fakeBin = new TempDir("bin");
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
+        using var area = new TempDir("area");
         var buildArea = new TempDir("build");
+        var toolchain = FakeToolchain(area.Path, runtimeDlls: ["libstdc++-6.dll"]);
+        var calls = new CMakeCalls();
         var milestones = new List<string>();
         // leftovers from an interrupted build must be cleaned up
         var staleClone = Path.Combine(buildArea.Path, "llama.cpp");
         Directory.CreateDirectory(staleClone);
         File.WriteAllText(Path.Combine(staleClone, "stale.txt"), "old");
-        // a git clone leaves read-only pack files behind; the cleanup must remove them
+        // a leftover checkout leaves read-only files behind; the cleanup must remove them
         var stalePack = Path.Combine(staleClone, ".git/objects/pack/pack-abc123.idx");
         Directory.CreateDirectory(Path.GetDirectoryName(stalePack)!);
         File.WriteAllText(stalePack, "pack");
         File.SetAttributes(stalePack, FileAttributes.ReadOnly);
         dir.CreateFile("tools/llama/stale.txt", "old");
 
-        using (new PathScope(fakeBin.Path))
-        {
-            var (provisioner, calls, _) = SourceSetup(dir.Path, buildArea.Path, milestones.Add);
-            var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
-            Assert.True(status.Ok);
-            Assert.Equal("src-b510", status.Version);
-            Assert.Equal("tools/llama/main.exe", status.Path);
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: buildArea.Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
+            milestone: milestones.Add,
+            toolchain: _ => Task.FromResult(toolchain));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
+        Assert.True(status.Ok);
+        Assert.Equal("src-b510", status.Version);
+        Assert.Equal("tools/llama/main.exe", status.Path);
 
-            // the binary's folder was copied as the tool dir, symbols dropped, subdirectories kept
-            Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/main.exe")));
-            Assert.False(File.Exists(Path.Combine(dir.Path, "tools/llama/main.pdb")));
-            Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/lib/ggml.dll")));
-            Assert.False(File.Exists(Path.Combine(dir.Path, "tools/llama/stale.txt")));
-            Assert.False(File.Exists(Path.Combine(staleClone, "stale.txt")));
-            Assert.False(File.Exists(stalePack));
-            var manifest = File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json"));
-            Assert.Contains("\"source\": \"build:cuda\"", manifest);
-            Assert.Contains("\"sha256\": null", manifest);
+        // the binary's folder was copied as the tool dir, symbols dropped, subdirectories kept
+        Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/main.exe")));
+        Assert.False(File.Exists(Path.Combine(dir.Path, "tools/llama/main.pdb")));
+        Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/lib/ggml.dll")));
+        // the toolchain runtime DLLs ship next to the binary
+        Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/libstdc++-6.dll")));
+        Assert.False(File.Exists(Path.Combine(dir.Path, "tools/llama/stale.txt")));
+        Assert.False(File.Exists(stalePack));
+        var manifest = File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json"));
+        Assert.Contains("\"source\": \"build:cuda\"", manifest);
+        Assert.Contains("\"sha256\": null", manifest);
 
-            // the three build steps ran in order, with the CUDA flag
-            Assert.Equal(3, calls.Count);
-            Assert.Equal("git", calls[0][0]);
-            Assert.Equal("--branch", calls[0][4]);
-            Assert.Equal("b510", calls[0][5]);
-            Assert.Contains("-DGGML_CUDA=ON", calls[1]);
-            Assert.Equal("cmake", calls[2][0]);
-            Assert.Contains("cloning ggerganov/llama.cpp (b510)", string.Join("\n", milestones));
-            Assert.Contains("configuring llama (cuda)", string.Join("\n", milestones));
-            Assert.Contains("building llama (this can take a while)", string.Join("\n", milestones));
-            Assert.Contains("llama b510 built from source.", string.Join("\n", milestones));
-        }
+        // no git involved; configure (Ninja generator, CUDA flag) then build,
+        // both run with the toolchain environment
+        Assert.All(calls.Items, c => Assert.NotEqual("git", c.Command[0]));
+        Assert.Equal(2, calls.Items.Count);
+        var configure = calls.Items[0].Command;
+        Assert.Equal(toolchain.Cmake, configure[0]);
+        Assert.Equal("-S", configure[1]);
+        Assert.Equal("Ninja", configure[Array.IndexOf(configure, "-G") + 1]);
+        Assert.Contains("-DGGML_CUDA=ON", configure);
+        Assert.All(calls.Items, c => Assert.Equal(toolchain.Environment, c.Environment));
+
+        Assert.Contains("preparing build toolchain for llama", string.Join("\n", milestones));
+        Assert.Contains("downloading ggerganov/llama.cpp source (b510)", string.Join("\n", milestones));
+        Assert.Contains("configuring llama (cuda)", string.Join("\n", milestones));
+        Assert.Contains("building llama (this can take a while)", string.Join("\n", milestones));
+        Assert.Contains("llama b510 built from source.", string.Join("\n", milestones));
     }
 
     [Theory]
@@ -459,85 +497,111 @@ public class ProvisionerTests
     public async Task EnsureAsync_SourceConfigureFlagsPerBackend(string backend, string? expectedFlag)
     {
         using var dir = new TempDir();
-        using var fakeBin = new TempDir("bin");
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
-        using (new PathScope(fakeBin.Path))
+        using var area = new TempDir("area");
+        VulkanToolchain? vulkan = null;
+        if (backend == "vulkan")
         {
-            var (provisioner, calls, _) = SourceSetup(dir.Path, new TempDir("build").Path);
-            var status = await provisioner.EnsureAsync(Tools.Llama, backend, "windows", "riscv64");
-            Assert.True(status.Ok);
-            Assert.Equal(expectedFlag, calls[1].FirstOrDefault(a => a.StartsWith("-DGGML_")));
+            using var vk = new TempDir("vk");
+            vulkan = new VulkanToolchain(
+                IncludeDir: Path.Combine(vk.Path, "include"),
+                Library: vk.CreateFile("vulkan-1.lib"),
+                Glslc: vk.CreateFile("glslc.exe"),
+                LoaderDll: vk.CreateFile("vulkan-1.dll"),
+                SpirvConfigDir: Path.Combine(vk.Path, "spirv-cmake"));
+        }
+
+        var calls = new CMakeCalls();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
+            toolchain: _ => Task.FromResult(FakeToolchain(area.Path, vulkan)));
+        var status = await provisioner.EnsureAsync(Tools.Llama, backend, "windows", "riscv64");
+        Assert.True(status.Ok);
+        var configure = calls.Items[0].Command;
+        Assert.Equal(expectedFlag, configure.FirstOrDefault(a => a.StartsWith("-DGGML_")));
+        if (vulkan is not null)
+        {
+            Assert.Contains($"-DVulkan_INCLUDE_DIR={vulkan.IncludeDir}", configure);
+            Assert.Contains($"-DVulkan_LIBRARY={vulkan.Library}", configure);
+            Assert.Contains($"-DVulkan_GLSLC_EXECUTABLE={vulkan.Glslc}", configure);
+            Assert.Contains($"-DSPIRV-Headers_DIR={vulkan.SpirvConfigDir}", configure);
         }
     }
 
     [Fact]
-    public async Task EnsureAsync_SourceBuildFailsWithoutToolchain()
+    public async Task EnsureAsync_SourceToolchainFailureSurfaces()
     {
         using var dir = new TempDir();
-        using var emptyBin = new TempDir("empty-bin");
-        var original = Environment.GetEnvironmentVariable("PATH")!;
-        Environment.SetEnvironmentVariable("PATH", emptyBin.Path); // neither git nor cmake resolve
-        try
-        {
-            // fake fetch: a release without a matching asset, so the flow reaches the source build
-            var provisioner = new Provisioner(
-                dir.Path,
-                buildArea: new TempDir("build").Path,
-                fetchJson: FakeFetch(NoAssetReleaseJson()));
-            var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
-            Assert.False(status.Ok);
-            Assert.Contains("requires git and cmake", status.Detail);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PATH", original);
-        }
+        var milestones = new List<string>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            milestone: milestones.Add,
+            toolchain: _ => throw new ProvisionException("toolchain boom"));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.Equal("toolchain boom", status.Detail);
+        Assert.Contains(milestones, m => m.StartsWith("ERROR llama: toolchain boom", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task EnsureAsync_GitCloneFailureSurfacesTruncatedTail()
+    public async Task EnsureAsync_SourceTarballDownloadFailureSurfaces()
     {
         using var dir = new TempDir();
-        using var fakeBin = new TempDir("bin");
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
-        using (new PathScope(fakeBin.Path))
-        {
-            var runner = (SystemDetector.Runner)(cmd => cmd[0] == "git" ? (1, new string('x', 600)) : (0, "ok"));
-            var provisioner = new Provisioner(
-                dir.Path,
-                buildArea: new TempDir("build").Path,
-                fetchJson: FakeFetch(NoAssetReleaseJson()),
-                runner: runner);
-            var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
-            Assert.False(status.Ok);
-            Assert.StartsWith("git clone failed: ", status.Detail);
-            Assert.Equal(500, status.Detail.Length - "git clone failed: ".Length);
-        }
+        using var area = new TempDir("area");
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: (_, _, _) => throw new HttpRequestException("offline"),
+            toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.Contains("could not download ggerganov/llama.cpp source (b510): offline", status.Detail);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_BuildFailureSurfacesTruncatedTail()
+    {
+        using var dir = new TempDir();
+        using var area = new TempDir("area");
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+            cmd.Length >= 2 && cmd[1] == "-S" ? (0, "ok") : (1, new string('x', 600)));
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: runner,
+            toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.StartsWith("build failed: ", status.Detail);
+        Assert.Equal(500, status.Detail.Length - "build failed: ".Length);
     }
 
     [Fact]
     public async Task EnsureAsync_CMakeConfigureFailureSurfacesShortOutput()
     {
         using var dir = new TempDir();
-        using var fakeBin = new TempDir("bin");
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
-        using (new PathScope(fakeBin.Path))
-        {
-            var runner = (SystemDetector.Runner)(cmd => cmd[0] == "cmake" && cmd[1] == "-S"
-                ? (1, "short cmake error") // under the 500-char truncation threshold
-                : (0, "ok"));
-            var provisioner = new Provisioner(
-                dir.Path,
-                buildArea: new TempDir("build").Path,
-                fetchJson: FakeFetch(NoAssetReleaseJson()),
-                runner: runner);
-            var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
-            Assert.False(status.Ok);
-            Assert.Equal("cmake configure failed: short cmake error", status.Detail);
-        }
+        using var area = new TempDir("area");
+        var runner = (SystemDetector.Runner)((cmd, _, _) => cmd.Length >= 2 && cmd[1] == "-S"
+            ? (1, "short cmake error") // under the 500-char truncation threshold
+            : (0, "ok"));
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: runner,
+            toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.Equal("cmake configure failed: short cmake error", status.Detail);
     }
 
     [Fact]
@@ -551,42 +615,19 @@ public class ProvisionerTests
     public async Task EnsureAsync_SourceBuildWithoutBinaryFails()
     {
         using var dir = new TempDir();
-        using var fakeBin = new TempDir("bin");
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
-        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
-        using (new PathScope(fakeBin.Path))
-        {
-            var runner = (SystemDetector.Runner)(cmd =>
-            {
-                if (cmd[0] == "git")
-                {
-                    Directory.CreateDirectory(cmd[^1]);
-                    return (0, "ok");
-                }
-
-                if (cmd[1] == "-S")
-                {
-                    Directory.CreateDirectory(cmd[4]);
-                    return (0, "ok");
-                }
-
-                var build = cmd[2];
-                Directory.CreateDirectory(Path.Combine(build, "bin"));
-                File.WriteAllText(Path.Combine(build, "bin", "something.dll"), "dll");
-                return (0, "ok");
-            });
-            var provisioner = new Provisioner(
-                dir.Path,
-                buildArea: new TempDir("build").Path,
-                fetchJson: FakeFetch(NoAssetReleaseJson()),
-                runner: runner);
-            var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
-            Assert.False(status.Ok);
-            Assert.Contains("not found in build output", status.Detail);
-        }
+        using var area = new TempDir("area");
+        var calls = new CMakeCalls(produceBinary: false);
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
+            toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.Contains("not found in build output", status.Detail);
     }
-
-    // -- file helpers ---------------------------------------------------------------
 
     [Fact]
     public void DeleteDirectoryTree_RemovesReadOnlyFiles()
@@ -626,6 +667,22 @@ public class ProvisionerTests
         Provisioner.ExtractArchive(archive, dir.Path);
         Assert.True(File.Exists(Path.Combine(dir.Path, "payload.txt")));
         Assert.False(File.Exists(Path.Combine(parent, "evil.txt")));
+    }
+
+    [Fact]
+    public void ExtractArchive_ZipWithDirectoryEntriesExtracts()
+    {
+        using var dir = new TempDir();
+        var archive = Path.Combine(dir.Path, "x.zip");
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            // explicit directory entries, as the Khronos release zips ship them
+            zip.CreateEntry("include/glslang/Include/").Open().Close();
+            zip.CreateEntryFromFile(dir.CreateFile("file.h", "ok"), "include/glslang/Include/file.h");
+        }
+
+        Provisioner.ExtractArchive(archive, dir.Path);
+        Assert.True(File.Exists(Path.Combine(dir.Path, "include", "glslang", "Include", "file.h")));
     }
 
     [Fact]
@@ -685,6 +742,29 @@ public class ProvisionerTests
         using var dir = new TempDir();
         var full = dir.CreateFile(fileName);
         Assert.Equal(full, Provisioner.FindBinary(dir.Path, [wanted]));
+    }
+
+    [Fact]
+    public void FindBinary_PrefersTheFirstListedNameOverLaterOnes()
+    {
+        using var dir = new TempDir();
+        // whisper.cpp ships the deprecated "main" stub next to "whisper-cli";
+        // "main.exe" sorts first, so a plain directory walk would pick the stub
+        var preferred = dir.CreateFile("whisper-cli.exe");
+        var stub = dir.CreateFile("main.exe");
+        Assert.Equal(preferred, Provisioner.FindBinary(dir.Path, ["whisper-cli", "main"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main", "whisper-cli"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main", "main", "whisper-cli"])); // duplicates
+    }
+
+    [Fact]
+    public void FindBinary_FallsBackToLaterNamesInSubdirectories()
+    {
+        using var dir = new TempDir();
+        var stub = dir.CreateFile("main.exe");
+        var nested = dir.CreateFile(Path.Combine("build", "whisper-cli.exe"));
+        Assert.Equal(nested, Provisioner.FindBinary(dir.Path, ["whisper-cli", "main"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main"]));
     }
 
     [Fact]
