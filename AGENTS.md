@@ -116,6 +116,11 @@ Test-suite conventions (keep them when adding tests):
   exists on this machine and on `windows-latest` (used for `.tar.gz` cases).
 * `[ExcludeFromCodeCoverage]` is reserved for genuine OS/network seams
   (system queries, file I/O that cannot be faked). Keep the rest at 100 %.
+* Codecov's `patch` check counts **partially covered lines** (a line where
+  not all branches are taken) as misses, so new/changed lines must have every
+  branch covered — check `condition-coverage` per line in the cobertura
+  report, not just the line/branch totals (coverlet's header total can be
+  < 100 % through orphan branches that no line carries).
 
 ## Commit & release conventions
 

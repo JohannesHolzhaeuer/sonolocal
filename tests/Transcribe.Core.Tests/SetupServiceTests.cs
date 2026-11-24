@@ -103,6 +103,21 @@ public class SetupServiceTests
         Assert.Contains("checking llama ...", milestones);
     }
 
+    // No injected Provisioner: the default wiring is created, and the already
+    // installed tools short-circuit before any network access.
+    [Fact]
+    public async Task EnsureToolsAsync_WithoutInjectedProvisioner_UsesDefaultWiring()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/manifest.json", "{\"version\": \"1\"}");
+        dir.CreateFile("tools/whisper/main.exe");
+        dir.CreateFile("tools/llama/manifest.json", "{\"version\": \"2\"}");
+        dir.CreateFile("tools/llama/main.exe");
+        var service = new SetupService(dir.Path);
+        var statuses = await service.EnsureToolsAsync("cpu", Machine());
+        Assert.All(statuses, s => Assert.True(s.Ok));
+    }
+
     [Fact]
     public async Task EnsureToolsAsync_DryRunPlansBothTools()
     {

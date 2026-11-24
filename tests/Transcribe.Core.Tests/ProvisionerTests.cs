@@ -145,10 +145,46 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public void RecordEnvironment_SkipsOkStatusWithoutPath()
+    {
+        using var dir = new TempDir();
+        var document = new Provisioner(dir.Path).RecordEnvironment("cpu",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/main.exe"), // Ok, no recorded version
+            new ToolStatus(Tools.Llama, true), // Ok but no binary path: defensive skip
+        ]);
+        var tools = (Dictionary<string, object>)document["tools"]!;
+        var entry = (Dictionary<string, object>)tools["whisper"]!;
+        Assert.Equal("", entry["version"]);
+        Assert.True(File.Exists(Path.Combine(dir.Path, "environment.json")));
+    }
+
+    [Fact]
     public void DefaultBuildArea_IsTranscribeUnderTemp()
     {
         var root = Environment.GetEnvironmentVariable("TEMP") ?? Environment.GetEnvironmentVariable("TMPDIR") ?? "/tmp";
         Assert.Equal(Path.Combine(root, "transcribe"), Provisioner.DefaultBuildArea());
+    }
+
+    [Fact]
+    public void DefaultBuildArea_FallsBackToTmpdirThenTmp()
+    {
+        var originalTemp = Environment.GetEnvironmentVariable("TEMP");
+        var originalTmpdir = Environment.GetEnvironmentVariable("TMPDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TEMP", null);
+            Environment.SetEnvironmentVariable("TMPDIR", "/tmpdir-x");
+            Assert.Equal(Path.Combine("/tmpdir-x", "transcribe"), Provisioner.DefaultBuildArea());
+
+            Environment.SetEnvironmentVariable("TMPDIR", null);
+            Assert.Equal(Path.Combine("/tmp", "transcribe"), Provisioner.DefaultBuildArea());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TEMP", originalTemp);
+            Environment.SetEnvironmentVariable("TMPDIR", originalTmpdir);
+        }
     }
 
     // -- releases ---------------------------------------------------------------
@@ -469,6 +505,36 @@ public class ProvisionerTests
             Assert.StartsWith("git clone failed: ", status.Detail);
             Assert.Equal(500, status.Detail.Length - "git clone failed: ".Length);
         }
+    }
+
+    [Fact]
+    public async Task EnsureAsync_CMakeConfigureFailureSurfacesShortOutput()
+    {
+        using var dir = new TempDir();
+        using var fakeBin = new TempDir("bin");
+        File.WriteAllBytes(Path.Combine(fakeBin.Path, "git.exe"), [0x00]);
+        File.WriteAllBytes(Path.Combine(fakeBin.Path, "cmake.exe"), [0x00]);
+        using (new PathScope(fakeBin.Path))
+        {
+            var runner = (SystemDetector.Runner)(cmd => cmd[0] == "cmake" && cmd[1] == "-S"
+                ? (1, "short cmake error") // under the 500-char truncation threshold
+                : (0, "ok"));
+            var provisioner = new Provisioner(
+                dir.Path,
+                buildArea: new TempDir("build").Path,
+                fetchJson: FakeFetch(NoAssetReleaseJson()),
+                runner: runner);
+            var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
+            Assert.False(status.Ok);
+            Assert.Equal("cmake configure failed: short cmake error", status.Detail);
+        }
+    }
+
+    [Fact]
+    public void AssetList_NullAssetsIsEmpty()
+    {
+        var release = new ReleaseInfo("v1.0", false, null);
+        Assert.Empty(release.AssetList);
     }
 
     [Fact]

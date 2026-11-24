@@ -97,6 +97,24 @@ public class PlaudTests
     }
 
     [Fact]
+    public void ParseRecordings_MissingIdThrows()
+    {
+        var exc = Assert.Throws<PlaudException>(() => Plaud.ParseRecordings("""
+            [{"kind": "asr", "started_at_unix_seconds": 1, "wav_size": 2, "asr_size": 3}]
+            """));
+        Assert.Contains("missing keys: id", exc.Message);
+    }
+
+    [Fact]
+    public void ParseRecordings_MissingKindThrows()
+    {
+        var exc = Assert.Throws<PlaudException>(() => Plaud.ParseRecordings("""
+            [{"id": "rec-1", "started_at_unix_seconds": 1, "wav_size": 2, "asr_size": 3}]
+            """));
+        Assert.Contains("missing keys: kind", exc.Message);
+    }
+
+    [Fact]
     public void DescribeFailure_DeviceUnreachableWithHint()
     {
         var exc = Plaud.DescribeFailure(Plaud.ExitDeviceUnreachable, "line one\nble connection dropped");

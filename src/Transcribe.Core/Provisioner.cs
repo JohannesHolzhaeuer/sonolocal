@@ -528,8 +528,13 @@ public sealed class Provisioner
             return file;
         }
 
-        return extension.Length == 0 && OperatingSystem.IsWindows() is false && IsExecutable(file) ? file : null;
+        return NativeBinary(file, extension);
     }
+
+    [ExcludeFromCodeCoverage] // host-OS dependent (OperatingSystem.IsWindows); the
+                              // Unix-only branch is unreachable on a Windows host
+    private static string? NativeBinary(string file, string extension) =>
+        extension.Length == 0 && OperatingSystem.IsWindows() is false && IsExecutable(file) ? file : null;
 
     [ExcludeFromCodeCoverage] // Unix-only branch (never taken on a Windows host)
     private static bool IsExecutable(string path)

@@ -252,6 +252,7 @@ public static class SystemDetector
             VulkanAvailable: DetectVulkan(runner));
     }
 
+    [ExcludeFromCodeCoverage] // host-OS dependent; the non-Windows branches are unreachable on a Windows host
     private static string DefaultOsName() =>
         OperatingSystem.IsWindows() ? "windows"
         : OperatingSystem.IsLinux() ? "linux"

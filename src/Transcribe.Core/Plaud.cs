@@ -159,7 +159,8 @@ public static class Plaud
     /// <summary>Maps a non-zero <c>plaude</c> exit code to a <see cref="PlaudException"/> with a hint.</summary>
     public static PlaudException DescribeFailure(int returnCode, string stderr)
     {
-        var detail = stderr.Trim().Split('\n').LastOrDefault()?.Trim() ?? "";
+        // Split never returns an empty array, so Last() is always safe.
+        var detail = stderr.Trim().Split('\n').Last().Trim();
         if (returnCode == ExitDeviceUnreachable)
         {
             var message = "the Plaud Note is unreachable";

@@ -66,4 +66,43 @@ public class PlaudStateTests
 
         Assert.Null(PlaudState.LoadRecordingsDir(dir.Path));
     }
+
+    [Fact]
+    public void StateFile_DefaultBaseDir_IsUnderAppData()
+    {
+        Assert.Equal(Path.Combine(AppPaths.BaseDir, PlaudState.FileName), PlaudState.StateFile());
+    }
+
+    // Exercises the default (AppData) base dir. The real state file is
+    // saved/restored around the write, so the machine state is untouched.
+    [Fact]
+    public void Save_Load_DefaultBaseDir_RoundTrips()
+    {
+        var stateFile = PlaudState.StateFile();
+        var original = File.Exists(stateFile) ? File.ReadAllText(stateFile) : null;
+        try
+        {
+            using var dir = new TempDir();
+            PlaudState.SaveRecordingsDir(dir.Path);
+            Assert.Equal(Path.GetFullPath(dir.Path), PlaudState.LoadRecordingsDir());
+        }
+        finally
+        {
+            try
+            {
+                if (original is null)
+                {
+                    File.Delete(stateFile);
+                }
+                else
+                {
+                    File.WriteAllText(stateFile, original);
+                }
+            }
+            catch (IOException)
+            {
+                // best-effort restore on CI
+            }
+        }
+    }
 }
