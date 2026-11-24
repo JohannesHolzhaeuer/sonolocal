@@ -7,12 +7,19 @@ name: release-artifact
 # uploads the artifact, and only then publishes it, so the asset is part of
 # the immutable snapshot.
 #
-# The artifact is `transcribe-<version>-windows-x64.zip`: an UNPACKAGED,
-# self-contained publish (Windows App SDK redist included in the folder), so
-# end users just extract the zip and run `Transcribe.App.exe` — no MSIX
-# installation, and therefore no trusted certificate required (MSIX
+# The release gets two artifacts, both UNPACKAGED and self-contained (no MSIX
+# installation, and therefore no trusted certificate required — MSIX
 # sideloading needs one). The packaged MSIX is still built and validated by
-# the CI workflow (PR artifact), but is not attached to releases.
+# the CI workflow (PR artifact), but is not attached to releases:
+#
+# * `transcribe-<version>-windows-x64.zip` — the self-contained publish
+#   folder (Windows App SDK redist included); runs on a clean machine,
+#   fastest start (nothing to extract at runtime).
+# * `transcribe-<version>-windows-x64-singlefile.zip` — a SINGLE
+#   `Transcribe.App.exe` (no DLLs next to it; Windows App SDK single-file
+#   publish). Simplest to handle: extract one file and run it. The cost is
+#   size and a one-time extraction of the bundled assemblies to %TEMP% at
+#   each start.
 #
 # Built on windows-latest because the app targets Windows only.
 
@@ -48,7 +55,7 @@ permissions:
 
 jobs:
   build-and-upload:
-    name: Build + attach release zip
+    name: Build + attach release artifacts
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -67,12 +74,22 @@ jobs:
       - name: Build self-contained app
         run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish
 
-      # VALIDATE the artifact before packing: the app exe exists and carries
-      # the release version (the apphost FileVersion is <Version>.0).
-      - name: Validate and pack release zip
+      # Single-file: one exe without any DLLs next to it. Windows App SDK
+      # validates the configuration (its SingleFile targets require
+      # WindowsPackageType=None + EnableMsixTooling + self-contained) and
+      # bundles everything, including the native runtime, into the exe.
+      # DebugType=none keeps the output free of stray .pdb files.
+      - name: Build single-file app
+        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -p:DebugType=none -o publish-singlefile
+
+      # VALIDATE both artifacts before packing: each exe exists, carries the
+      # release version (the apphost FileVersion is <Version>.0), and the
+      # single-file publish contains exactly the exe.
+      - name: Validate and pack release zips
         shell: pwsh
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+
           $exe = "publish\Transcribe.App.exe"
           if (-not (Test-Path $exe)) {
             throw "Transcribe.App.exe not found in the publish output"
@@ -85,6 +102,23 @@ jobs:
           Compress-Archive -Path "publish\*" -DestinationPath $zip -CompressionLevel Optimal
           $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB)
           Write-Output "release zip OK: $zip ($sizeMb MB, exe file version $fileVersion)"
+
+          $singleFile = "publish-singlefile\Transcribe.App.exe"
+          if (-not (Test-Path $singleFile)) {
+            throw "Transcribe.App.exe not found in the single-file publish output"
+          }
+          $singleFileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $singleFile)).FileVersion
+          if ($singleFileVersion -ne "$ver.0") {
+            throw "single-file exe version '$singleFileVersion' does not match the expected '$ver.0'"
+          }
+          $stray = Get-ChildItem publish-singlefile -File | Where-Object { $_.Name -ne "Transcribe.App.exe" }
+          if ($stray) {
+            throw "unexpected files in the single-file publish output: $($stray.Name -join ', ')"
+          }
+          $zip2 = "transcribe-$ver-windows-x64-singlefile.zip"
+          Compress-Archive -Path $singleFile -DestinationPath $zip2 -CompressionLevel Optimal
+          $sizeMb2 = [math]::Round((Get-Item $zip2).Length / 1MB)
+          Write-Output "single-file zip OK: $zip2 ($sizeMb2 MB, exe file version $singleFileVersion)"
 
       # Git Bash: these steps predate the move to windows-latest and use bash
       # constructs (the GitHub CLI is on the runner's PATH in both shells).
@@ -117,17 +151,18 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      # Upload exactly the validated release zip.
-      - name: Upload release zip to draft release
+      # Upload exactly the validated release zips (folder + single-file).
+      - name: Upload release zips to draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $zip = "transcribe-$ver-windows-x64.zip"
-          if (-not (Test-Path $zip)) { throw "release zip '$zip' not found" }
-          gh release upload $env:TAG_NAME $zip --clobber
+          foreach ($zip in @("transcribe-$ver-windows-x64.zip", "transcribe-$ver-windows-x64-singlefile.zip")) {
+            if (-not (Test-Path $zip)) { throw "release zip '$zip' not found" }
+            gh release upload $env:TAG_NAME $zip --clobber
+          }
 
       - name: Publish release
         if: ${{ inputs.publish }}

@@ -96,6 +96,14 @@ dotnet build Transcribe.slnx                                   # whole solution 
 # → dist/Transcribe.App.exe (same location for Debug and Release)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
 # → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
+# → dist/publish/ (the folder a release zip is made from)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
+  -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true
+# → dist/publish/ with a SINGLE Transcribe.App.exe and no DLLs (the
+# single-file release artifact; Windows App SDK requires
+# WindowsPackageType=None for single-file publish — override it per-publish,
+# never in the csproj, or the MSIX build breaks)
 ```
 
 ## How to test
@@ -151,11 +159,16 @@ Test-suite conventions (keep them when adding tests):
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;
   `release-please.yml` detects the new version and `release-artifact.yml`
-  builds the self-contained release zip (`transcribe-<version>-windows-x64.zip`,
-  an unpackaged exe — MSIX sideloading requires a trusted certificate),
-  creates a **draft** release, uploads it, and then publishes it (releases
-  are immutable, so assets cannot be added later). The MSIX is still built
-  and uploaded as a workflow artifact by `ci.yml`.
+  builds the two self-contained release zips (unpackaged — MSIX sideloading
+  requires a trusted certificate): `transcribe-<version>-windows-x64.zip`
+  (publish folder incl. the Windows App SDK runtime) and
+  `transcribe-<version>-windows-x64-singlefile.zip` (one
+  `Transcribe.App.exe`, no DLLs; built with
+  `-p:PublishSingleFile=true -p:WindowsPackageType=None` and validated to
+  contain exactly the exe). It creates a **draft** release, uploads both,
+  and then publishes it (releases are immutable, so assets cannot be added
+  later). The MSIX is still built and uploaded as a workflow artifact by
+  `ci.yml`.
 
 ## When adding a feature
 
