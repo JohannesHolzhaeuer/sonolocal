@@ -83,7 +83,11 @@ summarization of recordings come in later steps.
    output of every project goes to `dist/` (flat, identical for Debug and
    Release, incl. the MSIX under `dist/AppPackages/`), and all intermediate
    (obj) files go to `%TEMP%\transcribe-build` — both configured in
-   `Directory.Build.props`. Gitignored, never committed.
+   `Directory.Build.props`. The test project is the one exception and
+   builds to `dist/tests/`: coverlet scans the test output directory for
+   the assemblies to report on, so a shared directory would pull an
+   unrelated `Transcribe.App.dll` into the coverage report (0% module,
+   breaking the 100% line threshold). Gitignored, never committed.
 
 ## How to build
 
