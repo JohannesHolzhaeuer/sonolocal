@@ -1,13 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<Package
-  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
-  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  IgnorableNamespaces="uap">
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
 
-  <Identity Name="Transcribe.Local"
-            Publisher="CN=Transcribe"
-            Version="0.2.0.0"
-            ProcessorArchitecture="x64" />
+  <Identity Name="Transcribe.Local" Publisher="CN=Transcribe" Version="0.3.0" ProcessorArchitecture="x64"/>
 
   <Properties>
     <DisplayName>transcribe</DisplayName>
@@ -16,26 +10,22 @@
   </Properties>
 
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/>
   </Dependencies>
 
   <Resources>
-    <Resource Language="en-us" />
+    <Resource Language="en-us"/>
   </Resources>
 
   <Applications>
     <Application Id="App" Executable="Transcribe.App.exe" EntryPoint="Transcribe.App.App">
-      <uap:VisualElements DisplayName="transcribe"
-                          Square150x150Logo="Assets\Square150x150Logo.png"
-                          Square44x44Logo="Assets\Square44x44Logo.png"
-                          Description="Transcribe audio locally with whisper and summarize it locally with llama."
-                          BackgroundColor="transparent">
-        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+      <uap:VisualElements DisplayName="transcribe" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" Description="Transcribe audio locally with whisper and summarize it locally with llama." BackgroundColor="transparent">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png"/>
       </uap:VisualElements>
     </Application>
   </Applications>
 
   <Capabilities>
-    <Capability Name="internetClient" />
+    <Capability Name="internetClient"/>
   </Capabilities>
 </Package>
