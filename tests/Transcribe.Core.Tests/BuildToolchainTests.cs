@@ -74,8 +74,6 @@ public class BuildToolchainTests
         ("example.org/cmake.zip", dest => WriteZip(dest, ("cmake-4.5.1-windows-x86_64/bin/cmake.exe", "cmake"))),
         ("KhronosGroup/Vulkan-Headers", dest =>
             Tarball.Create(dest, "Vulkan-Headers-vulkan-sdk-1.4.363.0", ("CMakeLists.txt", "cmake"))),
-        ("KhronosGroup/SPIRV-Headers", dest =>
-            Tarball.Create(dest, "SPIRV-Headers-vulkan-sdk-1.4.363.0", ("CMakeLists.txt", "cmake"))),
         ("KhronosGroup/Vulkan-Loader", dest =>
             Tarball.Create(dest, "Vulkan-Loader-vulkan-sdk-1.4.363.0", ("CMakeLists.txt", "cmake"))),
         ("vulkansdk-windows-X64", dest => File.WriteAllBytes(dest, [0x00])),
@@ -211,9 +209,13 @@ public class BuildToolchainTests
             {
                 if (SdkExit == 0 && SdkCreatesMarker)
                 {
-                    var glslc = Path.Combine(command[2], "Bin", "glslc.exe");
+                    var root = command[2];
+                    var glslc = Path.Combine(root, "Bin", "glslc.exe");
                     Directory.CreateDirectory(Path.GetDirectoryName(glslc)!);
                     File.WriteAllText(glslc, "glslc");
+                    var spirv = Path.Combine(root, "Include", "spirv", "unified1", "spirv.hpp");
+                    Directory.CreateDirectory(Path.GetDirectoryName(spirv)!);
+                    File.WriteAllText(spirv, "hpp");
                 }
 
                 return (SdkExit, SdkOutput);
@@ -224,17 +226,12 @@ public class BuildToolchainTests
                 if (ConfigureExit == 0)
                 {
                     Directory.CreateDirectory(command[4]); // -B <build>
-                    var src = command[2];
                     if (command.Any(a => a.StartsWith("-DCMAKE_INSTALL_PREFIX=", StringComparison.Ordinal)))
                     {
                         var prefix = command.First(a => a.StartsWith("-DCMAKE_INSTALL_PREFIX=", StringComparison.Ordinal))
                             ["-DCMAKE_INSTALL_PREFIX=".Length..];
-                        // the header-only Khronos repos install their CMake config package;
-                        // the source dir is <root>/vulkan/<headers|spirv>/src
-                        var config = Path.GetFileName(Path.GetDirectoryName(src)!) == "headers"
-                            ? "VulkanHeaders"
-                            : "SPIRV-Headers";
-                        _installs[command[4]] = (prefix, config);
+                        // the header-only repo (Vulkan-Headers) installs its CMake config package
+                        _installs[command[4]] = (prefix, "VulkanHeaders");
                     }
                 }
 
@@ -612,11 +609,13 @@ public class BuildToolchainTests
             var root = Path.Combine(dir.Path, "toolchain");
             var vk = NotNull(result.Vulkan);
 
-            Assert.Equal(Path.Combine(root, "vulkan", "headers", "prefix", "include"), vk.IncludeDir);
-            Assert.Equal(Path.Combine(root, "vulkan", "spirv", "prefix", "share", "cmake", "SPIRV-Headers"), vk.SpirvConfigDir);
+            Assert.Equal(Path.Combine(root, "vulkan", "sdk", "Include"), vk.IncludeDir);
+            Assert.Equal(Path.Combine(root, "vulkan", "sdk", "Lib", "cmake", "SPIRV-Headers"), vk.SpirvConfigDir);
             Assert.True(File.Exists(Path.Combine(root, "vulkan", "headers", "prefix", "share", "cmake", "VulkanHeaders", "VulkanHeadersConfig.cmake")));
             Assert.Equal(Path.Combine(root, "vulkan", "sdk", "Bin", "glslc.exe"), vk.Glslc);
             Assert.True(File.Exists(vk.Glslc));
+            // the SDK Include tree carries the SPIRV headers ggml picks up via Vulkan::Vulkan
+            Assert.True(File.Exists(Path.Combine(vk.IncludeDir, "spirv", "unified1", "spirv.hpp")));
             Assert.Equal(Path.Combine(root, "vulkan", "loader", "src", "build", "vulkan-1.dll"), vk.LoaderDll);
             Assert.Equal(Path.Combine(root, "vulkan", "loader", "src", "build", "vulkan-1.lib"), vk.Library);
             Assert.True(File.Exists(vk.LoaderDll));
@@ -630,17 +629,16 @@ public class BuildToolchainTests
                 },
                 result.RuntimeDlls);
 
-            // three configures (both header repos + the loader), two installs, one build
+            // two configures (Vulkan-Headers + the loader), one install, one build
             var configures = setup.Build.Commands.Where(c => c.Length > 1 && c[1] == "-S").ToList();
-            Assert.Equal(3, configures.Count);
+            Assert.Equal(2, configures.Count);
             Assert.Contains("-DVULKAN_HEADERS_ENABLE_TESTS=OFF", configures[0]);
             Assert.Contains("-DVULKAN_HEADERS_ENABLE_MODULE=OFF", configures[0]);
-            Assert.Contains("-DSPIRV_HEADERS_ENABLE_TESTS=OFF", configures[1]);
             Assert.Contains(
                 "-DVulkanHeaders_DIR=" + Path.Combine(root, "vulkan", "headers", "prefix", "share", "cmake", "VulkanHeaders"),
-                configures[2]);
-            Assert.Contains("-DBUILD_TESTS=OFF", configures[2]);
-            Assert.Equal(2, setup.Build.Commands.Count(c => c.Length > 1 && c[1] == "--install"));
+                configures[1]);
+            Assert.Contains("-DBUILD_TESTS=OFF", configures[1]);
+            Assert.Equal(1, setup.Build.Commands.Count(c => c.Length > 1 && c[1] == "--install"));
             var buildIndex = setup.Build.Commands.FindIndex(c => c.Length > 1 && c[1] == "--build");
             // compiling gets the long timeout, not the 30 s detection default
             Assert.Equal(BuildToolchain.BuildTimeoutMs, setup.Build.Timeouts[buildIndex]);
@@ -669,16 +667,17 @@ public class BuildToolchainTests
         var headersMarker = Path.Combine(root, "vulkan", "headers", "prefix", "share", "cmake", "VulkanHeaders", "VulkanHeadersConfig.cmake");
         Directory.CreateDirectory(Path.GetDirectoryName(headersMarker)!);
         File.WriteAllText(headersMarker, "config");
-        var spirvMarker = Path.Combine(root, "vulkan", "spirv", "prefix", "share", "cmake", "SPIRV-Headers", "SPIRV-HeadersConfig.cmake");
-        Directory.CreateDirectory(Path.GetDirectoryName(spirvMarker)!);
-        File.WriteAllText(spirvMarker, "config");
         var loaderBuild = Path.Combine(root, "vulkan", "loader", "src", "build");
         Directory.CreateDirectory(loaderBuild);
         File.WriteAllText(Path.Combine(loaderBuild, "vulkan-1.dll"), "dll");
         File.WriteAllText(Path.Combine(loaderBuild, "vulkan-1.lib"), "lib");
-        var glslc = Path.Combine(root, "vulkan", "sdk", "Bin", "glslc.exe");
+        var sdk = Path.Combine(root, "vulkan", "sdk");
+        var glslc = Path.Combine(sdk, "Bin", "glslc.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(glslc)!);
         File.WriteAllBytes(glslc, [0x00]);
+        var spirv = Path.Combine(sdk, "Include", "spirv", "unified1", "spirv.hpp");
+        Directory.CreateDirectory(Path.GetDirectoryName(spirv)!);
+        File.WriteAllText(spirv, "hpp");
 
         var (_, scope) = FakeSystemCmake(dir);
         using (scope)
@@ -874,7 +873,7 @@ public class BuildToolchainTests
             var setup = CreateToolchain(dir);
             setup.Build.SdkCreatesMarker = false;
             var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
-            Assert.Equal("glslc.exe not found after the Vulkan SDK install", exc.Message);
+            Assert.Equal("glslc.exe or the SDK headers are missing after the Vulkan SDK install", exc.Message);
         }
     }
 

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace Transcribe.Core;
 
 /// <summary>Vulkan build dependencies provisioned in the toolchain area.</summary>
-/// <param name="IncludeDir">Directory containing <c>vulkan/vulkan.h</c>.</param>
+/// <param name="IncludeDir">Directory containing both <c>vulkan/vulkan.h</c> and <c>spirv/unified1/spirv.hpp</c> (the SDK's Include tree).</param>
 /// <param name="Library">Import library of the built Vulkan loader (for linking).</param>
 /// <param name="Glslc">Path to <c>glslc</c> (the shader compiler).</param>
 /// <param name="LoaderDll">The <c>vulkan-1.dll</c> to ship next to a built binary.</param>
@@ -35,13 +35,13 @@ public sealed record ToolchainResult(
 /// Self-provisions a portable build toolchain into <c>&lt;build area&gt;/toolchain</c>:
 /// a MinGW GCC compiler (<c>skeeto/w64devkit</c>), ninja, CMake (the system one when
 /// present, otherwise a portable download from <c>Kitware/CMake</c>), and - for the
-/// "vulkan" backend - a minimal Vulkan stack: <c>Vulkan-Headers</c> and
-/// <c>SPIRV-Headers</c> installed from source, a <c>Vulkan-Loader</c> built from
-/// source, and <c>glslc</c> from the official Vulkan SDK (the only official
-/// distribution of the shaderc shader compiler). Except for the SDK, everything is
-/// downloaded from GitHub; nothing is installed system-wide. Existing components are
-/// detected by marker files, so the flow is idempotent and cached components are never
-/// re-downloaded.
+/// "vulkan" backend - a minimal Vulkan stack: <c>Vulkan-Headers</c> installed from
+/// source, a <c>Vulkan-Loader</c> built from source, and the official Vulkan SDK
+/// (which provides glslc - the only official distribution of the shaderc shader
+/// compiler - plus the combined vulkan/spirv header tree and the SPIRV-Headers CMake
+/// config). Except for the SDK, everything is downloaded from GitHub; nothing is
+/// installed system-wide. Existing components are detected by marker files, so the
+/// flow is idempotent and cached components are never re-downloaded.
 /// </summary>
 public sealed class BuildToolchain
 {
@@ -278,18 +278,17 @@ public sealed class BuildToolchain
         var (_, headersPrefix) = await EnsureInstalledHeadersAsync(
             cmake, env, "Vulkan-Headers", "headers", "VulkanHeaders",
             ["-DVULKAN_HEADERS_ENABLE_TESTS=OFF", "-DVULKAN_HEADERS_ENABLE_MODULE=OFF"]).ConfigureAwait(false);
-        var (_, spirvPrefix) = await EnsureInstalledHeadersAsync(
-            cmake, env, "SPIRV-Headers", "spirv", "SPIRV-Headers",
-            ["-DSPIRV_HEADERS_ENABLE_TESTS=OFF"]).ConfigureAwait(false);
         var (loaderDll, loaderLibrary) = await EnsureLoaderAsync(cmake, env, headersPrefix).ConfigureAwait(false);
-        var glslc = await EnsureGlslcAsync().ConfigureAwait(false);
+        var sdkDir = await EnsureSdkAsync().ConfigureAwait(false);
 
+        // The SDK Include/ directory holds both the vulkan/ and the spirv/ headers, and
+        // ggml picks up the SPIRV headers only through the Vulkan::Vulkan include dirs.
         return new VulkanToolchain(
-            IncludeDir: Path.Combine(headersPrefix, "include"),
+            IncludeDir: Path.Combine(sdkDir, "Include"),
             Library: loaderLibrary,
-            Glslc: glslc,
+            Glslc: Path.Combine(sdkDir, "Bin", "glslc.exe"),
             LoaderDll: loaderDll,
-            SpirvConfigDir: Path.Combine(spirvPrefix, "share", "cmake", "SPIRV-Headers"));
+            SpirvConfigDir: Path.Combine(sdkDir, "Lib", "cmake", "SPIRV-Headers"));
     }
 
     /// <summary>
@@ -377,19 +376,21 @@ public sealed class BuildToolchain
     }
 
     /// <summary>
-    /// Downloads the official Vulkan SDK and installs it into the toolchain to get
-    /// <c>glslc</c> (the shader compiler). glslc is part of Google's shaderc project,
-    /// which publishes no binaries - the only official distribution is the SDK. The
-    /// installer (Qt Installer Framework) is run unattended; with <c>copy_only=1</c> it
-    /// copies the files only and does not touch the registry or the system PATH.
+    /// Downloads the official Vulkan SDK and installs it into the toolchain. The SDK
+    /// provides <c>glslc</c> (part of Google's shaderc project, which publishes no
+    /// binaries - the SDK is the only official distribution), the combined
+    /// <c>Include/</c> tree (vulkan + spirv headers), and the SPIRV-Headers CMake
+    /// config. The installer (Qt Installer Framework) is run unattended; with
+    /// <c>copy_only=1</c> it copies the files only and does not touch the registry or
+    /// the system PATH. Returns the SDK root directory.
     /// </summary>
-    private async Task<string> EnsureGlslcAsync()
+    private async Task<string> EnsureSdkAsync()
     {
         var sdkDir = Path.Combine(RootDir, "vulkan", "sdk");
         var glslc = Path.Combine(sdkDir, "Bin", "glslc.exe");
-        if (File.Exists(glslc))
+        if (File.Exists(glslc) && File.Exists(Path.Combine(sdkDir, "Include", "spirv", "unified1", "spirv.hpp")))
         {
-            return glslc;
+            return sdkDir;
         }
 
         var version = await VulkanSdkVersionAsync().ConfigureAwait(false);
@@ -416,13 +417,13 @@ public sealed class BuildToolchain
                 "install",
                 "copy_only=1"],
             null, ConfigureTimeoutMs));
-        if (!File.Exists(glslc))
+        if (!File.Exists(glslc) || !File.Exists(Path.Combine(sdkDir, "Include", "spirv", "unified1", "spirv.hpp")))
         {
-            throw new ProvisionException("glslc.exe not found after the Vulkan SDK install");
+            throw new ProvisionException("glslc.exe or the SDK headers are missing after the Vulkan SDK install");
         }
 
         Provisioner.TryDelete(installer);
-        return glslc;
+        return sdkDir;
     }
 
     // -- plumbing -----------------------------------------------------------------------
