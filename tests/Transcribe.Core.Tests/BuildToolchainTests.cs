@@ -36,28 +36,12 @@ public class BuildToolchainTests
         [{"name": "v1.3.290"}, {"name": null}, {"name": "vulkan-sdk-1.4.363.0"}]
         """;
 
-    // covers every branch of the stable-tag filter: rolling tag, null tag, empty
-    // version part, non-numeric version part, draft release
-    private const string GlslangReleasesJson = """
-        [
-          {"tag_name": "main-tot", "draft": false, "assets": []},
-          {"tag_name": null, "draft": false, "assets": []},
-          {"tag_name": "16..0", "draft": false, "assets": []},
-          {"tag_name": "16.6.x", "draft": false, "assets": []},
-          {"tag_name": "16.6.0", "draft": false, "assets": [
-            {"name": "glslang-16.6.0-windows-x86_64-release.zip", "browser_download_url": "https://example.org/glslang.zip", "size": 13000000}
-          ]},
-          {"tag_name": "16.5.0", "draft": true, "assets": []}
-        ]
-        """;
-
     private static (string UrlPart, string Json)[] DefaultFetchRoutes() => [
         ("ip7z/7zip", SevenZipReleaseJson),
         ("skeeto/w64devkit", W64ReleaseJson),
         ("ninja-build/ninja", NinjaReleaseJson),
         ("Kitware/CMake", CmakeReleaseJson),
         ("Vulkan-Headers/tags", VulkanTagsJson),
-        ("KhronosGroup/glslang", GlslangReleasesJson),
     ];
 
     private static Func<string, Task<string>> FakeFetch(IEnumerable<(string UrlPart, string Json)> routes) => url =>
@@ -94,7 +78,7 @@ public class BuildToolchainTests
             Tarball.Create(dest, "SPIRV-Headers-vulkan-sdk-1.4.363.0", ("CMakeLists.txt", "cmake"))),
         ("KhronosGroup/Vulkan-Loader", dest =>
             Tarball.Create(dest, "Vulkan-Loader-vulkan-sdk-1.4.363.0", ("CMakeLists.txt", "cmake"))),
-        ("example.org/glslang.zip", dest => WriteZip(dest, ("glslang-16.6.0/glslc.exe", "glslc"))),
+        ("vulkansdk-windows-X64", dest => File.WriteAllBytes(dest, [0x00])),
     ];
 
     private static Func<Uri, string, Action<long>?, Task<string>> FakeDownload(
@@ -154,9 +138,9 @@ public class BuildToolchainTests
     }
 
     /// <summary>
-    /// Emulates the 7zr extraction of the w64devkit SFX and the cmake
-    /// configure/--build/--install invocations. 7zr and cmake are recognized by
-    /// their second argument (they may be any path).
+    /// Emulates the 7zr extraction of the w64devkit SFX, the Qt installer invocation of
+    /// the Vulkan SDK, and the cmake configure/--build/--install invocations. 7zr, the
+    /// SDK installer and cmake are recognized by their second argument (any path).
     /// </summary>
     private sealed class FakeBuild
     {
@@ -171,6 +155,13 @@ public class BuildToolchainTests
         public int SfxExit { get; set; }
         public string SfxOutput { get; set; } = "";
         public bool SfxCreatesMarker { get; set; } = true;
+
+        /// <summary>Exit code / output for the Vulkan SDK installer invocation.</summary>
+        public int SdkExit { get; set; }
+        public string SdkOutput { get; set; } = "";
+
+        /// <summary>When true, the SDK install creates <c>Bin/glslc.exe</c> (the marker).</summary>
+        public bool SdkCreatesMarker { get; set; } = true;
 
         /// <summary>When true, <c>cmake --install</c> creates no files (the marker goes missing).</summary>
         public bool SkipInstall { get; set; }
@@ -213,6 +204,19 @@ public class BuildToolchainTests
                 }
 
                 return (SfxExit, SfxOutput);
+            }
+
+            // "vulkansdk-windows-X64-*.exe --root <dir> ... install copy_only=1"
+            if (command.Length > 1 && command[1] == "--root")
+            {
+                if (SdkExit == 0 && SdkCreatesMarker)
+                {
+                    var glslc = Path.Combine(command[2], "Bin", "glslc.exe");
+                    Directory.CreateDirectory(Path.GetDirectoryName(glslc)!);
+                    File.WriteAllText(glslc, "glslc");
+                }
+
+                return (SdkExit, SdkOutput);
             }
 
             if (command[1] == "-S")
@@ -611,6 +615,7 @@ public class BuildToolchainTests
             Assert.Equal(Path.Combine(root, "vulkan", "headers", "prefix", "include"), vk.IncludeDir);
             Assert.Equal(Path.Combine(root, "vulkan", "spirv", "prefix", "share", "cmake", "SPIRV-Headers"), vk.SpirvConfigDir);
             Assert.True(File.Exists(Path.Combine(root, "vulkan", "headers", "prefix", "share", "cmake", "VulkanHeaders", "VulkanHeadersConfig.cmake")));
+            Assert.Equal(Path.Combine(root, "vulkan", "sdk", "Bin", "glslc.exe"), vk.Glslc);
             Assert.True(File.Exists(vk.Glslc));
             Assert.Equal(Path.Combine(root, "vulkan", "loader", "src", "build", "vulkan-1.dll"), vk.LoaderDll);
             Assert.Equal(Path.Combine(root, "vulkan", "loader", "src", "build", "vulkan-1.lib"), vk.Library);
@@ -640,10 +645,17 @@ public class BuildToolchainTests
             // compiling gets the long timeout, not the 30 s detection default
             Assert.Equal(BuildToolchain.BuildTimeoutMs, setup.Build.Timeouts[buildIndex]);
 
+            // the SDK is installed unattended, files only (no registry/PATH changes)
+            var sdkInstall = setup.Build.Commands.Single(c => c.Length > 1 && c[1] == "--root");
+            Assert.Equal("vulkansdk-windows-X64-1.4.363.0.exe", Path.GetFileName(sdkInstall[0]));
+            Assert.Contains("copy_only=1", sdkInstall);
+            Assert.False(File.Exists(Path.Combine(root, "downloads", "vulkansdk-windows-X64-1.4.363.0.exe")));
+
             var log = string.Join("\n", setup.Milestones);
             Assert.Contains("downloading KhronosGroup/Vulkan-Headers source (vulkan-sdk-1.4.363.0)", log);
             Assert.Contains("building Vulkan loader ...", log);
-            Assert.Contains("downloading glslang-16.6.0-windows-x86_64-release.zip", log);
+            Assert.Contains("downloading Vulkan SDK 1.4.363.0 installer ...", log);
+            Assert.Contains("installing Vulkan SDK (for glslc) ...", log);
         }
     }
 
@@ -664,7 +676,7 @@ public class BuildToolchainTests
         Directory.CreateDirectory(loaderBuild);
         File.WriteAllText(Path.Combine(loaderBuild, "vulkan-1.dll"), "dll");
         File.WriteAllText(Path.Combine(loaderBuild, "vulkan-1.lib"), "lib");
-        var glslc = Path.Combine(root, "vulkan", "glslc", "glslc.exe");
+        var glslc = Path.Combine(root, "vulkan", "sdk", "Bin", "glslc.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(glslc)!);
         File.WriteAllBytes(glslc, [0x00]);
 
@@ -819,69 +831,50 @@ public class BuildToolchainTests
         }
     }
 
-    // -- glslc ---------------------------------------------------------------------------
+    // -- glslc (Vulkan SDK) ----------------------------------------------------------------
+
+    [Fact]
+    public async Task EnsureAsync_SdkDownloadFailureThrows()
+    {
+        using var dir = new TempDir();
+        var (_, scope) = FakeSystemCmake(dir);
+        using (scope)
+        {
+            var setup = CreateToolchain(dir, download: DownloadWith(
+                "vulkansdk-windows-X64", _ => throw new HttpRequestException("offline")));
+            var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
+            Assert.Equal("could not download the Vulkan SDK installer: offline", exc.Message);
+        }
+    }
 
     [Theory]
-    [InlineData("{nope", "unexpected releases payload for KhronosGroup/glslang")]
-    [InlineData("null", "no stable glslang release found")]
-    [InlineData("[{\"tag_name\": \"main-tot\", \"draft\": false, \"assets\": []}]", "no stable glslang release found")]
-    [InlineData("[{\"tag_name\": \"16.5.0\", \"draft\": true, \"assets\": []}]", "no stable glslang release found")]
-    public async Task EnsureAsync_GlslangPayloadErrorsThrow(string json, string message)
+    [InlineData(600, 300)]
+    [InlineData(10, 10)]
+    public async Task EnsureAsync_SdkInstallFailureTruncatesTail(int outputLength, int tailLength)
     {
         using var dir = new TempDir();
         var (_, scope) = FakeSystemCmake(dir);
         using (scope)
         {
-            var setup = CreateToolchain(dir, fetch: FetchWith("KhronosGroup/glslang", json));
+            var setup = CreateToolchain(dir);
+            setup.Build.SdkExit = 1;
+            setup.Build.SdkOutput = new string('s', outputLength);
             var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
-            Assert.Equal(message, exc.Message);
+            Assert.Equal($"Vulkan SDK install failed: {new string('s', tailLength)}", exc.Message);
         }
     }
 
     [Fact]
-    public async Task EnsureAsync_GlslangFetchFailureThrows()
+    public async Task EnsureAsync_SdkGlslcMissingThrows()
     {
         using var dir = new TempDir();
         var (_, scope) = FakeSystemCmake(dir);
         using (scope)
         {
-            var fetch = (Func<string, Task<string>>)(url => url.Contains("KhronosGroup/glslang")
-                ? throw new HttpRequestException("offline")
-                : DefaultFetch()(url));
-            var setup = CreateToolchain(dir, fetch: fetch);
+            var setup = CreateToolchain(dir);
+            setup.Build.SdkCreatesMarker = false;
             var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
-            Assert.Equal("could not fetch KhronosGroup/glslang releases: offline", exc.Message);
-        }
-    }
-
-    [Fact]
-    public async Task EnsureAsync_GlslangAssetMissingThrows()
-    {
-        using var dir = new TempDir();
-        var (_, scope) = FakeSystemCmake(dir);
-        using (scope)
-        {
-            const string json = """
-                [{"tag_name": "16.6.0", "draft": false, "assets": [
-                  {"name": "glslang-16.6.0-linux-x86_64.zip", "browser_download_url": "https://example.org/x", "size": 1}
-                ]}]
-                """;
-            var setup = CreateToolchain(dir, fetch: FetchWith("KhronosGroup/glslang", json));
-            var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
-            Assert.Equal("asset glslang-16.6.0-windows-x86_64-release.zip not found in glslang 16.6.0", exc.Message);
-        }
-    }
-
-    [Fact]
-    public async Task EnsureAsync_GlslangMissingAfterExtractionThrows()
-    {
-        using var dir = new TempDir();
-        var (_, scope) = FakeSystemCmake(dir);
-        using (scope)
-        {
-            var setup = CreateToolchain(dir, download: DownloadWith("example.org/glslang.zip", _ => WriteZip(_)));
-            var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("vulkan"));
-            Assert.Equal("glslc.exe not found after extraction", exc.Message);
+            Assert.Equal("glslc.exe not found after the Vulkan SDK install", exc.Message);
         }
     }
 

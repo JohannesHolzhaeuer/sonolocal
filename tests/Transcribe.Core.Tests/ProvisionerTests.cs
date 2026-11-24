@@ -670,6 +670,22 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public void ExtractArchive_ZipWithDirectoryEntriesExtracts()
+    {
+        using var dir = new TempDir();
+        var archive = Path.Combine(dir.Path, "x.zip");
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            // explicit directory entries, as the Khronos release zips ship them
+            zip.CreateEntry("include/glslang/Include/").Open().Close();
+            zip.CreateEntryFromFile(dir.CreateFile("file.h", "ok"), "include/glslang/Include/file.h");
+        }
+
+        Provisioner.ExtractArchive(archive, dir.Path);
+        Assert.True(File.Exists(Path.Combine(dir.Path, "include", "glslang", "Include", "file.h")));
+    }
+
+    [Fact]
     public void ExtractArchive_TarGzUsesTarCli()
     {
         using var dir = new TempDir();

@@ -35,11 +35,13 @@ public sealed record ToolchainResult(
 /// Self-provisions a portable build toolchain into <c>&lt;build area&gt;/toolchain</c>:
 /// a MinGW GCC compiler (<c>skeeto/w64devkit</c>), ninja, CMake (the system one when
 /// present, otherwise a portable download from <c>Kitware/CMake</c>), and - for the
-/// "vulkan" backend - a minimal Vulkan stack: <c>Vulkan-Headers</c>, <c>SPIRV-Headers</c>,
-/// a <c>Vulkan-Loader</c> built from source, and <c>glslc</c> from the Khronos
-/// <c>glslang</c> releases. Everything is downloaded from GitHub; nothing is installed
-/// system-wide. Existing components are detected by marker files, so the flow is
-/// idempotent and cached components are never re-downloaded.
+/// "vulkan" backend - a minimal Vulkan stack: <c>Vulkan-Headers</c> and
+/// <c>SPIRV-Headers</c> installed from source, a <c>Vulkan-Loader</c> built from
+/// source, and <c>glslc</c> from the official Vulkan SDK (the only official
+/// distribution of the shaderc shader compiler). Except for the SDK, everything is
+/// downloaded from GitHub; nothing is installed system-wide. Existing components are
+/// detected by marker files, so the flow is idempotent and cached components are never
+/// re-downloaded.
 /// </summary>
 public sealed class BuildToolchain
 {
@@ -374,33 +376,52 @@ public sealed class BuildToolchain
         return (dll, library);
     }
 
+    /// <summary>
+    /// Downloads the official Vulkan SDK and installs it into the toolchain to get
+    /// <c>glslc</c> (the shader compiler). glslc is part of Google's shaderc project,
+    /// which publishes no binaries - the only official distribution is the SDK. The
+    /// installer (Qt Installer Framework) is run unattended; with <c>copy_only=1</c> it
+    /// copies the files only and does not touch the registry or the system PATH.
+    /// </summary>
     private async Task<string> EnsureGlslcAsync()
     {
-        var dir = Path.Combine(RootDir, "vulkan", "glslc");
-        var existing = Provisioner.FindBinary(dir, ["glslc"]);
-        if (existing is not null)
+        var sdkDir = Path.Combine(RootDir, "vulkan", "sdk");
+        var glslc = Path.Combine(sdkDir, "Bin", "glslc.exe");
+        if (File.Exists(glslc))
         {
-            return existing;
+            return glslc;
         }
 
-        var releases = await ReleaseListAsync("KhronosGroup/glslang").ConfigureAwait(false);
-        // skip rolling tags (e.g. "main-tot"): only stable version releases ship the
-        // plain "glslang-<version>-windows-x86_64-release.zip" asset (ReleaseListAsync
-        // already dropped draft releases and entries without a tag name)
-        var stable = releases.FirstOrDefault(r => IsStableVersionTag(r.TagName!));
-        if (stable is null)
+        var version = await VulkanSdkVersionAsync().ConfigureAwait(false);
+        var installer = Path.Combine(RootDir, "downloads", $"vulkansdk-windows-X64-{version}.exe");
+        var url = $"https://sdk.lunarg.com/sdk/download/{version}/windows/vulkansdk-windows-X64-{version}.exe";
+        _milestone($"downloading Vulkan SDK {version} installer ...");
+        try
         {
-            throw new ProvisionException("no stable glslang release found");
+            await _downloadFile(new Uri(url), installer, null).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            throw new ProvisionException($"could not download the Vulkan SDK installer: {exc.Message}");
         }
 
-        var assetName = $"glslang-{stable.TagName}-windows-x86_64-release.zip";
-        var asset = stable.AssetList.FirstOrDefault(a => a.Name == assetName)
-            ?? throw new ProvisionException($"asset {assetName} not found in glslang {stable.TagName}");
-        var archive = await DownloadAsync(asset).ConfigureAwait(false);
-        Provisioner.ExtractArchive(archive, dir);
-        var glslc = Provisioner.FindBinary(dir, ["glslc"])
-            ?? throw new ProvisionException("glslc.exe not found after extraction");
-        Provisioner.TryDelete(archive);
+        Provisioner.DeleteDirectoryTree(sdkDir); // a partial install from a failed attempt
+        _milestone("installing Vulkan SDK (for glslc) ...");
+        RunOrThrow("Vulkan SDK install failed", _runner(
+            [installer,
+                "--root", sdkDir,
+                "--accept-licenses",
+                "--default-answer",
+                "--confirm-command",
+                "install",
+                "copy_only=1"],
+            null, ConfigureTimeoutMs));
+        if (!File.Exists(glslc))
+        {
+            throw new ProvisionException("glslc.exe not found after the Vulkan SDK install");
+        }
+
+        Provisioner.TryDelete(installer);
         return glslc;
     }
 
@@ -453,33 +474,6 @@ public sealed class BuildToolchain
         return release;
     }
 
-    private async Task<IReadOnlyList<ReleaseInfo>> ReleaseListAsync(string repo)
-    {
-        string json;
-        try
-        {
-            json = await _fetchJson($"https://api.github.com/repos/{repo}/releases?per_page=20").ConfigureAwait(false);
-        }
-        catch (Exception exc)
-        {
-            throw new ProvisionException($"could not fetch {repo} releases: {exc.Message}");
-        }
-
-        List<ReleaseInfo>? releases;
-        try
-        {
-            releases = JsonSerializer.Deserialize<List<ReleaseInfo>>(json, Provisioner.ReleaseJsonOptions);
-        }
-        catch (Exception)
-        {
-            throw new ProvisionException($"unexpected releases payload for {repo}");
-        }
-
-        return (releases ?? [])
-            .Where(r => !r.Draft && !string.IsNullOrEmpty(r.TagName))
-            .ToList();
-    }
-
     private async Task<string> VulkanSdkTagAsync()
     {
         string json;
@@ -507,10 +501,11 @@ public sealed class BuildToolchain
         return tag ?? throw new ProvisionException("no vulkan-sdk-* tag found in the Khronos repos");
     }
 
-    private static bool IsStableVersionTag(string tag)
+    /// <summary>The vulkan-sdk version (e.g. <c>1.4.363.0</c>) from the shared <c>vulkan-sdk-*</c> tag.</summary>
+    private async Task<string> VulkanSdkVersionAsync()
     {
-        var parts = tag.Split('.');
-        return parts.Length == 3 && parts.All(p => p.Length > 0 && p.All(char.IsDigit));
+        var tag = await VulkanSdkTagAsync().ConfigureAwait(false);
+        return tag["vulkan-sdk-".Length..];
     }
 
     private void RunOrThrow(string context, (int ReturnCode, string Stdout) result)

@@ -494,6 +494,14 @@ public sealed class Provisioner
             using var zip = System.IO.Compression.ZipFile.OpenRead(archive);
             foreach (var entry in zip.Entries)
             {
+                // directory entries are not needed: the parent of every file entry is created below
+                // (and ExtractToFile mishandles them - a target with a trailing separator is
+                // treated as a file)
+                if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
                 var target = Path.GetFullPath(Path.Combine(destPath, entry.FullName));
                 if (!target.StartsWith(destPath, StringComparison.Ordinal))
                 {
