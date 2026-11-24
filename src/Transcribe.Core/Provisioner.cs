@@ -555,10 +555,15 @@ public sealed class Provisioner
         return null;
     }
 
-    /// <summary>First executable under <paramref name="root"/> whose base name is in <paramref name="names"/>.</summary>
+    /// <summary>
+    /// First executable under <paramref name="root"/> whose base name is in
+    /// <paramref name="names"/>, preferring the names in the given order (e.g.
+    /// <c>whisper-cli</c> before the deprecated <c>main</c> stub shipped alongside it).
+    /// Within a name the root level comes first (some releases ship the binary at the
+    /// archive root), then subdirectories in deterministic order.
+    /// </summary>
     public static string? FindBinary(string root, IEnumerable<string> names)
     {
-        var wanted = names.ToHashSet(StringComparer.Ordinal);
         if (!Directory.Exists(root))
         {
             return null;
@@ -566,18 +571,16 @@ public sealed class Provisioner
 
         // The root level first (some releases ship the binary at the archive root),
         // then subdirectories in deterministic order.
-        foreach (var file in Directory.EnumerateFiles(root).OrderBy(f => f, StringComparer.Ordinal))
-        {
-            var match = IsBinary(file, wanted);
-            if (match is not null)
-            {
-                return match;
-            }
-        }
+        var files = Directory.EnumerateFiles(root).OrderBy(f => f, StringComparer.Ordinal)
+            .Concat(Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+                .OrderBy(d => d, StringComparer.Ordinal)
+                .SelectMany(d => Directory.EnumerateFiles(d).OrderBy(f => f, StringComparer.Ordinal)))
+            .ToList();
 
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderBy(d => d, StringComparer.Ordinal))
+        foreach (var name in names.Distinct(StringComparer.Ordinal))
         {
-            foreach (var file in Directory.EnumerateFiles(dir).OrderBy(f => f, StringComparer.Ordinal))
+            var wanted = new HashSet<string>([name], StringComparer.Ordinal);
+            foreach (var file in files)
             {
                 var match = IsBinary(file, wanted);
                 if (match is not null)

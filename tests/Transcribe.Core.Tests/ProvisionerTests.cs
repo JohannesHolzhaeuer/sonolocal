@@ -331,7 +331,7 @@ public class ProvisionerTests
         Assert.False(status.Ok);
         Assert.Contains("binary whisper-cli/main not found", status.Detail);
         // the failure is mirrored into the milestone log (the wizard shows it)
-        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ") && m.Contains("binary whisper-cli/main not found"));
+        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ", StringComparison.Ordinal) && m.Contains("binary whisper-cli/main not found"));
     }
 
     [Fact]
@@ -545,7 +545,7 @@ public class ProvisionerTests
         var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
         Assert.False(status.Ok);
         Assert.Equal("toolchain boom", status.Detail);
-        Assert.Contains(milestones, m => m.StartsWith("ERROR llama: toolchain boom"));
+        Assert.Contains(milestones, m => m.StartsWith("ERROR llama: toolchain boom", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -742,6 +742,29 @@ public class ProvisionerTests
         using var dir = new TempDir();
         var full = dir.CreateFile(fileName);
         Assert.Equal(full, Provisioner.FindBinary(dir.Path, [wanted]));
+    }
+
+    [Fact]
+    public void FindBinary_PrefersTheFirstListedNameOverLaterOnes()
+    {
+        using var dir = new TempDir();
+        // whisper.cpp ships the deprecated "main" stub next to "whisper-cli";
+        // "main.exe" sorts first, so a plain directory walk would pick the stub
+        var preferred = dir.CreateFile("whisper-cli.exe");
+        var stub = dir.CreateFile("main.exe");
+        Assert.Equal(preferred, Provisioner.FindBinary(dir.Path, ["whisper-cli", "main"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main", "whisper-cli"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main", "main", "whisper-cli"])); // duplicates
+    }
+
+    [Fact]
+    public void FindBinary_FallsBackToLaterNamesInSubdirectories()
+    {
+        using var dir = new TempDir();
+        var stub = dir.CreateFile("main.exe");
+        var nested = dir.CreateFile(Path.Combine("build", "whisper-cli.exe"));
+        Assert.Equal(nested, Provisioner.FindBinary(dir.Path, ["whisper-cli", "main"]));
+        Assert.Equal(stub, Provisioner.FindBinary(dir.Path, ["main"]));
     }
 
     [Fact]
