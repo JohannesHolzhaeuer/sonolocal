@@ -260,6 +260,10 @@ public sealed class Provisioner
         }
         catch (Exception exc)
         {
+            // Mirror the failure into the milestone stream: a failure before
+            // the first milestone (release lookup, missing git/cmake) would
+            // otherwise leave the wizard log without any explanation.
+            Milestone($"ERROR {spec.Name}: {exc.Message}");
             return new ToolStatus(spec, false, Detail: exc.Message);
         }
 
@@ -291,10 +295,7 @@ public sealed class Provisioner
         Milestone($"downloading {asset} ...");
         var sha256 = await _downloadFile(new Uri(url), archivePath, null).ConfigureAwait(false);
         var toolDir = ToolDir(spec);
-        if (Directory.Exists(toolDir))
-        {
-            Directory.Delete(toolDir, recursive: true);
-        }
+        DeleteDirectoryTree(toolDir);
 
         Directory.CreateDirectory(toolDir);
         Milestone($"extracting {asset} ...");
@@ -323,10 +324,7 @@ public sealed class Provisioner
             }
 
             var src = Path.Combine(BuildArea, spec.BuildDir);
-            if (Directory.Exists(src))
-            {
-                Directory.Delete(src, recursive: true);
-            }
+            DeleteDirectoryTree(src);
 
             Directory.CreateDirectory(BuildArea);
             Milestone($"cloning {spec.Repo} ({tag}) into {BuildArea} ...");
@@ -381,11 +379,7 @@ public sealed class Provisioner
     {
         var sourceDir = Path.GetDirectoryName(binary)!;
         var toolDir = ToolDir(spec);
-        if (Directory.Exists(toolDir))
-        {
-            Directory.Delete(toolDir, recursive: true);
-        }
-
+        DeleteDirectoryTree(toolDir);
         CopyDirectory(sourceDir, toolDir);
     }
 
@@ -441,6 +435,28 @@ public sealed class Provisioner
     }
 
     // -- file helpers -----------------------------------------------------------
+
+    /// <summary>
+    /// Deletes a directory tree, or nothing when it does not exist. Git marks
+    /// its pack files (<c>pack-*.idx</c> &amp; co) read-only, and .NET's
+    /// <see cref="Directory.Delete(string, bool)"/> refuses to remove read-only
+    /// files, so the attribute is cleared first; a leftover clone from an
+    /// interrupted build must never break the next provisioning run.
+    /// </summary>
+    public static void DeleteDirectoryTree(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+        {
+            File.SetAttributes(file, FileAttributes.Normal);
+        }
+
+        Directory.Delete(path, recursive: true);
+    }
 
     /// <summary>Extracts a .zip / .tar.gz into <paramref name="dest"/> (skips path-traversal entries).</summary>
     public static void ExtractArchive(string archive, string dest)

@@ -75,7 +75,7 @@ public sealed partial class ToolsPage : WizardPage
             ShowStatuses(result);
             ProgressText.Text = result.All(s => s.Ok)
                 ? "All tools are ready."
-                : "Some tools could not be set up; see the log above.";
+                : "Some tools could not be set up; see the ERROR lines in the log below.";
         }
         finally
         {

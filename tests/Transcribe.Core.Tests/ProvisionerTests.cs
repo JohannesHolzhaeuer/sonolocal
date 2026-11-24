@@ -325,6 +325,7 @@ public class ProvisionerTests
     public async Task EnsureAsync_PrebuiltWithoutBinaryFails()
     {
         using var dir = new TempDir();
+        var milestones = new List<string>();
         var provisioner = new Provisioner(
             dir.Path,
             buildArea: new TempDir("build").Path,
@@ -334,10 +335,13 @@ public class ProvisionerTests
                 using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
                 zip.CreateEntry("readme.txt").Open().Close();
                 return Task.FromResult("x");
-            });
+            },
+            milestone: milestones.Add);
         var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
         Assert.False(status.Ok);
         Assert.Contains("binary whisper-cli/main not found", status.Detail);
+        // the failure is mirrored into the milestone log (the wizard shows it)
+        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ") && m.Contains("binary whisper-cli/main not found"));
     }
 
     [Fact]
@@ -409,6 +413,11 @@ public class ProvisionerTests
         var staleClone = Path.Combine(buildArea.Path, "llama.cpp");
         Directory.CreateDirectory(staleClone);
         File.WriteAllText(Path.Combine(staleClone, "stale.txt"), "old");
+        // a git clone leaves read-only pack files behind; the cleanup must remove them
+        var stalePack = Path.Combine(staleClone, ".git/objects/pack/pack-abc123.idx");
+        Directory.CreateDirectory(Path.GetDirectoryName(stalePack)!);
+        File.WriteAllText(stalePack, "pack");
+        File.SetAttributes(stalePack, FileAttributes.ReadOnly);
         dir.CreateFile("tools/llama/stale.txt", "old");
 
         using (new PathScope(fakeBin.Path))
@@ -425,6 +434,7 @@ public class ProvisionerTests
             Assert.True(File.Exists(Path.Combine(dir.Path, "tools/llama/lib/ggml.dll")));
             Assert.False(File.Exists(Path.Combine(dir.Path, "tools/llama/stale.txt")));
             Assert.False(File.Exists(Path.Combine(staleClone, "stale.txt")));
+            Assert.False(File.Exists(stalePack));
             var manifest = File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json"));
             Assert.Contains("\"source\": \"build:cuda\"", manifest);
             Assert.Contains("\"sha256\": null", manifest);
@@ -577,6 +587,29 @@ public class ProvisionerTests
     }
 
     // -- file helpers ---------------------------------------------------------------
+
+    [Fact]
+    public void DeleteDirectoryTree_RemovesReadOnlyFiles()
+    {
+        using var dir = new TempDir();
+        // git marks its pack files read-only; .NET's Directory.Delete alone cannot remove them
+        var index = dir.CreateFile("git/objects/pack/pack-abc.idx", "pack");
+        dir.CreateFile("git/objects/pack/pack-abc.pack", "pack");
+        dir.CreateFile("git/HEAD", "ref");
+        File.SetAttributes(index, FileAttributes.ReadOnly);
+        File.SetAttributes(Path.Combine(dir.Path, "git/objects/pack/pack-abc.pack"), FileAttributes.ReadOnly);
+
+        Provisioner.DeleteDirectoryTree(dir.Path);
+        Assert.False(Directory.Exists(dir.Path));
+    }
+
+    [Fact]
+    public void DeleteDirectoryTree_MissingDirectoryIsNoop()
+    {
+        using var dir = new TempDir();
+        Provisioner.DeleteDirectoryTree(Path.Combine(dir.Path, "absent"));
+        Assert.True(Directory.Exists(dir.Path));
+    }
 
     [Fact]
     public void ExtractArchive_ZipSkipsPathTraversalEntries()
