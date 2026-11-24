@@ -33,14 +33,10 @@ on:
         required: false
         default: true
         type: boolean
-# Manual runs go through release-artifact-manual.yml (a plain caller
-# workflow): a reusable workflow's own permissions block is NOT a source of
-# token permissions — for workflow_call the CALLING job's permissions apply,
-# and for a direct trigger the token falls back to the repository default
-# (read-only). Creating the release needs contents:write, which only a
-# caller job can grant.
-# The permissions below declare the most the workflow may ever request;
-# callers can downgrade but not elevate them.
+# Manual runs go through release-artifact-manual.yml, a plain caller
+# workflow that grants the permissions below on the calling job (the
+# documented pattern for reusable workflows). The permissions here declare
+# the most this workflow may ever request; callers can only downgrade.
 
 permissions:
   contents: write
@@ -105,6 +101,14 @@ jobs:
               echo "::error::Release $TAG_NAME is already published; cannot attach assets."
               exit 1
             fi
+          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq .ref >/dev/null 2>&1; then
+            # The tag already exists (re-attaching an artifact to a released
+            # tag): create the release from the tag WITHOUT target_commitish.
+            # Sending a historical commit as target_commitish requires the
+            # `workflow` scope — which the GITHUB_TOKEN never has — whenever
+            # the commit range from that target to the default branch head
+            # touches .github/workflows files (GitHub security rule, 2023-11).
+            gh release create "$TAG_NAME" --draft --title "$TAG_NAME" --generate-notes
           else
             target="$TARGET_SHA"
             if [ -z "$target" ]; then
