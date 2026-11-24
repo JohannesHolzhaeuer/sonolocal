@@ -10,9 +10,17 @@ transcription and summarization run fully offline.
 
 ## Distribution & self-provisioning
 
-`transcribe` ships as a **self-contained Windows x64 zip** (Windows App SDK,
-unpackaged): extract it and run `Transcribe.App.exe` — no installation and no
-certificate required. On first start it detects the system and checks whether
+`transcribe` ships as a **self-contained Windows x64 download** (Windows App
+SDK, unpackaged) — no installation and no certificate required. Each release
+offers two forms:
+
+* **`transcribe-<version>-windows-x64.zip`** — a folder with
+  `Transcribe.App.exe` plus the Windows App SDK runtime: extract and run.
+* **`transcribe-<version>-windows-x64-singlefile.zip`** — a single
+  `Transcribe.App.exe` without any DLLs next to it (slightly slower start,
+  simplest to handle).
+
+On first start the app detects the system and checks whether
 all needed tools are available,
 downloading or building whatever is missing (Whisper with GPU support, a Llama
 runtime, ...). Runtime tools and models live in `%APPDATA%\transcribe`; files
@@ -80,5 +88,6 @@ repository tour.
 dotnet build Transcribe.slnx                                                        # builds Core, App (x64), tests
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj                # Core test suite
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true   # MSIX
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish   # self-contained exe (the release artifact)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish   # self-contained exe folder (a release artifact)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -o publish-singlefile   # single exe, no DLLs (a release artifact)
 ```
