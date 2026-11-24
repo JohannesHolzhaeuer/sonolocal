@@ -1,23 +1,26 @@
 name: release-artifact
 
-# Builds the MSIX and attaches it to a GitHub Release. Invoked by
-# `.github/workflows/release-please.yml` as a reusable workflow when a release
-# PR has bumped the version. Published releases are immutable, so this
-# workflow creates the release as a DRAFT (when it does not exist yet),
-# uploads the MSIX, and only then publishes it, so the asset is part of the
-# immutable snapshot.
+# Builds the self-contained app and attaches it to a GitHub Release. Invoked
+# by `.github/workflows/release-please.yml` as a reusable workflow when a
+# release PR has bumped the version. Published releases are immutable, so
+# this workflow creates the release as a DRAFT (when it does not exist yet),
+# uploads the artifact, and only then publishes it, so the asset is part of
+# the immutable snapshot.
 #
-# The artifact is the packaged WinUI 3 app:
-# `Transcribe.App_<version>.0_x64.msix` (plus the bundled WindowsAppRuntime
-# dependency MSIXes under Dependencies/, which end users install via the
-# Add-AppDevPackage script when sideloading). Built on windows-latest because
-# the MSIX packaging tooling is Windows-only.
+# The artifact is `transcribe-<version>-windows-x64.zip`: an UNPACKAGED,
+# self-contained publish (Windows App SDK redist included in the folder), so
+# end users just extract the zip and run `Transcribe.App.exe` — no MSIX
+# installation, and therefore no trusted certificate required (MSIX
+# sideloading needs one). The packaged MSIX is still built and validated by
+# the CI workflow (PR artifact), but is not attached to releases.
+#
+# Built on windows-latest because the app targets Windows only.
 
 on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the MSIX to
+        description: Release tag to attach the release zip to
         required: true
         type: string
       sha:
@@ -26,14 +29,14 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the MSIX
+        description: Publish the draft release after uploading the zip
         required: false
         default: true
         type: boolean
   workflow_dispatch:
     inputs:
       tag_name:
-        description: Draft release tag to attach the MSIX to
+        description: Draft release tag to attach the release zip to
         required: true
         type: string
       sha:
@@ -42,7 +45,7 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the MSIX
+        description: Publish the draft release after uploading the zip
         required: false
         default: true
         type: boolean
@@ -57,7 +60,7 @@ permissions:
 
 jobs:
   build-and-upload:
-    name: Build + attach MSIX
+    name: Build + attach release zip
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -70,25 +73,30 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Build MSIX
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
+      # Unpackaged, self-contained: the publish output folder contains
+      # Transcribe.App.exe plus the Windows App SDK runtime, so it runs on a
+      # clean machine with no install step and no certificate.
+      - name: Build self-contained app
+        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish
 
-      # VALIDATE the artifact before attaching it: exactly one app MSIX (the
-      # bundled WindowsAppRuntime dependency MSIXes do not count) and its
-      # name carries the release version.
-      - name: Validate MSIX artifact
+      # VALIDATE the artifact before packing: the app exe exists and carries
+      # the release version (the apphost FileVersion is <Version>.0).
+      - name: Validate and pack release zip
         shell: pwsh
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msix = Get-ChildItem -Recurse src/Transcribe.App/AppPackages -Filter *.msix |
-            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
-          if ($msix.Count -ne 1) {
-            throw "expected exactly one app MSIX, found $($msix.Count)"
+          $exe = "publish\Transcribe.App.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Transcribe.App.exe not found in the publish output"
           }
-          if ($msix[0].Name -ne "Transcribe.App_${ver}.0_x64.msix") {
-            throw "unexpected MSIX name: $($msix[0].Name) (expected Transcribe.App_${ver}.0_x64.msix)"
+          $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe)).FileVersion
+          if ($fileVersion -ne "$ver.0") {
+            throw "exe file version '$fileVersion' does not match the expected '$ver.0'"
           }
-          Write-Output "MSIX validation OK: $($msix[0].Name)"
+          $zip = "transcribe-$ver-windows-x64.zip"
+          Compress-Archive -Path "publish\*" -DestinationPath $zip -CompressionLevel Optimal
+          $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB)
+          Write-Output "release zip OK: $zip ($sizeMb MB, exe file version $fileVersion)"
 
       # Git Bash: these steps predate the move to windows-latest and use bash
       # constructs (the GitHub CLI is on the runner's PATH in both shells).
@@ -113,18 +121,17 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      # Upload exactly the validated app MSIX (the bundled WindowsAppRuntime
-      # dependency MSIXes under Dependencies/ are not release assets).
-      - name: Upload MSIX to draft release
+      # Upload exactly the validated release zip.
+      - name: Upload release zip to draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
-          $msix = Get-ChildItem -Recurse src/Transcribe.App/AppPackages -Filter *.msix |
-            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
-          if ($msix.Count -ne 1) { throw "expected exactly one app MSIX, found $($msix.Count)" }
-          gh release upload $env:TAG_NAME $msix.FullName --clobber
+          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+          $zip = "transcribe-$ver-windows-x64.zip"
+          if (-not (Test-Path $zip)) { throw "release zip '$zip' not found" }
+          gh release upload $env:TAG_NAME $zip --clobber
 
       - name: Publish release
         if: ${{ inputs.publish }}
