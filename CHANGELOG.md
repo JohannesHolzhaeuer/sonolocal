@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.3.1...v0.4.0) (2026-11-24)
+
+
+### Features
+
+* ship a single-file executable as a second release artifact ([#19](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/19)) ([dcf78da](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/dcf78daf7655e286a27765b23762f77e13268a5f))
+
 ## [0.3.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.3.0...v0.3.1) (2026-11-24)
 
 
