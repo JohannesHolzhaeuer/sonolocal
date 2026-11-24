@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.4.0...v0.5.0) (2026-11-24)
+
+
+### Features
+
+* self-provision the build toolchain for source builds ([#23](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/23)) ([fa3b5e8](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/fa3b5e87cd368827b2507a3cdd52416e4d18468d))
+
+
+### Bug Fixes
+
+* surface tool setup errors in the wizard log and clean up read-only leftovers ([#21](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/21)) ([be3af55](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/be3af55e57b4c1abfcf0d1de586d5760d52c4f10))
+
 ## [0.4.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.3.1...v0.4.0) (2026-11-24)
 
 
