@@ -1,0 +1,43 @@
+name: release-artifact (manual)
+
+# Manual trigger for the reusable release-artifact.yml (e.g. to re-attach
+# the artifact to a release that was published with the wrong/missing asset).
+#
+# It is a separate, non-reusable workflow on purpose: a reusable workflow's
+# own permissions block is NOT a source of token permissions — for
+# workflow_call the CALLING job's permissions apply, and for a direct
+# workflow_dispatch the GITHUB_TOKEN falls back to the repository's default
+# (read-only). Creating and uploading release assets needs contents:write,
+# so the dispatch must come through this caller, which grants it on the job.
+# (A GITHUB_TOKEN-scoped `gh release create` from a local machine needs the
+# `workflow` scope; this path does not.)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Release tag to (re)create the release for
+        required: true
+        type: string
+      sha:
+        description: Commit SHA to build (optional; defaults to the tag)
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Publish the draft release after uploading the zip
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  build-and-upload:
+    name: Build + attach release zip
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/release-artifact.yml
+    with:
+      tag_name: ${{ inputs.tag_name }}
+      sha: ${{ inputs.sha }}
+      publish: ${{ inputs.publish }}
