@@ -71,7 +71,7 @@ public sealed class Provisioner
 {
     private const int Chunk = 1 << 16;
 
-    private static readonly JsonSerializerOptions ReleaseJsonOptions = new()
+    internal static readonly JsonSerializerOptions ReleaseJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
     };
@@ -88,6 +88,7 @@ public sealed class Provisioner
     private readonly Func<string, Task<string>> _fetchJson;
     private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
     private readonly SystemDetector.Runner _runner;
+    private readonly Func<string, Task<ToolchainResult>> _toolchain;
 
     public Provisioner(
         string baseDir,
@@ -95,7 +96,8 @@ public sealed class Provisioner
         Func<string, Task<string>>? fetchJson = null,
         Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
         SystemDetector.Runner? runner = null,
-        Action<string>? milestone = null)
+        Action<string>? milestone = null,
+        Func<string, Task<ToolchainResult>>? toolchain = null)
     {
         BaseDir = baseDir;
         BuildArea = buildArea ?? DefaultBuildArea();
@@ -103,6 +105,8 @@ public sealed class Provisioner
         _downloadFile = downloadFile ?? DefaultDownloadFile;
         _runner = runner ?? SystemDetector.DefaultRunner;
         Milestone = milestone ?? (_ => { });
+        _toolchain = toolchain ?? (backend =>
+            new BuildToolchain(BuildArea, _fetchJson, _downloadFile, _runner, Milestone).EnsureAsync(backend));
     }
 
     /// <summary><c>%TEMP%/transcribe</c> on Windows, <c>$TMPDIR</c>/<c>/tmp</c> elsewhere.</summary>
@@ -230,7 +234,10 @@ public sealed class Provisioner
         var (release, asset) = await FindReleaseAndAssetAsync(spec, backend, osName, arch).ConfigureAwait(false);
         if (asset is null)
         {
-            return new Plan("build from source", "requires git + cmake + a C compiler");
+            return new Plan(
+                "build from source",
+                "downloads a portable build toolchain (compiler, CMake, Ninja"
+                    + (backend == "vulkan" ? ", Vulkan SDK parts" : "") + ") and builds the source");
         }
 
         var size = release.AssetList.FirstOrDefault(a => a.Name == asset)?.Size;
@@ -313,25 +320,19 @@ public sealed class Provisioner
 
     private async Task InstallSourceAsync(ToolSpec spec, string tag, string backend)
     {
-        // The build (clone/configure/build) is long-running; keep it off the caller's thread.
-        await Task.Run(() =>
+        // The build (toolchain download, source build) is long-running; keep it off the caller's thread.
+        await Task.Run(async () =>
         {
-            if (Executables.FindOnPath("git") is null || Executables.FindOnPath("cmake") is null)
-            {
-                throw new ProvisionException(
-                    $"no prebuilt asset for {spec.Name} ({backend}); building from source "
-                    + "requires git and cmake to be installed");
-            }
+            RequireWindows();
 
+            Milestone($"preparing build toolchain for {spec.Name} ...");
+            var toolchain = await _toolchain(backend).ConfigureAwait(false);
+
+            // Source tarball from codeload (no git needed; both repos vendor ggml in-tree).
+            await BuildToolchain.FetchSourceAsync(
+                _downloadFile, BuildArea, spec.Repo, tag, Path.Combine(BuildArea, spec.BuildDir), Milestone)
+                .ConfigureAwait(false);
             var src = Path.Combine(BuildArea, spec.BuildDir);
-            DeleteDirectoryTree(src);
-
-            Directory.CreateDirectory(BuildArea);
-            Milestone($"cloning {spec.Repo} ({tag}) into {BuildArea} ...");
-            RunOrThrow(
-                "git clone failed",
-                _runner(["git", "clone", "--depth", "1", "--branch", tag,
-                    $"https://github.com/{spec.Repo}.git", src]));
 
             var build = Path.Combine(src, "build");
             var flags = new List<string> { "-DCMAKE_BUILD_TYPE=Release" };
@@ -339,18 +340,22 @@ public sealed class Provisioner
             {
                 flags.Add("-DGGML_CUDA=ON");
             }
-            else if (backend == "vulkan")
+            else if (backend == "vulkan" && toolchain.Vulkan is not null)
             {
                 flags.Add("-DGGML_VULKAN=ON");
+                flags.Add($"-DVulkan_INCLUDE_DIR={toolchain.Vulkan.IncludeDir}");
+                flags.Add($"-DVulkan_LIBRARY={toolchain.Vulkan.Library}");
+                flags.Add($"-DVulkan_GLSLC_EXECUTABLE={toolchain.Vulkan.Glslc}");
+                flags.Add($"-DSPIRV-Headers_DIR={toolchain.Vulkan.SpirvConfigDir}");
             }
 
             Milestone($"configuring {spec.Name} ({backend}) ...");
-            var configure = new List<string> { "cmake", "-S", src, "-B", build };
+            var configure = new List<string> { toolchain.Cmake, "-S", src, "-B", build, "-G", "Ninja" };
             configure.AddRange(flags);
-            RunOrThrow("cmake configure failed", _runner(configure.ToArray()));
+            RunOrThrow("cmake configure failed", _runner([..configure], toolchain.Environment));
 
             Milestone($"building {spec.Name} (this can take a while) ...");
-            RunOrThrow("build failed", _runner(["cmake", "--build", build, "--config", "Release", "-j"]));
+            RunOrThrow("build failed", _runner([toolchain.Cmake, "--build", build, "-j"], toolchain.Environment));
 
             var binary = FindBinary(build, spec.BinaryNames);
             if (binary is null)
@@ -358,11 +363,21 @@ public sealed class Provisioner
                 throw new ProvisionException($"binary {string.Join("/", spec.BinaryNames)} not found in build output");
             }
 
-            // Ship the whole folder containing the binary (DLLs, libs).
-            CopyBinaryDir(spec, binary);
+            // Ship the whole folder containing the binary (DLLs, libs) plus the
+            // toolchain runtime DLLs the build depends on (MinGW runtime, vulkan-1.dll).
+            CopyBinaryDir(spec, binary, toolchain.RuntimeDlls);
             WriteManifest(spec, ToolDir(spec), version: $"src-{tag}", source: $"build:{backend}", sha256: null, backend);
             Milestone($"{spec.Name} {tag} built from source.");
         }).ConfigureAwait(false);
+    }
+
+    [ExcludeFromCodeCoverage] // the app is Windows-only; the branch is unreachable on the test host
+    private static void RequireWindows()
+    {
+        if (OperatingSystem.IsWindows() is false)
+        {
+            throw new ProvisionException("building from source is currently only supported on Windows");
+        }
     }
 
     private void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
@@ -375,12 +390,19 @@ public sealed class Provisioner
         }
     }
 
-    private void CopyBinaryDir(ToolSpec spec, string binary)
+    private void CopyBinaryDir(ToolSpec spec, string binary, IReadOnlyList<string> runtimeDlls)
     {
         var sourceDir = Path.GetDirectoryName(binary)!;
         var toolDir = ToolDir(spec);
         DeleteDirectoryTree(toolDir);
         CopyDirectory(sourceDir, toolDir);
+        foreach (var dll in runtimeDlls)
+        {
+            if (File.Exists(dll))
+            {
+                File.Copy(dll, Path.Combine(toolDir, Path.GetFileName(dll)), overwrite: true);
+            }
+        }
     }
 
     private static void CopyDirectory(string source, string dest)
@@ -483,7 +505,7 @@ public sealed class Provisioner
         {
             // System.IO.Compression does not read tar; use the tar CLI (present on Linux/macOS,
             // and on Windows via tar.exe since Windows 10).
-            var (rc, output) = SystemDetector.DefaultRunner(["tar", "-xzf", archive, "-C", dest]);
+            var (rc, output) = SystemDetector.DefaultRunner(["tar", "-xzf", archive, "-C", dest], null);
             if (rc != 0)
             {
                 throw new ProvisionException($"tar failed: {output.Trim()}");
@@ -493,6 +515,32 @@ public sealed class Provisioner
         {
             throw new ProvisionException($"unsupported archive type: {Path.GetFileName(archive)}");
         }
+    }
+
+    /// <summary>First file with the exact name <paramref name="fileName"/> under <paramref name="root"/>, or <see langword="null"/>.</summary>
+    public static string? FindFile(string root, string fileName)
+    {
+        if (!Directory.Exists(root))
+        {
+            return null;
+        }
+
+        var atRoot = Path.Combine(root, fileName);
+        if (File.Exists(atRoot))
+        {
+            return atRoot;
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            var candidate = Path.Combine(dir, fileName);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>First executable under <paramref name="root"/> whose base name is in <paramref name="names"/>.</summary>
@@ -566,7 +614,7 @@ public sealed class Provisioner
     }
 
     [ExcludeFromCodeCoverage] // best-effort cleanup of the downloaded archive
-    private static void TryDelete(string path)
+    public static void TryDelete(string path)
     {
         try
         {

@@ -20,7 +20,7 @@ public class SetupServiceTests
     public void DetectSystem_UsesInjectedRunner()
     {
         var service = new SetupService();
-        var system = service.DetectSystem(_ => (1, ""));
+        var system = service.DetectSystem((_, _) => (1, ""));
         Assert.Equal("windows", system.OsName);
         Assert.False(system.HasGpu);
     }

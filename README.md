@@ -45,9 +45,11 @@ The first start opens a guided wizard that mirrors what the old
 2. **Tools** — checks whether
    [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and
    [llama.cpp](https://github.com/ggerganov/llama.cpp) are installed, and
-   downloads the matching prebuilt binary (or builds from source when upstream
-   ships none for the OS/arch/backend — this needs `git`, `cmake` and a C
-   compiler) into the base directory.
+   downloads the matching prebuilt binary into the base directory. When
+   upstream ships none for the OS/arch/backend, the tool builds from source
+   with a fully self-provisioned, portable toolchain (a MinGW GCC compiler,
+   Ninja and CMake are downloaded on the fly — no `git`, no system compiler
+   or SDK needed; the CUDA backend still requires the NVIDIA CUDA toolkit).
 3. **Models** — recommends a Whisper and a Llama model for the machine (by RAM
    tier and GPU VRAM) and shows the full model catalog with estimated runtime
    and RAM usage.
