@@ -10,6 +10,9 @@
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>MSIX</WindowsPackageType>
+    <!-- the MSIX packaging output goes to the shared dist/ directory
+         (defined in Directory.Build.props), not the project directory -->
+    <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
   </PropertyGroup>
 
   <!-- Optional code-signing: pass -p:TranscribeCertFile=<pfx>

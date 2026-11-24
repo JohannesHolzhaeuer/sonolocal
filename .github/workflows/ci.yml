@@ -5,6 +5,10 @@ name: CI
 # coverage uploaded to Codecov), and the MSIX release artifact (uploaded from
 # PRs so it can be downloaded and installed for manual testing).
 #
+# Build output layout (see Directory.Build.props): all build/publish output
+# goes to dist/ (the MSIX to dist/AppPackages/), intermediate files to
+# %TEMP%\transcribe-build.
+#
 # Runs on windows-latest because the MSIX packaging tooling (MakeAppx from
 # the Windows SDK BuildTools) is Windows-only.
 
@@ -78,7 +82,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msix = Get-ChildItem -Recurse src/Transcribe.App/AppPackages -Filter *.msix |
+          $msix = Get-ChildItem -Recurse dist/AppPackages -Filter *.msix |
             Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
           if ($msix.Count -ne 1) {
             throw "expected exactly one app MSIX, found $($msix.Count)"
@@ -92,5 +96,5 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: transcribe-msix
-          path: src/Transcribe.App/AppPackages/*/*.msix
+          path: dist/AppPackages/*/*.msix
           if-no-files-found: error

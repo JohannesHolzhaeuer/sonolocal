@@ -13,5 +13,18 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <Company>Johannes Holzhäuer</Company>
     <Product>transcribe</Product>
+    <!-- Build output layout (applies to every project): all build and
+         publish output goes to <repo root>/dist/ — one flat directory,
+         regardless of Debug/Release or platform — and all intermediate
+         (obj) files go to %TEMP%\transcribe-build, so the repo tree stays
+         free of build artifacts. The MSIX is additionally placed in
+         dist/AppPackages/ (see Transcribe.App.csproj). -->
+    <DistDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)'))dist\</DistDir>
+    <OutputPath>$(DistDir)</OutputPath>
+    <!-- flatten dist/: the SDK would otherwise append the target framework
+         (and the runtime identifier) to the output directory -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <BaseIntermediateOutputPath>$([System.IO.Path]::GetTempPath())transcribe-build\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
   </PropertyGroup>
 </Project>
