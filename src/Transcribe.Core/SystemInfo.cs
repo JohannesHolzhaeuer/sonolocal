@@ -61,12 +61,15 @@ public sealed record SystemInfo(
 public static class SystemDetector
 {
     /// <summary>
-    /// <c>cmd -&gt; (returncode, stdout)</c>; failures (missing binary, timeout) yield (1, "").
-    /// <paramref name="environment"/> holds environment variables to set for the process
-    /// (e.g. a PATH pointing at a self-provisioned build toolchain); <see langword="null"/>
-    /// keeps the inherited environment.
+    /// <c>cmd -&gt; (returncode, stdout+stderr)</c>; failures (missing binary, timeout)
+    /// yield (1, ""). <paramref name="environment"/> holds environment variables to set
+    /// for the process (e.g. a PATH pointing at a self-provisioned build toolchain);
+    /// <see langword="null"/> keeps the inherited environment. <paramref name="timeoutMs"/>
+    /// bounds how long the process may run: detection commands use the default 30 s,
+    /// while source builds pass a generous limit.
     /// </summary>
-    public delegate (int ReturnCode, string Stdout) Runner(string[] command, IDictionary<string, string>? environment);
+    public delegate (int ReturnCode, string Stdout) Runner(
+        string[] command, IDictionary<string, string>? environment, int timeoutMs = 30_000);
 
     public const string NvmlQuery = "--query-gpu=name,memory.total,driver_version";
     public const string NvmlFormat = "--format=csv,noheader,nounits";
@@ -81,9 +84,10 @@ public static class SystemDetector
         ["aarch64"] = "aarch64",
     };
 
-    /// <summary>Runs a command, capturing stdout; failures yield (1, "").</summary>
+    /// <summary>Runs a command, capturing stdout+stderr; failures yield (1, "").</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static (int, string) DefaultRunner(string[] command, IDictionary<string, string>? environment)
+    public static (int, string) DefaultRunner(
+        string[] command, IDictionary<string, string>? environment, int timeoutMs = 30_000)
     {
         try
         {
@@ -112,14 +116,23 @@ public static class SystemDetector
             }
 
             process.Start();
+            // read stderr on a side thread: reading the two streams sequentially can
+            // deadlock once a pipe buffer fills up
+            var stderr = string.Empty;
+            var reader = new Thread(() => stderr = process.StandardError.ReadToEnd())
+            {
+                IsBackground = true, // ends once the process closes its streams
+            };
+            reader.Start();
             var stdout = process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(30_000))
+            reader.Join();
+            if (!process.WaitForExit(timeoutMs))
             {
                 process.Kill(entireProcessTree: true);
                 return (1, string.Empty);
             }
-            return (process.ExitCode, stdout);
+            var output = stderr.Length > 0 ? $"{stdout}{Environment.NewLine}{stderr}" : stdout;
+            return (process.ExitCode, output);
         }
         catch (Exception)
         {

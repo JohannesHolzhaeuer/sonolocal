@@ -352,10 +352,14 @@ public sealed class Provisioner
             Milestone($"configuring {spec.Name} ({backend}) ...");
             var configure = new List<string> { toolchain.Cmake, "-S", src, "-B", build, "-G", "Ninja" };
             configure.AddRange(flags);
-            RunOrThrow("cmake configure failed", _runner([..configure], toolchain.Environment));
+            RunOrThrow(
+                "cmake configure failed",
+                _runner([..configure], toolchain.Environment, BuildToolchain.ConfigureTimeoutMs));
 
             Milestone($"building {spec.Name} (this can take a while) ...");
-            RunOrThrow("build failed", _runner([toolchain.Cmake, "--build", build, "-j"], toolchain.Environment));
+            RunOrThrow(
+                "build failed",
+                _runner([toolchain.Cmake, "--build", build, "-j"], toolchain.Environment, BuildToolchain.BuildTimeoutMs));
 
             var binary = FindBinary(build, spec.BinaryNames);
             if (binary is null)

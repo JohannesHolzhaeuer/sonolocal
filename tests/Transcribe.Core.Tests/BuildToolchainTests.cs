@@ -13,6 +13,13 @@ public class BuildToolchainTests
         ]}
         """;
 
+    private const string SevenZipReleaseJson = """
+        {"tag_name": "26.06", "draft": false, "assets": [
+          {"name": "7zr.exe", "browser_download_url": "https://example.org/7zr.exe", "size": 570000},
+          {"name": "7z2606-x64.exe", "browser_download_url": "https://example.org/7z2606-x64.exe", "size": 1580000}
+        ]}
+        """;
+
     private const string NinjaReleaseJson = """
         {"tag_name": "v1.13.2", "draft": false, "assets": [
           {"name": "ninja-win.zip", "browser_download_url": "https://example.org/ninja-win.zip", "size": 300000}
@@ -45,6 +52,7 @@ public class BuildToolchainTests
         """;
 
     private static (string UrlPart, string Json)[] DefaultFetchRoutes() => [
+        ("ip7z/7zip", SevenZipReleaseJson),
         ("skeeto/w64devkit", W64ReleaseJson),
         ("ninja-build/ninja", NinjaReleaseJson),
         ("Kitware/CMake", CmakeReleaseJson),
@@ -76,6 +84,7 @@ public class BuildToolchainTests
     }
 
     private static (string UrlPart, Action<string> Write)[] DefaultDownloadRoutes() => [
+        ("example.org/7zr.exe", dest => File.WriteAllBytes(dest, [0x00])),
         ("w64devkit-x64", dest => File.WriteAllBytes(dest, [0x4D, 0x5A])),
         ("ninja-win.zip", dest => WriteZip(dest, ("ninja.exe", "ninja"))),
         ("example.org/cmake.zip", dest => WriteZip(dest, ("cmake-4.5.1-windows-x86_64/bin/cmake.exe", "cmake"))),
@@ -145,8 +154,9 @@ public class BuildToolchainTests
     }
 
     /// <summary>
-    /// Emulates the w64devkit SFX and the cmake configure/--build/--install invocations.
-    /// cmake is recognized by its second argument (it may be any path).
+    /// Emulates the 7zr extraction of the w64devkit SFX and the cmake
+    /// configure/--build/--install invocations. 7zr and cmake are recognized by
+    /// their second argument (they may be any path).
     /// </summary>
     private sealed class FakeBuild
     {
@@ -154,7 +164,10 @@ public class BuildToolchainTests
 
         public List<string[]> Commands { get; } = [];
 
-        /// <summary>Exit code / output for the w64devkit SFX invocation.</summary>
+        /// <summary>Timeouts passed to the runner, parallel to <see cref="Commands"/>.</summary>
+        public List<int> Timeouts { get; } = [];
+
+        /// <summary>Exit code / output for the 7zr extraction invocation.</summary>
         public int SfxExit { get; set; }
         public string SfxOutput { get; set; } = "";
         public bool SfxCreatesMarker { get; set; } = true;
@@ -182,15 +195,17 @@ public class BuildToolchainTests
         /// <summary>When true, the loader build puts its outputs one level down (FindFile subdir scan).</summary>
         public bool NestOutputs { get; set; }
 
-        public (int, string) Run(string[] command, IDictionary<string, string>? environment)
+        public (int, string) Run(string[] command, IDictionary<string, string>? environment, int timeoutMs)
         {
             Commands.Add(command);
+            Timeouts.Add(timeoutMs);
 
-            if (command[0].EndsWith(".7z.exe", StringComparison.Ordinal))
+            // "7zr.exe x -y -o<dir> <sfx>" - extracts a w64devkit/ tree into <dir>
+            if (command.Length > 1 && command[1] == "x" && command[0].EndsWith("7zr.exe", StringComparison.Ordinal))
             {
                 if (SfxExit == 0 && SfxCreatesMarker)
                 {
-                    var extracted = Path.Combine(Path.GetDirectoryName(command[0])!, "w64devkit");
+                    var extracted = Path.Combine(command[3]["-o".Length..], "w64devkit");
                     Directory.CreateDirectory(Path.Combine(extracted, "bin"));
                     File.WriteAllText(Path.Combine(extracted, "bin", "gcc.exe"), "gcc");
                     File.WriteAllText(Path.Combine(extracted, "bin", "libgcc_s_seh-1.dll"), "dll");
@@ -340,10 +355,19 @@ public class BuildToolchainTests
             Assert.StartsWith(
                 result.GccDir + Path.PathSeparator + result.NinjaDir + Path.PathSeparator,
                 result.Environment["PATH"]);
+            // 7zr is provisioned (kept as the extraction marker) and used to unpack the SFX
+            var sevenZip = Path.Combine(root, "7z", "7zr.exe");
+            Assert.True(File.Exists(sevenZip));
+            var extraction = setup.Build.Commands.Single(c => c.Length > 1 && c[1] == "x");
+            Assert.Equal(sevenZip, extraction[0]);
+            Assert.Equal($"-o{root}", extraction[3]);
+            // the extraction runs with a generous timeout (the default 30 s would kill it)
+            Assert.True(setup.Build.Timeouts[setup.Build.Commands.IndexOf(extraction)] > 30_000);
             // downloaded archives are cleaned up
             Assert.False(File.Exists(Path.Combine(root, "downloads", "w64devkit-x64-2.11.0.7z.exe")));
             Assert.False(File.Exists(Path.Combine(root, "downloads", "ninja-win.zip")));
             var log = string.Join("\n", setup.Milestones);
+            Assert.Contains("downloading 7zr.exe", log);
             Assert.Contains("downloading w64devkit-x64-2.11.0.7z.exe", log);
             Assert.Contains("installing MinGW toolchain (w64devkit) ...", log);
             Assert.Contains("downloading ninja-win.zip", log);
@@ -388,6 +412,26 @@ public class BuildToolchainTests
 
         Assert.Equal(cmake, result.Cmake);
         Assert.Empty(setup.Build.Commands);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_UsesCached7zr()
+    {
+        using var dir = new TempDir();
+        var (_, scope) = FakeSystemCmake(dir);
+        using (scope)
+        {
+            // a previously downloaded 7zr is reused without a release lookup
+            var sevenZip = Path.Combine(dir.Path, "toolchain", "7z", "7zr.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(sevenZip)!);
+            File.WriteAllBytes(sevenZip, [0x00]);
+            var fetch = (Func<string, Task<string>>)(url => url.Contains("ip7z/7zip")
+                ? throw new HttpRequestException("must not fetch")
+                : DefaultFetch()(url));
+            var setup = CreateToolchain(dir, fetch: fetch);
+            var result = await setup.Toolchain.EnsureAsync("cpu");
+            Assert.True(File.Exists(Path.Combine(result.GccDir, "gcc.exe")));
+        }
     }
 
     [Fact]
@@ -508,16 +552,44 @@ public class BuildToolchainTests
     public async Task EnsureAsync_W64DevKitReleaseFetchFailureThrows()
     {
         using var dir = new TempDir();
-        var setup = CreateToolchain(dir, fetch: _ => throw new HttpRequestException("offline"));
+        // the 7zr release lookup (which comes first) must succeed, only w64devkit fails
+        var fetch = (Func<string, Task<string>>)(url => url.Contains("skeeto/w64devkit")
+            ? throw new HttpRequestException("offline")
+            : DefaultFetch()(url));
+        var setup = CreateToolchain(dir, fetch: fetch);
         var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("cpu"));
         Assert.Equal("could not fetch skeeto/w64devkit releases: offline", exc.Message);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_7zrDownloadFailureThrows()
+    {
+        using var dir = new TempDir();
+        var setup = CreateToolchain(dir, download: DownloadWith("example.org/7zr.exe", _ => throw new HttpRequestException("offline")));
+        var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("cpu"));
+        Assert.Equal("could not download 7zr.exe: offline", exc.Message);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_7zrAssetMissingThrows()
+    {
+        using var dir = new TempDir();
+        const string json = """
+            {"tag_name": "26.06", "draft": false, "assets": [
+              {"name": "7z2606-x64.exe", "browser_download_url": "https://example.org/x", "size": 1}
+            ]}
+            """;
+        var setup = CreateToolchain(dir, fetch: FetchWith("ip7z/7zip", json));
+        var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("cpu"));
+        Assert.Equal("no 7zr.exe asset in release 26.06", exc.Message);
     }
 
     [Fact]
     public async Task EnsureAsync_DownloadFailureThrows()
     {
         using var dir = new TempDir();
-        var setup = CreateToolchain(dir, download: (_, _, _) => throw new HttpRequestException("offline"));
+        // the w64devkit SFX download fails (the 7zr download before it succeeds)
+        var setup = CreateToolchain(dir, download: DownloadWith("w64devkit-x64", _ => throw new HttpRequestException("offline")));
         var exc = await Assert.ThrowsAsync<ProvisionException>(() => setup.Toolchain.EnsureAsync("cpu"));
         Assert.Equal("could not download w64devkit-x64-2.11.0.7z.exe: offline", exc.Message);
     }
@@ -564,7 +636,9 @@ public class BuildToolchainTests
                 configures[2]);
             Assert.Contains("-DBUILD_TESTS=OFF", configures[2]);
             Assert.Equal(2, setup.Build.Commands.Count(c => c.Length > 1 && c[1] == "--install"));
-            Assert.Equal(1, setup.Build.Commands.Count(c => c.Length > 1 && c[1] == "--build"));
+            var buildIndex = setup.Build.Commands.FindIndex(c => c.Length > 1 && c[1] == "--build");
+            // compiling gets the long timeout, not the 30 s detection default
+            Assert.Equal(BuildToolchain.BuildTimeoutMs, setup.Build.Timeouts[buildIndex]);
 
             var log = string.Join("\n", setup.Milestones);
             Assert.Contains("downloading KhronosGroup/Vulkan-Headers source (vulkan-sdk-1.4.363.0)", log);

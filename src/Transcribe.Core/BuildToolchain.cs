@@ -43,6 +43,12 @@ public sealed record ToolchainResult(
 /// </summary>
 public sealed class BuildToolchain
 {
+    /// <summary>Timeout for extraction and configure/install steps.</summary>
+    public const int ConfigureTimeoutMs = 10 * 60 * 1000;
+
+    /// <summary>Timeout for compiling (the Vulkan loader, whisper.cpp, llama.cpp).</summary>
+    public const int BuildTimeoutMs = 30 * 60 * 1000;
+
     private readonly Func<string, Task<string>> _fetchJson;
     private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
     private readonly SystemDetector.Runner _runner;
@@ -160,6 +166,7 @@ public sealed class BuildToolchain
             return binDir;
         }
 
+        var sevenZip = await Ensure7zAsync().ConfigureAwait(false);
         var release = await LatestReleaseAsync("skeeto/w64devkit").ConfigureAwait(false);
         var asset = release.AssetList.FirstOrDefault(a =>
             a.Name.StartsWith("w64devkit-x64-", StringComparison.Ordinal) &&
@@ -168,20 +175,48 @@ public sealed class BuildToolchain
 
         var archive = await DownloadAsync(asset).ConfigureAwait(false);
         _milestone("installing MinGW toolchain (w64devkit) ...");
-        // the 7z self-extracting archive (run with /S) extracts into a "w64devkit/"
-        // directory next to the archive itself - it ignores /D= - so the result
-        // is moved into place afterwards
-        var (rc, output) = _runner([archive, "/S"], null);
-        var extracted = Path.Combine(Path.GetDirectoryName(archive)!, "w64devkit");
-        if (rc != 0 || !File.Exists(Path.Combine(extracted, "bin", "gcc.exe")))
+        Provisioner.DeleteDirectoryTree(dir); // a partial extraction from a failed attempt
+        // the release asset is a 7z self-extracting archive. Running it shows a GUI
+        // dialog, so instead 7zr (a plain console tool) extracts the 7z payload
+        // embedded in the SFX; it creates the "w64devkit/" directory in -o<dir>.
+        var (rc, output) = _runner(
+            [sevenZip, "x", "-y", $"-o{RootDir}", archive], null, ConfigureTimeoutMs);
+        if (rc != 0 || !File.Exists(Path.Combine(binDir, "gcc.exe")))
         {
             throw new ProvisionException($"w64devkit extraction failed: {Tail(output)}");
         }
 
-        Provisioner.DeleteDirectoryTree(dir);
-        Directory.Move(extracted, dir);
         Provisioner.TryDelete(archive);
         return binDir;
+    }
+
+    /// <summary>
+    /// Downloads <c>7zr.exe</c> (the 7-Zip console tool) from the official
+    /// <c>ip7z/7zip</c> releases; needed to unpack the w64devkit SFX without running it.
+    /// </summary>
+    private async Task<string> Ensure7zAsync()
+    {
+        var exe = Path.Combine(RootDir, "7z", "7zr.exe");
+        if (File.Exists(exe))
+        {
+            return exe;
+        }
+
+        var release = await LatestReleaseAsync("ip7z/7zip").ConfigureAwait(false);
+        var asset = release.AssetList.FirstOrDefault(a => a.Name == "7zr.exe")
+            ?? throw new ProvisionException($"no 7zr.exe asset in release {release.TagName}");
+        _milestone($"downloading 7zr.exe ({Provisioner.HumanSize(asset.Size)}) ...");
+        Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+        try
+        {
+            await _downloadFile(new Uri(asset.BrowserDownloadUrl), exe, null).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            throw new ProvisionException($"could not download 7zr.exe: {exc.Message}");
+        }
+
+        return exe;
     }
 
     private async Task<string> EnsureNinjaAsync()
@@ -287,8 +322,8 @@ public sealed class BuildToolchain
             $"-DCMAKE_INSTALL_PREFIX={prefix}",
         };
         configure.AddRange(extraFlags);
-        RunOrThrow($"{repo} configure failed", _runner([..configure], env));
-        RunOrThrow($"{repo} install failed", _runner([cmake, "--install", build], env));
+        RunOrThrow($"{repo} configure failed", _runner([..configure], env, ConfigureTimeoutMs));
+        RunOrThrow($"{repo} install failed", _runner([cmake, "--install", build], env, ConfigureTimeoutMs));
         if (!File.Exists(marker))
         {
             throw new ProvisionException($"{configDirName}Config.cmake not found after installing {repo}");
@@ -319,8 +354,8 @@ public sealed class BuildToolchain
             $"-DVulkanHeaders_DIR={Path.Combine(headersPrefix, "share", "cmake", "VulkanHeaders")}",
             "-DBUILD_TESTS=OFF",
         };
-        RunOrThrow("Vulkan loader configure failed", _runner([..configure], env));
-        RunOrThrow("Vulkan loader build failed", _runner([cmake, "--build", build, "-j"], env));
+        RunOrThrow("Vulkan loader configure failed", _runner([..configure], env, ConfigureTimeoutMs));
+        RunOrThrow("Vulkan loader build failed", _runner([cmake, "--build", build, "-j"], env, BuildTimeoutMs));
 
         var (dll, library) = FindLoaderOutputs(build);
         if (dll is null || library is null)

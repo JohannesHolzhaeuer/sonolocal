@@ -8,7 +8,7 @@ public class SystemInfoTests
         (int Rc, string Out)? nvidiaSmi = null,
         (int Rc, string Out)? vulkanInfo = null)
     {
-        return (cmd, _) =>
+        return (cmd, _, _) =>
         {
             if (cmd[0] == "nvidia-smi")
             {

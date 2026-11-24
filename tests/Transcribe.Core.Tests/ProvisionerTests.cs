@@ -453,7 +453,7 @@ public class ProvisionerTests
             buildArea: buildArea.Path,
             fetchJson: FakeFetch(NoAssetReleaseJson()),
             downloadFile: FakeTarballDownload("llama.cpp", "b510"),
-            runner: (cmd, env) => calls.Run(cmd, env),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
             milestone: milestones.Add,
             toolchain: _ => Task.FromResult(toolchain));
         var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
@@ -516,7 +516,7 @@ public class ProvisionerTests
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(NoAssetReleaseJson()),
             downloadFile: FakeTarballDownload("llama.cpp", "b510"),
-            runner: (cmd, env) => calls.Run(cmd, env),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
             toolchain: _ => Task.FromResult(FakeToolchain(area.Path, vulkan)));
         var status = await provisioner.EnsureAsync(Tools.Llama, backend, "windows", "riscv64");
         Assert.True(status.Ok);
@@ -569,7 +569,7 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         using var area = new TempDir("area");
-        var runner = (SystemDetector.Runner)((cmd, _) =>
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
             cmd.Length >= 2 && cmd[1] == "-S" ? (0, "ok") : (1, new string('x', 600)));
         var provisioner = new Provisioner(
             dir.Path,
@@ -589,7 +589,7 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         using var area = new TempDir("area");
-        var runner = (SystemDetector.Runner)((cmd, _) => cmd.Length >= 2 && cmd[1] == "-S"
+        var runner = (SystemDetector.Runner)((cmd, _, _) => cmd.Length >= 2 && cmd[1] == "-S"
             ? (1, "short cmake error") // under the 500-char truncation threshold
             : (0, "ok"));
         var provisioner = new Provisioner(
@@ -622,7 +622,7 @@ public class ProvisionerTests
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(NoAssetReleaseJson()),
             downloadFile: FakeTarballDownload("llama.cpp", "b510"),
-            runner: (cmd, env) => calls.Run(cmd, env),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
             toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
         var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "riscv64");
         Assert.False(status.Ok);
