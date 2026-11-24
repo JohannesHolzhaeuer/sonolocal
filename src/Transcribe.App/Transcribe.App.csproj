@@ -1,0 +1,79 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Transcribe.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>MSIX</WindowsPackageType>
+  </PropertyGroup>
+
+  <!-- Optional code-signing: pass -p:TranscribeCertFile=<pfx>
+       (-p:TranscribeCertPassword=<pw>) to produce a signed MSIX. The
+       certificate subject must match the appxmanifest Publisher (CN=Transcribe). -->
+  <PropertyGroup Condition="'$(TranscribeCertFile)' != ''">
+    <PackageCertificateKeyFile>$(TranscribeCertFile)</PackageCertificateKeyFile>
+    <PackageCertificatePassword>$(TranscribeCertPassword)</PackageCertificatePassword>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Transcribe.Core\Transcribe.Core.csproj" />
+  </ItemGroup>
+
+  <!-- The MSIX Identity Version is kept in sync with the MSBuild version (the
+       release-please-managed <Version> in Directory.Build.props, always three
+       parts); the appx schema requires four, hence the ".0" build suffix. The
+       source Package.appxmanifest value is a placeholder overwritten by the
+       build, so it is never hand-edited. -->
+  <UsingTask TaskName="SyncAppxVersion"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+        using System;
+        using System.IO;
+        using System.Text.RegularExpressions;
+
+        public class SyncAppxVersion : Microsoft.Build.Utilities.Task
+        {
+            [Microsoft.Build.Framework.Required]
+            public string ManifestFile { get; set; }
+
+            [Microsoft.Build.Framework.Required]
+            public string DesiredVersion { get; set; }
+
+            public override bool Execute()
+            {
+                // only the Identity attribute has whitespace before "Version="
+                var content = File.ReadAllText(ManifestFile);
+                var updated = Regex.Replace(content, @"(?<=\sVersion="")\d+\.\d+\.\d+\.\d+", DesiredVersion);
+                if (!string.Equals(content, updated, StringComparison.Ordinal))
+                {
+                    File.WriteAllText(ManifestFile, updated);
+                }
+
+                return true;
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <!-- before every MSIX target that reads the manifest (package name and
+       recipe derive from it), not just the manifest generation itself -->
+  <Target Name="SyncAppxManifestVersion"
+          BeforeTargets="_ValidatePresenceOfAppxManifestItems;_GenerateAppxPackageRecipeFile;_ComputeAppxPackageOutput;_GenerateCurrentProjectAppxManifest">
+    <SyncAppxVersion
+      ManifestFile="$(MSBuildProjectDirectory)\Package.appxmanifest"
+      DesiredVersion="$(Version).0" />
+  </Target>
+</Project>

@@ -1,0 +1,171 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class SetupServiceTests
+{
+    private static SystemInfo Machine(bool gpu = false, bool vulkan = false, long ramGb = 16) =>
+        new("windows", "x86_64", 8, ramGb * 1024 * 1024 * 1024,
+            gpu ? [new Gpu("NVIDIA T4000", 8L << 30, "551")] : [],
+            VulkanAvailable: vulkan);
+
+    [Fact]
+    public void Ctor_DefaultsToAppDataBaseDir()
+    {
+        Assert.Equal(AppPaths.BaseDir, new SetupService().BaseDir);
+        Assert.Equal(@"C:\custom", new SetupService(@"C:\custom").BaseDir);
+    }
+
+    [Fact]
+    public void DetectSystem_UsesInjectedRunner()
+    {
+        var service = new SetupService();
+        var system = service.DetectSystem(_ => (1, ""));
+        Assert.Equal("windows", system.OsName);
+        Assert.False(system.HasGpu);
+    }
+
+    [Theory]
+    [InlineData(true, false, null, "cuda")]
+    [InlineData(false, true, null, "vulkan")]
+    [InlineData(false, false, null, "cpu")]
+    [InlineData(true, false, "cpu", "cpu")]
+    [InlineData(false, false, "cuda", "cuda")]
+    public void PickBackend(bool gpu, bool vulkan, string? override_, string expected)
+    {
+        var service = new SetupService();
+        Assert.Equal(expected, service.PickBackend(Machine(gpu, vulkan), override_));
+    }
+
+    [Fact]
+    public void RecommendModels_DelegatesToCatalog()
+    {
+        var service = new SetupService();
+        var recommendation = service.RecommendModels(Machine(ramGb: 24), "cpu");
+        Assert.Equal("medium", recommendation.Whisper.Name);
+    }
+
+    [Fact]
+    public void IsConfigured_FalseOnFreshBaseDir()
+    {
+        using var dir = new TempDir();
+        Assert.False(new SetupService(dir.Path).IsConfigured());
+    }
+
+    [Fact]
+    public void IsConfigured_RequiresRecordingsDirAndCompleteTools()
+    {
+        using var dir = new TempDir();
+        var service = new SetupService(dir.Path);
+
+        // recordings dir alone is not enough
+        var recordingsDir = Path.Combine(dir.Path, "recordings");
+        Directory.CreateDirectory(recordingsDir);
+        PlaudState.SaveRecordingsDir(recordingsDir, dir.Path);
+        Assert.False(service.IsConfigured());
+
+        // ... and tools alone are not enough
+        var provisioner = new Provisioner(dir.Path);
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        provisioner.RecordEnvironment("cpu",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "1"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "2"),
+        ]);
+        Assert.True(service.EnvironmentReady());
+        // (recordings dir was saved above, so now it is fully configured)
+        Assert.True(service.IsConfigured());
+    }
+
+    [Fact]
+    public async Task EnsureToolsAsync_InstallsBothToolsWithMilestones()
+    {
+        using var dir = new TempDir();
+        var milestones = new List<string>();
+        var service = new SetupService(dir.Path);
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: _ => Task.FromResult(ReleaseJson),
+            downloadFile: (uri, dest, progress) =>
+            {
+                using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("bin/main.exe").Open().Close();
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            });
+        var statuses = await service.EnsureToolsAsync("cpu", Machine(), milestone: milestones.Add, provisioner: provisioner);
+
+        Assert.Equal(Tools.All.Count, statuses.Count);
+        Assert.All(statuses, s => Assert.True(s.Ok));
+        Assert.Contains("checking whisper ...", milestones);
+        Assert.Contains("checking llama ...", milestones);
+    }
+
+    // No injected Provisioner: the default wiring is created, and the already
+    // installed tools short-circuit before any network access.
+    [Fact]
+    public async Task EnsureToolsAsync_WithoutInjectedProvisioner_UsesDefaultWiring()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/manifest.json", "{\"version\": \"1\"}");
+        dir.CreateFile("tools/whisper/main.exe");
+        dir.CreateFile("tools/llama/manifest.json", "{\"version\": \"2\"}");
+        dir.CreateFile("tools/llama/main.exe");
+        var service = new SetupService(dir.Path);
+        var statuses = await service.EnsureToolsAsync("cpu", Machine());
+        Assert.All(statuses, s => Assert.True(s.Ok));
+    }
+
+    [Fact]
+    public async Task EnsureToolsAsync_DryRunPlansBothTools()
+    {
+        using var dir = new TempDir();
+        var service = new SetupService(dir.Path);
+        var provisioner = new Provisioner(dir.Path, fetchJson: _ => Task.FromResult(ReleaseJson));
+        var statuses = await service.EnsureToolsAsync("cpu", Machine(), dryRun: true, provisioner: provisioner);
+        Assert.All(statuses, s =>
+        {
+            Assert.False(s.Ok);
+            Assert.Equal("planned", s.Detail);
+            Assert.NotNull(s.Planned);
+        });
+    }
+
+    [Fact]
+    public async Task EnsureToolsAsync_MissingToolYieldsFailedStatus()
+    {
+        using var dir = new TempDir();
+        var service = new SetupService(dir.Path);
+        var provisioner = new Provisioner(dir.Path, fetchJson: _ => Task.FromResult("not json"));
+        var statuses = await service.EnsureToolsAsync("cpu", Machine(), provisioner: provisioner);
+        Assert.All(statuses, s =>
+        {
+            Assert.False(s.Ok);
+            Assert.Contains("unexpected releases payload", s.Detail);
+        });
+    }
+
+    [Fact]
+    public void RecordEnvironment_PersistsState()
+    {
+        using var dir = new TempDir();
+        var service = new SetupService(dir.Path);
+        var document = service.RecordEnvironment("vulkan",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b1"),
+        ]);
+        Assert.Equal("vulkan", (string)document["backend"]!);
+        Assert.True(File.Exists(EnvironmentState.StateFile(dir.Path)));
+    }
+
+    private const string ReleaseJson = """
+        [
+          {"tag_name": "b520", "draft": false, "assets": [
+             {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w.zip", "size": 1000},
+             {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l.zip", "size": 2000}
+          ]}
+        ]
+        """;
+}

@@ -1,21 +1,22 @@
 name: release-please
 
 # Release automation:
-#   * googleapis/release-please-action (release-type: python) opens and
+#   * googleapis/release-please-action (release-type: simple) opens and
 #     maintains a release PR on every releasable merge into main: it bumps
-#     pyproject.toml `[project].version`, rewrites src/transcribe/version.py
-#     (via the `# x-release-please-version` marker), and regenerates
-#     CHANGELOG.md from Conventional Commits.
+#     the `<Version>` in Directory.Build.props and the appxmanifest Identity
+#     Version (via the `extra-files` xml entries in
+#     release-please-config.json), and regenerates CHANGELOG.md from
+#     Conventional Commits.
 #   * release-please does NOT create the GitHub release itself. The
 #     "Detect version to publish" step notices when a release PR has just
 #     bumped the version and calls release-artifact.yml. That workflow
-#     creates a DRAFT release, builds and uploads the source archive, and
-#     only then publishes it. This ordering is required because published
-#     releases are immutable and reject later asset uploads. It also means
-#     release-please never sees its own release, so release-artifact.yml has
-#     to swap the merged release PR's "autorelease: pending" label for
-#     "autorelease: tagged" itself: release-please refuses to open the next
-#     release PR while a merged one is pending.
+#     creates a DRAFT release, builds and uploads the MSIX, and only then
+#     publishes it. This ordering is required because published releases are
+#     immutable and reject later asset uploads. It also means release-please
+#     never sees its own release, so release-artifact.yml has to swap the
+#     merged release PR's "autorelease: pending" label for "autorelease:
+#     tagged" itself: release-please refuses to open the next release PR
+#     while a merged one is pending.
 #
 # The reusable workflow is called in the same run because a separate
 # `release: published` trigger would NOT fire when release-please uses the
@@ -25,12 +26,13 @@ name: release-please
 # Optional: when the `holzhaeuer-release` GitHub App is configured (repository
 # variable HOLZHAEUER_RELEASE_APP_ID and secret
 # HOLZHAEUER_RELEASE_PRIVATE_KEY), its token is used instead. This is not
-# required for attaching the source archive, but makes release-please's own
-# events start other workflows.
+# required for attaching the MSIX, but makes release-please's own events
+# start other workflows.
 #
-# Single place version lives for release-please: `pyproject.toml`. The runtime
-# module `src/transcribe/version.py` is kept in sync by the marker rewrite AND
-# by `build/sync_version.py` (also invoked from CI on main).
+# Single place the version lives for release-please: `Directory.Build.props`.
+# The appxmanifest Identity Version is managed by the same release PR (three-
+# part form) and normalized to the four-part appx form by the build before
+# packaging.
 
 on:
   push:
@@ -76,7 +78,7 @@ jobs:
         id: release
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
-          release-type: python
+          release-type: simple
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           skip-github-release: true
@@ -84,7 +86,11 @@ jobs:
       - name: Detect version to publish
         id: version
         run: |
-          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          version=$(sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' Directory.Build.props | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::could not read <Version> from Directory.Build.props"
+            exit 1
+          fi
           tag="v${version}"
           echo "tag_name=${tag}" >> "$GITHUB_OUTPUT"
           echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
@@ -95,7 +101,7 @@ jobs:
           fi
 
   release-artifact:
-    name: Build + attach source archive
+    name: Build + attach MSIX
     needs: release-please
     if: needs.release-please.outputs.create_release == 'true'
     uses: ./.github/workflows/release-artifact.yml

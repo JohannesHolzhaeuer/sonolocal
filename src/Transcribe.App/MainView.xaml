@@ -1,0 +1,18 @@
+<UserControl
+    x:Class="Transcribe.App.MainView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="transcribe" FontSize="24" FontWeight="SemiBold" />
+        <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="8">
+                <TextBlock x:Name="SystemText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />
+                <TextBlock x:Name="ToolsText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />
+                <TextBlock x:Name="ModelsText" FontSize="14" TextWrapping="Wrap" />
+                <TextBlock x:Name="RecordingsText" FontSize="14" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="13" Opacity="0.75" />
+        <Button Content="Re-run setup wizard" MinWidth="180" Click="OnRerun" />
+    </StackPanel>
+</UserControl>

@@ -4,105 +4,123 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## Project overview
 
-`transcribe` is a **command line tool** that reads audio files from a local
-path (or a cloud storage location), transcribes them **locally with Whisper**,
-and summarizes the result **locally with a Llama model**. Nothing leaves the
+`transcribe` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK,
+packaged MSIX)** that transcribes audio **locally with Whisper** and
+summarizes the result **locally with a Llama model**. Nothing leaves the
 machine.
 
 Distribution & self-provisioning design:
 
-* The tool ships as an **`exe`** placed in a directory the user chooses
-  (`%APPDATA%`, current directory, or any custom directory).
-* On **first start** it checks whether all needed tools are available and
-  downloads or builds the missing ones (Whisper with GPU support, a Llama
-  runtime, ...).
-* Files needed to **build** anything go into **`%TEMP%`** only.
+* The app ships as a **packaged MSIX** (x64), built with
+  `dotnet publish -p:PublishAppxPackage=true`.
+* On **first start** it shows a **setup wizard** that checks whether all
+  needed tools are available and downloads or builds the missing ones
+  (Whisper with GPU support, a Llama runtime, ...).
+* Runtime tools/models go to **`%APPDATA%\transcribe`**; files needed to
+  **build** anything go to **`%TEMP%\transcribe`** only.
 * At runtime it uses **system-specific binaries/builds**: NVIDIA (CUDA) or
   Vulkan when a compatible GPU is present, CPU otherwise.
 * It **recommends models per system** (e.g. one set for < 16 GB RAM, another
   for < 32 GB RAM) and offers a variety of models with estimated execution
   time and RAM usage.
 
-**First implementation step:** the requirement check and provisioning
-("doctor", `transcribe doctor`) — detect the system, verify what is
-installed, and download/build the missing tools, then recommend models.
-Everything else (using the tools) comes in later steps.
+**Current step:** the setup wizard (GUI parity to the old Python
+`transcribe doctor`: system detection, backend selection, whisper.cpp /
+llama.cpp provisioning, model recommendations, plus the Plaud Note
+recordings-directory setup and plaude-CLI check). Transcription and
+summarization of recordings come in later steps.
 
 ## Repository layout
 
 ```
 .
-├── pyproject.toml                 # packaging + pytest/coverage + ruff config (version source of truth)
-├── package.json                   # dev-only commitlint tooling
-├── commitlint.config.ts           # Conventional Commits rules
-├── build.py                       # builds/validates dist/transcribe-v<version>-source.zip (stdlib only)
-├── build/                         # build tooling (stdlib only)
-│   └── sync_version.py            # mirror pyproject version into src/transcribe/version.py
-├── src/transcribe/                # the CLI package
-│   ├── __init__.py                # exposes __version__
-│   ├── version.py                 # runtime version mirror (release-please-managed)
-│   ├── cli.py                     # argparse entry point (--version, doctor, plaud list/download)
-│   ├── doctor/                    # requirement check + provisioning ("doctor")
-│       ├── doctor.py              # run_doctor flow, prompts, exit codes
-│       ├── system_info.py         # OS/CPU/RAM/GPU detection
-│       ├── backends.py            # cuda/vulkan/cpu backend selection
-│       ├── tools.py               # ToolSpec (whisper/llama) + prebuilt asset matching
-│       ├── provisioner.py         # check / download / build from source
-│       ├── state.py               # environment.json (atomic writes)
-│       └── models.py              # model catalog + per-system recommendations
-│   └── plaud/                     # Plaud Note access via the external plaude CLI
-│       ├── client.py              # plaude invocations, JSON parsing, exit-code mapping
-│       ├── plaud.py               # `transcribe plaud list`/`download` flows
-│       └── state.py               # plaud.json (recordings dir, first-run prompt)
-├── tests/                         # pytest suite (imports the package from src/)
-└── .github/                       # workflows, release-please, dependabot
+├── Transcribe.slnx                  # solution (slnx format; maps the App to x64)
+├── Directory.Build.props            # shared build settings + the release version
+├── package.json / commitlint.config.ts   # dev-only commitlint tooling
+├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
+│   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
+│   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
+│   ├── Tools.cs                     # ToolSpec (whisper/llama) + prebuilt asset matching
+│   ├── Provisioner.cs               # check / download / build from source / install
+│   ├── Models.cs                    # model catalog + per-system recommendations
+│   ├── Plaud.cs                     # plaude CLI invocations, JSON parsing, exit codes
+│   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json)
+│   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
+│   ├── Executables.cs               # PATH lookup (excluded from coverage)
+│   └── AtomicWrite.cs               # atomic JSON state writes
+├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
+│   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
+│   ├── App.xaml(.cs)                # app entry
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or MainView
+│   ├── MainView.xaml(.cs)           # already-configured state
+│   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (184 tests)
+└── .github/                         # workflows, dependabot, commitlint
 ```
 
 ## Golden rules
 
-1. **Keep testable logic plain.** Anything unit-testable belongs in modules
-   that import without CUDA/Vulkan/Whisper/llama installed. Heavy local
-   tooling is provisioned at runtime and is never a mandatory import
-   dependency.
+1. **Keep testable logic plain.** Anything unit-testable belongs in
+   `Transcribe.Core` (net11.0, no WinUI/Windows-App-SDK imports; OS/network
+   I/O goes through injectable seams). The `Transcribe.App` UI layer is not
+   unit-tested (it is excluded from Codecov via `codecov.yml`).
 2. **Local-only.** Transcription and summarization never call cloud APIs. No
-   audio or transcript may leave the machine.
-3. **Downloads go to the user-chosen directory; build scratch goes to
-   `%TEMP%`.** Never drop build files into the working directory or the repo.
-4. **Do not hand-edit the version.** `pyproject.toml` (`[project].version`)
-   is the release-please source of truth; `src/transcribe/version.py` is the
-   runtime mirror, kept in sync by `build/sync_version.py` and by
-   release-please via the `# x-release-please-version` marker. Run
-   `python build/sync_version.py --check` if unsure.
-5. **`dist/` is build output only.** It is gitignored and never committed;
-   it is produced by `build.py` and CI.
+   audio or transcript may leave the machine; the only network access is
+   downloading prebuilt tools from GitHub releases / cloning source repos.
+3. **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
+   `%TEMP%\transcribe`.** Never drop build files into the working directory
+   or the repo.
+4. **Do not hand-edit the version.** `Directory.Build.props`
+   (`<Version>`) is the release-please source of truth (release-type
+   `simple`, see the `extra-files` xml entries in
+   `release-please-config.json`, which also updates the appxmanifest). The
+   MSIX `Identity Version` is **normalized by the build** to `<Version>.0`
+   (the `SyncAppxVersion` inline task in `Transcribe.App.csproj`); the
+   checked-in appxmanifest value is a placeholder. The CI "version files in
+   sync" pre-flight enforces this.
+5. **`dist/` and `AppPackages/` are build output only.** Gitignored, never
+   committed; `src/Transcribe.App/AppPackages/` is produced by
+   `dotnet publish -p:PublishAppxPackage=true`.
 
 ## How to build
 
 ```bash
-python build.py            # creates/validates dist/transcribe-v<version>-source.zip
-python build/sync_version.py --check
+dotnet build Transcribe.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
+# → src/Transcribe.App/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
 ```
 
-`build.py` zips the repository root (minus `.git`, `dist/`, `node_modules/`,
-caches), asserts the archive ROOT holds `pyproject.toml`, `src/`, `README.md`
-and `LICENSE`, and that no VCS/build content leaked in. (Later, the release
-artifact becomes the PyInstaller `transcribe.exe`.)
-
-## How to test & lint
+## How to test
 
 ```bash
-pip install -e ".[dev]"
-ruff check src tests build build.py
-ruff format --check src tests build build.py
-pytest
-pytest --cov --cov-report=term-missing   # optional: coverage locally
+dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj
+dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
 ```
 
-CI additionally uploads `coverage.xml` to Codecov (token/OIDC, see
-`CONTRIBUTING.md`). Coverage is a merge gate:
-`[tool.coverage.report].fail_under = 90` makes `pytest --cov` fail below 90 %,
-and `codecov.yml` requires no decrease vs. the base branch (project) plus
-coverage of new lines (patch).
+The test project runs coverlet.msbuild with `<Threshold>100</Threshold>`
+(line, minimum): **below 100 % line coverage of `Transcribe.Core` the test
+run fails** — the same floor Codecov's `patch` check enforces on PRs.
+Coverage is a merge gate: `codecov.yml` additionally requires no project
+decrease vs. the base branch, and ignores `src/Transcribe.App/**`.
+
+Test-suite conventions (keep them when adding tests):
+
+* No real network: all `Provisioner`/fetch paths are exercised with the
+  injectable `fetchJson`/`downloadFile`/`runner` seams (fake JSON, fake
+  archives). A test that hits api.github.com is a bug (rate limits make CI
+  flaky).
+* PATH manipulation (fake `git`/`cmake`/`plaude` binaries) must save and
+  restore the original PATH in `try/finally` (or a `PathScope`).
+* Tests create scratch under `%TEMP%\transcribe-tests`; a real `tar.exe`
+  exists on this machine and on `windows-latest` (used for `.tar.gz` cases).
+* `[ExcludeFromCodeCoverage]` is reserved for genuine OS/network seams
+  (system queries, file I/O that cannot be faked). Keep the rest at 100 %.
+* Codecov's `patch` check counts **partially covered lines** (a line where
+  not all branches are taken) as misses, so new/changed lines must have every
+  branch covered — check `condition-coverage` per line in the cobertura
+  report, not just the line/branch totals (coverlet's header total can be
+  < 100 % through orphan branches that no line carries).
 
 ## Commit & release conventions
 
@@ -112,21 +130,50 @@ coverage of new lines (patch).
   commitlint. Run locally with `npm ci && npx commitlint --from main --to HEAD`.
 - One feature per PR, **squash-merge only** into `main`; never push to `main`.
 - `feat:` → minor bump, `fix:` → patch bump, `feat!:`/`BREAKING CHANGE:` →
-  major.
-- Every PR/push runs `ci.yml`: ruff lint/format, `pytest` with coverage
-  uploaded to Codecov, `build/sync_version.py --check`, `python build.py` with
-  ROOT-level artifact validation, and an installed-CLI smoke test.
-- Merging the release-please PR into `main` bumps the version. Release-please
-  is configured not to create the GitHub release itself; `release-please.yml`
-  detects the new version, and `release-artifact.yml` creates a **draft**
-  release, uploads the built source archive, and then publishes it (releases
-  are immutable, so assets cannot be added later).
+  major (pre-1.0, breaking bumps stay minor via `bump-minor-pre-major`).
+- Every PR/push runs `ci.yml` (windows-latest): version pre-flight, solution
+  build, `dotnet test` with coverlet → Codecov, `dotnet publish` MSIX with
+  artifact-name validation (the MSIX must be
+  `Transcribe.App_<version>.0_x64.msix`), and the MSIX is uploaded as a
+  workflow artifact from PRs.
+- Merging the release-please PR into `main` bumps
+  `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
+  Release-please does not create the GitHub release itself;
+  `release-please.yml` detects the new version and `release-artifact.yml`
+  builds the MSIX, creates a **draft** release, uploads it, and then
+  publishes it (releases are immutable, so assets cannot be added later).
 
 ## When adding a feature
 
-1. Put pure logic in `src/transcribe/` (plain, importable modules) and add
-   tests in `tests/`.
+1. Put logic in `src/Transcribe.Core/` (plain, testable modules) and add
+   tests in `tests/Transcribe.Core.Tests/` (100 % line coverage of new
+   lines).
 2. Provisioned local tooling (whisper/llama) is invoked via subprocess/env at
-   runtime, never imported as a hard dependency.
+   runtime, never as a NuGet dependency of Core.
 3. Update `README.md` (and `CHANGELOG.md` via the conventional commit).
 4. Use a Conventional Commit message.
+
+## Toolchain notes (this machine / CI)
+
+* .NET 11 SDK; Windows App SDK 2.7.0 + `Microsoft.Windows.SDK.BuildTools
+  10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only).
+* The slnx maps the App project to `x64` (built-in C# projects otherwise map
+  to AnyCPU, which the MSIX tooling rejects); Core and the tests build as
+  Any CPU. Build the solution without `-p:Platform`.
+* WinUI 3 XAML gotchas: `Window` has no Width/Height/MinWidth/MinHeight; a
+  XAML root must match its code-behind base class (wizard pages derive from
+  `WizardPage`, so the XAML root is `<wz:WizardPage>`).
+* The main window is created from `AppInstance.Activated` (packaged, single
+  instance) **and** from `OnLaunched` (unpackaged dev runs never fire the
+  activation event); `App.CreateWindow`'s null guard keeps both paths from
+  opening a second window. Keep that dual path if you touch `App.xaml.cs`.
+* To run the app unpackaged for a quick UI check on a machine without the
+  Windows App SDK Bootstrap framework:
+  `dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release
+  -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o <tmp>` and start the
+  exe. Verifying the UI without a screenshot: query the window's UI
+  Automation tree (PrintWindow renders WinUI 3 client areas black).
+* MSIX packaging: `dotnet build` does NOT produce the MSIX; you need
+  `dotnet publish -p:PublishAppxPackage=true` (output in
+  `src/Transcribe.App/AppPackages/`, incl. the bundled WindowsAppRuntime
+  dependency MSIXes under `Dependencies/`).

@@ -1,0 +1,17 @@
+<Project>
+  <!-- Shared settings for every project in the repository. -->
+  <PropertyGroup>
+    <!-- release-please source of truth for the release version (the
+         `extra-files` xml entries in release-please-config.json also keep
+         the appxmanifest Identity Version in sync; the build normalizes it
+         to the four-part appx form). Bump only via a release PR. -->
+    <Version>0.2.0</Version>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <Company>Johannes Holzhäuer</Company>
+    <Product>transcribe</Product>
+  </PropertyGroup>
+</Project>

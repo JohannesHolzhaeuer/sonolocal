@@ -1,0 +1,638 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Transcribe.Core;
+
+/// <summary>A tool could not be checked, downloaded or built.</summary>
+public sealed class ProvisionException : Exception
+{
+    public ProvisionException(string message)
+        : base(message)
+    {
+    }
+}
+
+/// <summary>What a dry-run would do for a missing tool, e.g. ("download", "48.3 MB").</summary>
+public sealed record Plan(string Action, string Hint);
+
+/// <summary>Outcome of checking/provisioning one tool.</summary>
+/// <param name="Spec">The tool.</param>
+/// <param name="Ok">Whether the tool is usable.</param>
+/// <param name="Path">Binary path relative to the base directory (posix separators).</param>
+/// <param name="Version">Installed version (release tag, "src-&lt;tag&gt;", or null).</param>
+/// <param name="Detail">Human-readable problem or plan note.</param>
+/// <param name="Planned">Plan for a dry-run, or <see langword="null"/>.</param>
+public sealed record ToolStatus(
+    ToolSpec Spec,
+    bool Ok,
+    string? Path = null,
+    string? Version = null,
+    string Detail = "",
+    Plan? Planned = null)
+{
+    public string Describe()
+    {
+        var mark = Ok ? "OK " : "FAIL";
+        var where = Path is null ? "" : $" -> {Path}";
+        var detail = Detail.Length == 0 ? "" : $" - {Detail}";
+        return $"[{mark}] {Spec.Name} {Version ?? ""}{where}{detail}";
+    }
+}
+
+/// <summary>One GitHub release (the fields transcribe cares about).</summary>
+public sealed record ReleaseInfo(
+    [property: JsonPropertyName("tag_name")] string? TagName,
+    [property: JsonPropertyName("draft")] bool Draft,
+    [property: JsonPropertyName("assets")] List<AssetInfo>? Assets)
+{
+    public IReadOnlyList<AssetInfo> AssetList => Assets ?? [];
+}
+
+/// <summary>One release asset.</summary>
+public sealed record AssetInfo(
+    [property: JsonPropertyName("name")] string Name,
+    [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl,
+    [property: JsonPropertyName("size")] long Size);
+
+/// <summary>
+/// Checks and provisions tools into a base directory:
+/// <c>&lt;base&gt;/tools/&lt;tool&gt;/&lt;extracted&gt;</c> plus
+/// <c>&lt;base&gt;/environment.json</c>. Files needed to *build* anything
+/// (source checkouts, archives, build trees) only ever go into the build area
+/// in the temp directory, never into the base directory.
+/// All I/O dependencies (release lookup, downloads, external commands) are
+/// injectable so the whole flow is unit-testable offline.
+/// </summary>
+public sealed class Provisioner
+{
+    private const int Chunk = 1 << 16;
+
+    private static readonly JsonSerializerOptions ReleaseJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    /// <summary>Base directory for tools and state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
+    public string BaseDir { get; }
+
+    /// <summary>Scratch area for downloads/builds (default: <c>%TEMP%\transcribe</c>).</summary>
+    public string BuildArea { get; }
+
+    /// <summary>Human-readable milestone lines ("downloading ...", "building ...").</summary>
+    public Action<string> Milestone { get; }
+
+    private readonly Func<string, Task<string>> _fetchJson;
+    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly SystemDetector.Runner _runner;
+
+    public Provisioner(
+        string baseDir,
+        string? buildArea = null,
+        Func<string, Task<string>>? fetchJson = null,
+        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        SystemDetector.Runner? runner = null,
+        Action<string>? milestone = null)
+    {
+        BaseDir = baseDir;
+        BuildArea = buildArea ?? DefaultBuildArea();
+        _fetchJson = fetchJson ?? DefaultFetchJson;
+        _downloadFile = downloadFile ?? DefaultDownloadFile;
+        _runner = runner ?? SystemDetector.DefaultRunner;
+        Milestone = milestone ?? (_ => { });
+    }
+
+    /// <summary><c>%TEMP%/transcribe</c> on Windows, <c>$TMPDIR</c>/<c>/tmp</c> elsewhere.</summary>
+    public static string DefaultBuildArea()
+    {
+        var root =
+            Environment.GetEnvironmentVariable("TEMP")
+            ?? Environment.GetEnvironmentVariable("TMPDIR")
+            ?? "/tmp";
+        return Path.Combine(root, "transcribe");
+    }
+
+    public string ToolDir(ToolSpec spec) => Path.Combine(BaseDir, "tools", spec.Name);
+
+    // -- checks -------------------------------------------------------------
+
+    /// <summary>Checks whether <paramref name="spec"/> is already provisioned in the base dir.</summary>
+    public ToolStatus Check(ToolSpec spec)
+    {
+        var toolDir = ToolDir(spec);
+        var manifestPath = Path.Combine(toolDir, "manifest.json");
+        if (!File.Exists(manifestPath))
+        {
+            return new ToolStatus(spec, false, Detail: "not installed");
+        }
+
+        string? version;
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            version = document.RootElement.TryGetProperty("version", out var v) ? v.GetString() : "?";
+        }
+        catch (Exception)
+        {
+            return new ToolStatus(spec, false, Detail: "manifest unreadable");
+        }
+
+        var binary = FindBinary(toolDir, spec.BinaryNames);
+        if (binary is null)
+        {
+            return new ToolStatus(spec, false, Detail: "binary missing");
+        }
+
+        var relative = Path.GetRelativePath(BaseDir, binary).Replace('\\', '/');
+        return new ToolStatus(spec, true, Path: relative, Version: version);
+    }
+
+    public IReadOnlyList<ToolStatus> CheckAll(IEnumerable<ToolSpec> specs) =>
+        specs.Select(Check).ToList();
+
+    /// <summary>True when the recorded state is complete and all binaries exist.</summary>
+    public bool EnvironmentReady()
+    {
+        var state = EnvironmentState.Load(BaseDir);
+        return state is not null && EnvironmentState.IsCurrent(state, BaseDir);
+    }
+
+    // -- releases -----------------------------------------------------------
+
+    private async Task<IReadOnlyList<ReleaseInfo>> ReleasesAsync(ToolSpec spec)
+    {
+        string json;
+        try
+        {
+            json = await _fetchJson(spec.ReleasesApiUrl).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            throw new ProvisionException($"could not fetch {spec.Name} releases: {exc.Message}");
+        }
+
+        List<ReleaseInfo>? releases;
+        try
+        {
+            releases = JsonSerializer.Deserialize<List<ReleaseInfo>>(json, ReleaseJsonOptions);
+        }
+        catch (Exception)
+        {
+            throw new ProvisionException($"unexpected releases payload for {spec.Name}");
+        }
+
+        var valid = (releases ?? [])
+            .Where(r => !r.Draft && !string.IsNullOrEmpty(r.TagName))
+            .ToList();
+        if (valid.Count == 0)
+        {
+            throw new ProvisionException($"no usable releases found for {spec.Name}");
+        }
+
+        return valid;
+    }
+
+    /// <summary>
+    /// Newest release with a prebuilt asset for the given backend/os/arch.
+    /// Returns <c>(release, assetName)</c>; <c>assetName</c> is
+    /// <see langword="null"/> when no release ships a matching binary (caller
+    /// then builds from source). Version tags (e.g. <c>v1.9.5</c>) may carry
+    /// no assets at all - the prebuilts live in the <c>b&lt;build&gt;</c>
+    /// releases - so every recent release is scanned, newest first.
+    /// </summary>
+    public async Task<(ReleaseInfo Release, string? Asset)> FindReleaseAndAssetAsync(
+        ToolSpec spec, string backend, string osName, string arch)
+    {
+        var releases = await ReleasesAsync(spec).ConfigureAwait(false);
+        foreach (var release in releases)
+        {
+            var names = release.AssetList.Select(a => a.Name).ToList();
+            var asset = Tools.SelectAsset(names, backend, osName, arch);
+            if (asset is not null)
+            {
+                return (release, asset);
+            }
+        }
+
+        return (releases[0], null);
+    }
+
+    public static string AssetUrl(ReleaseInfo release, string assetName) =>
+        release.AssetList.FirstOrDefault(a => a.Name == assetName)?.BrowserDownloadUrl
+        ?? throw new ProvisionException($"asset '{assetName}' not in release");
+
+    /// <summary>What would be done for a missing tool (dry-run).</summary>
+    public async Task<Plan?> PlanAsync(ToolSpec spec, string backend, string osName, string arch)
+    {
+        var (release, asset) = await FindReleaseAndAssetAsync(spec, backend, osName, arch).ConfigureAwait(false);
+        if (asset is null)
+        {
+            return new Plan("build from source", "requires git + cmake + a C compiler");
+        }
+
+        var size = release.AssetList.FirstOrDefault(a => a.Name == asset)?.Size;
+        return new Plan("download", HumanSize(size ?? 0));
+    }
+
+    // -- provisioning ---------------------------------------------------------
+
+    /// <summary>Makes sure <paramref name="spec"/> is installed; downloads a prebuilt binary or builds the source.</summary>
+    public async Task<ToolStatus> EnsureAsync(
+        ToolSpec spec, string backend, string osName, string arch, bool dryRun = false)
+    {
+        var status = Check(spec);
+        if (status.Ok)
+        {
+            return status;
+        }
+
+        if (dryRun)
+        {
+            return new ToolStatus(spec, false, Detail: "planned", Planned: await PlanAsync(spec, backend, osName, arch).ConfigureAwait(false));
+        }
+
+        try
+        {
+            await InstallAsync(spec, backend, osName, arch).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            return new ToolStatus(spec, false, Detail: exc.Message);
+        }
+
+        return Check(spec);
+    }
+
+    private async Task InstallAsync(ToolSpec spec, string backend, string osName, string arch)
+    {
+        var (release, asset) = await FindReleaseAndAssetAsync(spec, backend, osName, arch).ConfigureAwait(false);
+        var tag = release.TagName!;
+        if (asset is not null)
+        {
+            await InstallPrebuiltAsync(spec, tag, asset, release, backend).ConfigureAwait(false);
+        }
+        else
+        {
+            // no matching prebuilt binary: build this tag from source
+            await InstallSourceAsync(spec, tag, backend).ConfigureAwait(false);
+        }
+    }
+
+    private async Task InstallPrebuiltAsync(
+        ToolSpec spec, string tag, string asset, ReleaseInfo release, string backend)
+    {
+        Directory.CreateDirectory(BuildArea);
+        var archivePath = Path.Combine(BuildArea, asset);
+        var url = AssetUrl(release, asset);
+        TryDelete(archivePath); // a leftover from an interrupted install would block (re)creation
+        Milestone($"downloading {asset} ...");
+        var sha256 = await _downloadFile(new Uri(url), archivePath, null).ConfigureAwait(false);
+        var toolDir = ToolDir(spec);
+        if (Directory.Exists(toolDir))
+        {
+            Directory.Delete(toolDir, recursive: true);
+        }
+
+        Directory.CreateDirectory(toolDir);
+        Milestone($"extracting {asset} ...");
+        ExtractArchive(archivePath, toolDir);
+        var binary = FindBinary(toolDir, spec.BinaryNames);
+        if (binary is null)
+        {
+            throw new ProvisionException($"binary {string.Join("/", spec.BinaryNames)} not found in {asset}");
+        }
+
+        WriteManifest(spec, toolDir, version: tag, source: $"release:{asset}", sha256, backend);
+        TryDelete(archivePath);
+        Milestone($"{spec.Name} {tag} installed.");
+    }
+
+    private async Task InstallSourceAsync(ToolSpec spec, string tag, string backend)
+    {
+        // The build (clone/configure/build) is long-running; keep it off the caller's thread.
+        await Task.Run(() =>
+        {
+            if (Executables.FindOnPath("git") is null || Executables.FindOnPath("cmake") is null)
+            {
+                throw new ProvisionException(
+                    $"no prebuilt asset for {spec.Name} ({backend}); building from source "
+                    + "requires git and cmake to be installed");
+            }
+
+            var src = Path.Combine(BuildArea, spec.BuildDir);
+            if (Directory.Exists(src))
+            {
+                Directory.Delete(src, recursive: true);
+            }
+
+            Directory.CreateDirectory(BuildArea);
+            Milestone($"cloning {spec.Repo} ({tag}) into {BuildArea} ...");
+            RunOrThrow(
+                "git clone failed",
+                _runner(["git", "clone", "--depth", "1", "--branch", tag,
+                    $"https://github.com/{spec.Repo}.git", src]));
+
+            var build = Path.Combine(src, "build");
+            var flags = new List<string> { "-DCMAKE_BUILD_TYPE=Release" };
+            if (backend == "cuda")
+            {
+                flags.Add("-DGGML_CUDA=ON");
+            }
+            else if (backend == "vulkan")
+            {
+                flags.Add("-DGGML_VULKAN=ON");
+            }
+
+            Milestone($"configuring {spec.Name} ({backend}) ...");
+            var configure = new List<string> { "cmake", "-S", src, "-B", build };
+            configure.AddRange(flags);
+            RunOrThrow("cmake configure failed", _runner(configure.ToArray()));
+
+            Milestone($"building {spec.Name} (this can take a while) ...");
+            RunOrThrow("build failed", _runner(["cmake", "--build", build, "--config", "Release", "-j"]));
+
+            var binary = FindBinary(build, spec.BinaryNames);
+            if (binary is null)
+            {
+                throw new ProvisionException($"binary {string.Join("/", spec.BinaryNames)} not found in build output");
+            }
+
+            // Ship the whole folder containing the binary (DLLs, libs).
+            CopyBinaryDir(spec, binary);
+            WriteManifest(spec, ToolDir(spec), version: $"src-{tag}", source: $"build:{backend}", sha256: null, backend);
+            Milestone($"{spec.Name} {tag} built from source.");
+        }).ConfigureAwait(false);
+    }
+
+    private void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
+    {
+        if (result.ReturnCode != 0)
+        {
+            var detail = result.Stdout.Trim();
+            detail = detail.Length > 500 ? detail[^500..] : detail;
+            throw new ProvisionException($"{context}: {detail}");
+        }
+    }
+
+    private void CopyBinaryDir(ToolSpec spec, string binary)
+    {
+        var sourceDir = Path.GetDirectoryName(binary)!;
+        var toolDir = ToolDir(spec);
+        if (Directory.Exists(toolDir))
+        {
+            Directory.Delete(toolDir, recursive: true);
+        }
+
+        CopyDirectory(sourceDir, toolDir);
+    }
+
+    private static void CopyDirectory(string source, string dest)
+    {
+        Directory.CreateDirectory(dest);
+        foreach (var file in Directory.EnumerateFiles(source))
+        {
+            // build symbols are not needed at runtime
+            if (Path.GetExtension(file).ToLowerInvariant() is ".pdb" or ".ilk")
+            {
+                continue;
+            }
+
+            File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(source))
+        {
+            CopyDirectory(dir, Path.Combine(dest, Path.GetFileName(dir)));
+        }
+    }
+
+    private void WriteManifest(ToolSpec spec, string toolDir, string version, string source, string? sha256, string backend)
+    {
+        var manifest = new Dictionary<string, object?>
+        {
+            ["tool"] = spec.Name,
+            ["version"] = version,
+            ["source"] = source,
+            ["backend"] = backend,
+            ["sha256"] = sha256,
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+        };
+        File.WriteAllText(
+            Path.Combine(toolDir, "manifest.json"),
+            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    /// <summary>Persists environment.json for the given (successful) statuses.</summary>
+    public Dictionary<string, object> RecordEnvironment(string backend, IEnumerable<ToolStatus> statuses)
+    {
+        var tools = new Dictionary<string, (string Binary, string Version)>();
+        foreach (var status in statuses)
+        {
+            if (status.Ok && status.Path is not null)
+            {
+                tools[status.Spec.Name] = (status.Path, status.Version ?? "");
+            }
+        }
+
+        return EnvironmentState.Save(BaseDir, backend, tools);
+    }
+
+    // -- file helpers -----------------------------------------------------------
+
+    /// <summary>Extracts a .zip / .tar.gz into <paramref name="dest"/> (skips path-traversal entries).</summary>
+    public static void ExtractArchive(string archive, string dest)
+    {
+        var destPath = Path.GetFullPath(dest);
+        var name = Path.GetFileName(archive).ToLowerInvariant();
+        if (name.EndsWith(".zip", StringComparison.Ordinal))
+        {
+            using var zip = System.IO.Compression.ZipFile.OpenRead(archive);
+            foreach (var entry in zip.Entries)
+            {
+                var target = Path.GetFullPath(Path.Combine(destPath, entry.FullName));
+                if (!target.StartsWith(destPath, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                // archives often omit directory entries; ExtractToFile does not create parents
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                entry.ExtractToFile(target, overwrite: true);
+            }
+        }
+        else if (name.EndsWith(".tar.gz", StringComparison.Ordinal) || name.EndsWith(".tgz", StringComparison.Ordinal))
+        {
+            // System.IO.Compression does not read tar; use the tar CLI (present on Linux/macOS,
+            // and on Windows via tar.exe since Windows 10).
+            var (rc, output) = SystemDetector.DefaultRunner(["tar", "-xzf", archive, "-C", dest]);
+            if (rc != 0)
+            {
+                throw new ProvisionException($"tar failed: {output.Trim()}");
+            }
+        }
+        else
+        {
+            throw new ProvisionException($"unsupported archive type: {Path.GetFileName(archive)}");
+        }
+    }
+
+    /// <summary>First executable under <paramref name="root"/> whose base name is in <paramref name="names"/>.</summary>
+    public static string? FindBinary(string root, IEnumerable<string> names)
+    {
+        var wanted = names.ToHashSet(StringComparer.Ordinal);
+        if (!Directory.Exists(root))
+        {
+            return null;
+        }
+
+        // The root level first (some releases ship the binary at the archive root),
+        // then subdirectories in deterministic order.
+        foreach (var file in Directory.EnumerateFiles(root).OrderBy(f => f, StringComparer.Ordinal))
+        {
+            var match = IsBinary(file, wanted);
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            foreach (var file in Directory.EnumerateFiles(dir).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var match = IsBinary(file, wanted);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string? IsBinary(string file, HashSet<string> wanted)
+    {
+        var stem = Path.GetFileNameWithoutExtension(file);
+        if (!wanted.Contains(stem, StringComparer.Ordinal))
+        {
+            return null;
+        }
+
+        var extension = Path.GetExtension(file).ToLowerInvariant();
+        if (extension is ".exe" or ".bat" or ".cmd")
+        {
+            return file;
+        }
+
+        return NativeBinary(file, extension);
+    }
+
+    [ExcludeFromCodeCoverage] // host-OS dependent (OperatingSystem.IsWindows); the
+                              // Unix-only branch is unreachable on a Windows host
+    private static string? NativeBinary(string file, string extension) =>
+        extension.Length == 0 && OperatingSystem.IsWindows() is false && IsExecutable(file) ? file : null;
+
+    [ExcludeFromCodeCoverage] // Unix-only branch (never taken on a Windows host)
+    private static bool IsExecutable(string path)
+    {
+        try
+        {
+            return File.GetUnixFileMode(path).HasFlag(UnixFileMode.UserExecute);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    [ExcludeFromCodeCoverage] // best-effort cleanup of the downloaded archive
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception)
+        {
+            // best-effort cleanup of the archive
+        }
+    }
+
+    // -- default I/O ------------------------------------------------------------
+
+    [ExcludeFromCodeCoverage] // network seam; tested via the injectable fetchJson
+    internal static async Task<string> DefaultFetchJson(string url)
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"transcribe/{Version()}");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return await client.GetStringAsync(url).ConfigureAwait(false);
+    }
+
+    /// <summary>Streams <paramref name="url"/> to <paramref name="dest/>, returning the SHA-256 hex digest.</summary>
+    [ExcludeFromCodeCoverage] // network seam; tested via the injectable downloadFile
+    public static async Task<string> DefaultDownloadFile(Uri url, string dest, Action<long>? progress)
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"transcribe/{Version()}");
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var digest = SHA256.Create();
+        long total = 0;
+        var buffer = new byte[Chunk];
+        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        await using var handle = File.Create(dest);
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            await handle.WriteAsync(buffer.AsMemory(0, read)).ConfigureAwait(false);
+            digest.TransformBlock(buffer, 0, read, buffer, 0);
+            total += read;
+            progress?.Invoke(total);
+        }
+
+        digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+        return Convert.ToHexString(digest.Hash!).ToLowerInvariant();
+    }
+
+    [ExcludeFromCodeCoverage] // only used by the excluded network seams
+    private static string Version()
+    {
+        try
+        {
+            return typeof(Provisioner).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+        }
+        catch (Exception)
+        {
+            return "0.0.0";
+        }
+    }
+
+    /// <summary>``5 B`` / ``2.0 KB`` / ``1.2 MB`` / ``1.5 GB`` (binary units, one decimal, invariant culture).</summary>
+    public static string HumanSize(long numBytes)
+    {
+        var value = (double)numBytes;
+        foreach (var unit in new[] { "B", "KB", "MB" })
+        {
+            if (value < 1024)
+            {
+                return unit == "B"
+                    ? $"{(long)value} B"
+                    : $"{value.ToString("0.0", CultureInfo.InvariantCulture)} {unit}";
+            }
+
+            value /= 1024;
+        }
+
+        return $"{value.ToString("0.0", CultureInfo.InvariantCulture)} GB";
+    }
+}

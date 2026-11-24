@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Transcribe.Core.Tests</RootNamespace>
+    <!-- Test method names use the Name_Scenario convention -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Transcribe.Core\Transcribe.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- coverlet.msbuild: `dotnet test -p:CollectCoverage=true` -->
+    <CoverletOutputFormat>cobertura</CoverletOutputFormat>
+    <Include>Transcribe.Core</Include>
+    <!-- report lands in the repo root (where CI uploads it from) -->
+    <CoverletOutput>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))\</CoverletOutput>
+    <!-- the Codecov patch gate demands 100% of new lines; enforce the same
+         floor locally so a red patch is caught before the push -->
+    <Threshold>100</Threshold>
+    <ThresholdType>line</ThresholdType>
+    <ThresholdStat>minimum</ThresholdStat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.msbuild" Version="6.0.4" PrivateAssets="all" />
+  </ItemGroup>
+</Project>
