@@ -33,22 +33,14 @@ on:
         required: false
         default: true
         type: boolean
-  workflow_dispatch:
-    inputs:
-      tag_name:
-        description: Draft release tag to attach the release zip to
-        required: true
-        type: string
-      sha:
-        description: Commit SHA to build (optional; defaults to the tag)
-        required: false
-        default: ""
-        type: string
-      publish:
-        description: Publish the draft release after uploading the zip
-        required: false
-        default: true
-        type: boolean
+# Manual runs go through release-artifact-manual.yml (a plain caller
+# workflow): a reusable workflow's own permissions block is NOT a source of
+# token permissions — for workflow_call the CALLING job's permissions apply,
+# and for a direct trigger the token falls back to the repository default
+# (read-only). Creating the release needs contents:write, which only a
+# caller job can grant.
+# The permissions below declare the most the workflow may ever request;
+# callers can downgrade but not elevate them.
 
 permissions:
   contents: write
