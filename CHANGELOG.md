@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.3.0...v0.3.1) (2026-11-24)
+
+
+### CI / Build
+
+* add a manual caller workflow for release-artifact ([#16](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/16)) ([109886d](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/109886de4851f81ead1c551fabe4c29840d74755))
+* attach a self-contained exe zip to releases instead of the MSIX ([#14](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/14)) ([4d95934](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/4d959349179a917c585fff8c6ee0d3f006c3e37b))
+* create releases from existing tags without target_commitish ([#17](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/17)) ([90e7ff9](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/90e7ff9bd4646bfbc899428b2260340807eaf9e1))
+
 ## [0.3.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.2.0...v0.3.0) (2026-11-24)
 
 
