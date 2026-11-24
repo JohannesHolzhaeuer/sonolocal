@@ -54,9 +54,12 @@
 
             public override bool Execute()
             {
-                // only the Identity attribute has whitespace before "Version="
+                // only the Identity attribute has whitespace before "Version=".
+                // The checked-in placeholder and release-please both write the
+                // version here; the appx schema requires four parts, so accept
+                // three- or four-part input and normalize to DesiredVersion.
                 var content = File.ReadAllText(ManifestFile);
-                var updated = Regex.Replace(content, @"(?<=\sVersion="")\d+\.\d+\.\d+\.\d+", DesiredVersion);
+                var updated = Regex.Replace(content, @"(?<=\sVersion="")\d+\.\d+\.\d+(\.\d+)?", DesiredVersion);
                 if (!string.Equals(content, updated, StringComparison.Ordinal))
                 {
                     File.WriteAllText(ManifestFile, updated);
