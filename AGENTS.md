@@ -20,9 +20,11 @@ Distribution & self-provisioning design:
   **build** anything go to **`%TEMP%\transcribe`** only.
 * At runtime it uses **system-specific binaries/builds**: NVIDIA (CUDA) or
   Vulkan when a compatible GPU is present, CPU otherwise.
-* It **recommends models per system** (e.g. one set for < 16 GB RAM, another
-  for < 32 GB RAM) and offers a variety of models with estimated execution
-  time and RAM usage.
+* It **recommends models per system** (the models run sequentially, so each
+  only has to fit in the RAM on its own: the largest model that fits wins,
+  with an 8 GiB headroom) and offers a variety of models with estimated
+  execution time and RAM usage; the user can pick any model (wizard Models
+  step or workbench) - the choice persists in `plaud.json`.
 
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /

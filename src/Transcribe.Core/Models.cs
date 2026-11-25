@@ -79,9 +79,6 @@ public static class Models
         new("llama", "Qwen3 32B", "Qwen/Qwen3-32B-GGUF", "Qwen3-32B-Q4_K_M.gguf", 32.0f, 23.0f, 1.5f, 20.0f, "strongest, needs ~23 GiB"),
     ];
 
-    private static ModelInfo Pick(IReadOnlyList<ModelInfo> models, string name) =>
-        models.First(m => m.Name == name);
-
     /// <summary>
     /// Resolves a saved model file name to its catalog entry. A file that is not
     /// in the catalog (e.g. a <c>.gguf</c> the user dropped into the models
@@ -96,58 +93,60 @@ public static class Models
     }
 
     /// <summary>
-    /// Recommends one whisper + one llama model for this machine. Memory tiers
-    /// (per the product spec): &lt; 16 GiB, &lt; 32 GiB, and &gt;= 32 GiB. A CUDA
-    /// GPU with enough VRAM moves the llama choice up a tier.
+    /// Recommends one whisper + one llama model for this machine. The two models
+    /// run SEQUENTIALLY - transcribe first, then summarize, never at the same
+    /// time - so each model only has to fit in the RAM on its own: the budget is
+    /// the full machine RAM minus a fixed headroom for the OS, the app, and the
+    /// audio buffers. The largest model that fits wins; when nothing fits (very
+    /// small or unknown RAM), the smallest model of the family is the floor.
+    /// Qwen3 32B is impractical on CPU (~1.5 tok/s), so it is only recommended
+    /// with a CUDA GPU that has at least 24 GiB of VRAM. The user can always
+    /// pick any other model (wizard Models step or workbench).
     /// </summary>
     public static Recommendation Recommend(SystemInfo system, string backend = "cpu")
     {
+        const double headroomGb = 8; // OS + app + audio buffers
         var ram = system.RamGb;
         var hasCuda = backend == "cuda" && system.HasGpu;
         var vram = system.Gpus.Select(g => g.VramBytes ?? 0).DefaultIfEmpty(0).Max() / 1024d / 1024 / 1024;
 
-        ModelInfo whisper;
-        string whisperReason;
-        if (ram < 16)
-        {
-            whisper = Pick(WhisperModels, ram >= 12 ? "small" : "base");
-            whisperReason = $"fits in {ram:0} GiB RAM";
-        }
-        else if (ram < 32)
-        {
-            whisper = Pick(WhisperModels, "medium");
-            whisperReason = $"fits in {ram:0} GiB RAM";
-        }
-        else
-        {
-            whisper = Pick(WhisperModels, "large-v3");
-            whisperReason = $"{ram:0} GiB RAM handles it";
-        }
+        var (whisper, whisperFits) = LargestFitting(WhisperModels, ram, headroomGb);
 
-        ModelInfo llama;
-        string llamaReason;
-        if (ram < 16)
-        {
-            llama = Pick(LlamaModels, ram >= 10 ? "Llama 3.2 3B" : "Llama 3.2 1B");
-            llamaReason = $"smallest useful model for {ram:0} GiB RAM";
-        }
-        else if (ram < 32)
-        {
-            llama = Pick(LlamaModels, "Qwen3 8B");
-            llamaReason = $"good fit for {ram:0} GiB RAM";
-        }
-        else if (hasCuda && vram >= 24)
-        {
-            llama = Pick(LlamaModels, "Qwen3 32B");
-            llamaReason = $"{vram:0} GiB VRAM offloads it";
-        }
-        else
-        {
-            llama = Pick(LlamaModels, "Qwen3 14B");
-            llamaReason = $"largest comfortable model for {ram:0} GiB RAM";
-        }
+        // Qwen3 32B only makes sense on a CUDA GPU with enough VRAM (too slow
+        // on CPU, and it does not fit into smaller VRAM either).
+        var llamaModels = LlamaModels
+            .Where(m => m.Name != "Qwen3 32B" || (hasCuda && vram >= 24))
+            .ToList();
+        var (llama, llamaFits) = LargestFitting(llamaModels, ram, headroomGb);
 
-        return new Recommendation(whisper, llama, $"{whisperReason}; {llamaReason}");
+        var whisperReason = whisperFits
+            ? $"~{whisper.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
+            : "RAM too tight: smallest whisper model";
+        var llamaReason = llama.Name == "Qwen3 32B"
+            ? $"~{llama.RamGb:0.0} GiB, offloaded to {vram:0} GiB VRAM"
+            : llamaFits
+                ? $"~{llama.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
+                : "RAM too tight: smallest llama model";
+
+        return new Recommendation(
+            whisper, llama,
+            $"{whisperReason}; {llamaReason}; the models run one after the other, never in parallel");
+    }
+
+    /// <summary>
+    /// The largest model (by working set) that fits in <paramref name="ramGb"/>
+    /// including <paramref name="headroomGb"/>; the smallest model when nothing fits.
+    /// </summary>
+    private static (ModelInfo Model, bool Fits) LargestFitting(
+        IReadOnlyList<ModelInfo> models, double ramGb, double headroomGb)
+    {
+        var best = models
+            .Where(m => m.RamGb + headroomGb <= ramGb)
+            .OrderByDescending(m => m.RamGb)
+            .FirstOrDefault();
+        return best is null
+            ? (models.OrderBy(m => m.RamGb).First(), false)
+            : (best, true);
     }
 
     /// <summary>Renders the full model catalog with estimates.</summary>

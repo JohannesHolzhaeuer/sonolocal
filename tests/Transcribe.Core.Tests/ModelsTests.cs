@@ -43,20 +43,41 @@ public class ModelsTests
         Assert.Equal("CPU: ≈ 20 tok/s", model.Estimate("metal"));
     }
 
+    // The models run sequentially, so each only has to fit in the RAM on its
+    // own (largest fitting model wins, 8 GiB headroom): a "32 GiB" machine
+    // (which reports ~31.3 GiB to the OS) already gets whisper large-v3.
     [Theory]
-    [InlineData(8, false, 0, "base", "Llama 3.2 1B")]
-    [InlineData(14, false, 0, "small", "Llama 3.2 3B")]
-    [InlineData(24, false, 0, "medium", "Qwen3 8B")]
-    [InlineData(64, false, 0, "large-v3", "Qwen3 14B")]
+    [InlineData(8, false, 0, "tiny", "Llama 3.2 1B")] // nothing fits: smallest-model floor
+    [InlineData(10, false, 0, "small", "Llama 3.2 1B")] // small fits exactly (2 + 8 = 10)
+    [InlineData(14, false, 0, "medium", "Llama 3.2 3B")]
+    [InlineData(24, false, 0, "large-v3", "Qwen3 14B")]
+    [InlineData(31, false, 0, "large-v3", "Qwen3 14B")] // a 32 GiB machine reports ~31.3 (BIOS reserve)
+    [InlineData(64, false, 0, "large-v3", "Qwen3 14B")] // Qwen3 32B is excluded on CPU
     [InlineData(64, true, 24, "large-v3", "Qwen3 32B")]
     [InlineData(64, true, 8, "large-v3", "Qwen3 14B")]
-    [InlineData(64, true, 0, "large-v3", "Qwen3 14B")] // VRAM unknown: stay CPU-tier
-    public void Recommend_MemoryTiers(long ramGb, bool cuda, long vramGb, string whisper, string llama)
+    [InlineData(64, true, 0, "large-v3", "Qwen3 14B")] // VRAM reported as 0: stay CPU-tier
+    public void Recommend_LargestFittingModelPerFamily(long ramGb, bool cuda, long vramGb, string whisper, string llama)
     {
         var recommendation = Models.Recommend(System(ramGb, cuda, vramGb), backend: cuda ? "cuda" : "cpu");
         Assert.Equal(whisper, recommendation.Whisper.Name);
         Assert.Equal(llama, recommendation.Llama.Name);
         Assert.NotEmpty(recommendation.Reason);
+    }
+
+    [Fact]
+    public void Recommend_CudaBackendWithoutGpuStaysOnCpuTier()
+    {
+        var recommendation = Models.Recommend(System(64, cuda: false), backend: "cuda");
+        Assert.Equal("large-v3", recommendation.Whisper.Name);
+        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
+    }
+
+    [Fact]
+    public void Recommend_CudaWithUnknownVramStaysOnCpuTier()
+    {
+        var recommendation = Models.Recommend(System(64, cuda: true, vramGb: null), backend: "cuda");
+        Assert.Equal("large-v3", recommendation.Whisper.Name);
+        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
     }
 
     [Fact]

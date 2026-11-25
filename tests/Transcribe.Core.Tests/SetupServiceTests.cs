@@ -42,7 +42,8 @@ public class SetupServiceTests
     {
         var service = new SetupService();
         var recommendation = service.RecommendModels(Machine(ramGb: 24), "cpu");
-        Assert.Equal("medium", recommendation.Whisper.Name);
+        Assert.Equal("large-v3", recommendation.Whisper.Name);
+        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
     }
 
     [Fact]

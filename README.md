@@ -58,8 +58,12 @@ The first start opens a guided wizard that mirrors what the old
    Ninja and CMake are downloaded on the fly — no `git`, no system compiler
    or SDK needed; the CUDA backend still requires the NVIDIA CUDA toolkit).
 3. **Models** — recommends a Whisper and a Llama model for the machine (by RAM
-   tier and GPU VRAM) and shows the full model catalog with estimated runtime
-   and RAM usage.
+   tier and GPU VRAM), and lets you pick any other: the models run one after
+   the other, never in parallel, so each only has to fit in the RAM on its
+   own - the largest model that does wins (whisper large-v3 already on a
+   32 GiB machine). The step shows the full model catalog with estimated
+   runtime and RAM usage; the choice is the workbench default afterwards and
+   can be changed there at any time.
 4. **Recordings** — chooses where recordings are saved (default: a
    `transcribe` subfolder of the Documents folder) and the pull backend
    (Bluetooth Low Energy or USB). The external

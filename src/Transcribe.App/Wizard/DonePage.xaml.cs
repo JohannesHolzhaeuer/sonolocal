@@ -19,7 +19,15 @@ public sealed partial class DonePage : WizardPage
         _context = context;
         if (context.System is not null)
         {
-            PlaudState.SaveRecordingsDir(context.RecordingsDir, context.BaseDir);
+            // keep the saved pull settings (backend/mount), update dir + model choice
+            var settings = PlaudState.Load(context.BaseDir)
+                ?? new PlaudSettings(context.RecordingsDir, "ble", null, null, null);
+            PlaudState.Save(settings with
+            {
+                RecordingsDir = context.RecordingsDir,
+                WhisperModel = context.WhisperModel,
+                LlamaModel = context.LlamaModel,
+            }, context.BaseDir);
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
             {
@@ -37,6 +45,8 @@ public sealed partial class DonePage : WizardPage
         if (context.System is { } system)
         {
             lines.Add($"backend:   {context.Backend}");
+            lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
+            lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
         }
 
@@ -52,4 +62,7 @@ public sealed partial class DonePage : WizardPage
     }
 
     public override bool CanGoForward(SetupContext context) => context.System is not null;
+
+    private static string ModelName(string family, string? file) =>
+        file is null ? "recommendation" : Models.Resolve(family, file).Name;
 }
