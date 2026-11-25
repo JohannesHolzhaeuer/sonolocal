@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.7.0...v0.8.0) (2026-11-25)
+
+
+### Features
+
+* fit-based model recommendation + pick models in the wizard ([#29](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/29)) ([2540d8c](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/2540d8c71e38d51f80e7ec38d0efb63d0fdbcf35))
+
+
+### Bug Fixes
+
+* ship the .NET runtime with the folder release zip ([#28](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/28)) ([cec94d9](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/cec94d92b5f53cebf0c54529b14b65d0bb1b424b))
+
 ## [0.7.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.6.0...v0.7.0) (2026-11-25)
 
 
