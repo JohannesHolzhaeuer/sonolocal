@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.6.0...v0.7.0) (2026-11-25)
+
+
+### Features
+
+* recordings from local files and the Plaud cloud ([#26](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/26)) ([0e090e1](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/0e090e18a29f7798482288b6ba35bc1c257207a2))
+
 ## [0.6.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.5.0...v0.6.0) (2026-11-25)
 
 
