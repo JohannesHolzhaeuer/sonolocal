@@ -26,13 +26,15 @@ Distribution & self-provisioning design:
 
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /
-llama.cpp provisioning, model recommendations, plus the Plaud Note
-recordings-directory setup and the optional self-provisioning of the
-plaude CLI) **and the recordings workbench**: download Plaud Note
-recordings (plaude CLI, BLE or USB) into one subdirectory per recording,
-transcribe the audio with whisper and summarize the transcript with a Llama
-model, both written next to the audio. Later steps: polishing (progress
-reporting, interruption handling, model re-download UX).
+llama.cpp provisioning, model recommendations, plus the recordings-directory
+setup and the optional self-provisioning of the plaude CLI and the official
+Plaud cloud CLI) **and the recordings workbench**: recordings arrive from
+three sources — the Plaud Note device (plaude CLI, BLE or USB), audio files
+from the machine (converted to FLAC with a self-provisioned ffmpeg), and the
+Plaud cloud (the official @plaud-ai/cli hands out a 24-hour presigned URL);
+each lands in its own subdirectory, is transcribed with whisper and
+summarized with a Llama model, both written next to the audio. Later steps:
+polishing (progress reporting, interruption handling, model re-download UX).
 
 ## Repository layout
 
@@ -44,19 +46,24 @@ reporting, interruption handling, model re-download UX).
 ├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
-│   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud) + prebuilt asset matching
+│   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud/ffmpeg/plaud-cloud) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
 │   ├── ModelStore.cs                # model download/cache under models/<family>/
-│   ├── Plaud.cs                     # plaude CLI invocations, layout, JSON parsing, exit codes
+│   ├── Plaud.cs                     # plaude CLI invocations, per-recording layout, JSON parsing, exit codes
 │   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
+│   ├── PlaudCloud.cs                # official @plaud-ai/cli contract: command builders, table/URL parsing, exit codes
+│   ├── PlaudCloudToolchain.cs       # self-provisioning of Node.js + @plaud-ai/cli (pinned, npm --prefix)
+│   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC (imported local files)
+│   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
-│   ├── RecordingService.cs          # workbench orchestration (download → transcribe → summarize)
+│   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → summarize)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
 │   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 2)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
+│   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge)
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
 ├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
@@ -77,7 +84,10 @@ reporting, interruption handling, model re-download UX).
    unit-tested (it is excluded from Codecov via `codecov.yml`).
 2. **Local-only.** Transcription and summarization never call cloud APIs. No
    audio or transcript may leave the machine; the only network access is
-   downloading prebuilt tools from GitHub releases / cloning source repos.
+   downloading prebuilt tools from GitHub releases / cloning source repos —
+   plus, for the *optional* Plaud cloud source, fetching the user's own
+   recordings from Plaud's servers (user-initiated; the token and telemetry
+   are kept under the app's control, see `PlaudCloudToolchain`).
 3. **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
    `%TEMP%\transcribe`.** Never drop build files into the working directory
    or the repo.
