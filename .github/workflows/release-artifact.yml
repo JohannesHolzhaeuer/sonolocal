@@ -69,10 +69,13 @@ jobs:
           dotnet-version: 11.0.x
 
       # Unpackaged, self-contained: the publish output folder contains
-      # Transcribe.App.exe plus the Windows App SDK runtime, so it runs on a
-      # clean machine with no install step and no certificate.
+      # Transcribe.App.exe plus the .NET runtime and the Windows App SDK
+      # runtime, so it runs on a clean machine with no install step and no
+      # certificate. WindowsPackageType=None (per publish, never in the
+      # csproj) is required for a RID-specified unpackaged publish, or the
+      # MSIX tooling takes over and the MSIX build breaks.
       - name: Build self-contained app
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish
+        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o publish
 
       # Single-file: one exe without any DLLs next to it. Windows App SDK
       # validates the configuration (its SingleFile targets require

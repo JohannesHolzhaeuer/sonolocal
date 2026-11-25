@@ -21,7 +21,8 @@ SDK, unpackaged) — no installation and no certificate required. Each release
 offers two forms:
 
 * **`transcribe-<version>-windows-x64.zip`** — a folder with
-  `Transcribe.App.exe` plus the Windows App SDK runtime: extract and run.
+  `Transcribe.App.exe` plus the .NET and Windows App SDK runtimes: extract
+  and run, no installation required.
 * **`transcribe-<version>-windows-x64-singlefile.zip`** — a single
   `Transcribe.App.exe` without any DLLs next to it (slightly slower start,
   simplest to handle).
