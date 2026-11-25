@@ -38,6 +38,82 @@ public class PlaudStateTests
     }
 
     [Fact]
+    public void Save_Load_FullSettingsRoundTrip()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf"), dir.Path);
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        Assert.Equal("usb", settings.Backend);
+        Assert.Equal(@"E:\PLAUD_NOTE", settings.Mount);
+        Assert.Equal("ggml-small.bin", settings.WhisperModel);
+        Assert.Equal("Qwen3-8B-Q4_K_M.gguf", settings.LlamaModel);
+        Assert.Equal(PlaudState.SchemaVersion, 2);
+    }
+
+    [Fact]
+    public void Load_Schema1FillsDefaults()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 1, "recordings_dir": "D:\\recordings"}""");
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        Assert.Equal("ble", settings.Backend);
+        Assert.Null(settings.Mount);
+        Assert.Null(settings.WhisperModel);
+        Assert.Null(settings.LlamaModel);
+    }
+
+    [Fact]
+    public void Load_UnknownBackendFallsBackToBle()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 2, "recordings_dir": "D:\\recordings", "backend": "wifi"}""");
+        Assert.Equal("ble", PlaudState.Load(dir.Path)!.Backend);
+    }
+
+    [Fact]
+    public void Load_NonStringOptionalFieldsAreDropped()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 2, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null}""");
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        Assert.Null(settings.Mount);
+        Assert.Null(settings.LlamaModel);
+    }
+
+    [Fact]
+    public void Load_RecordingsDirNotAStringReturnsNull()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 2, "recordings_dir": 42}""");
+        Assert.Null(PlaudState.Load(dir.Path));
+    }
+
+    [Fact]
+    public void SaveRecordingsDir_PreservesOtherSettings()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\old", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", null), dir.Path);
+        PlaudState.SaveRecordingsDir(@"D:\new", dir.Path);
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal(Path.GetFullPath(@"D:\new"), settings.RecordingsDir);
+        Assert.Equal("usb", settings.Backend);
+        Assert.Equal(@"E:\PLAUD_NOTE", settings.Mount);
+        Assert.Equal("ggml-small.bin", settings.WhisperModel);
+        Assert.Null(settings.LlamaModel);
+    }
+
+    [Fact]
     public void Save_StoresAbsolutePathAndNoTempLeftover()
     {
         using var dir = new TempDir();
@@ -52,6 +128,7 @@ public class PlaudStateTests
     [Theory]
     [InlineData("")]
     [InlineData("{broken")]
+    [InlineData("[1, 2]")]
     [InlineData("{\"schema\": 9, \"recordings_dir\": \"C:\\x\"}")]
     [InlineData("{\"recordings_dir\": \"C:\\x\"}")]
     [InlineData("{\"schema\": 1}")]

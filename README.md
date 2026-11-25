@@ -1,8 +1,12 @@
 # transcribe
 
-A Windows desktop app (WinUI 3) that **transcribes audio locally with
-[Whisper]** and **summarizes the result locally with a Llama model**. Nothing
-leaves the machine: no cloud APIs for the audio or the transcript.
+A Windows desktop app (WinUI 3) that downloads recordings from a
+[Plaud Note] voice recorder and **transcribes them locally with
+[Whisper]** and **summarizes the result locally with a Llama model**.
+Nothing leaves the machine: no cloud APIs for the audio or the transcript.
+
+[Plaud Note]: https://plaud.ai
+[Whisper]: https://github.com/ggerganov/whisper.cpp
 
 On first start the app walks you through a **setup wizard** that checks the
 environment and provisions whatever is missing, so that afterwards
@@ -54,31 +58,62 @@ The first start opens a guided wizard that mirrors what the old
    tier and GPU VRAM) and shows the full model catalog with estimated runtime
    and RAM usage.
 4. **Recordings** — chooses where Plaud Note recordings are saved (default: a
-   `transcribe` subfolder of the Documents folder) and verifies the external
-   [plaude](https://github.com/Sumatoshi-tech/plaude-cli) CLI is available.
+   `transcribe` subfolder of the Documents folder) and the pull backend
+   (Bluetooth Low Energy or USB). The external
+   [plaude](https://github.com/Sumatoshi-tech/plaude-cli) CLI is checked, and
+   when it is missing it can be provisioned right there: a Rust toolchain
+   (rustup) is installed into the temp area and plaude is built from source
+   with a small Windows patch (its Bluetooth `auth bootstrap` flow is
+   Linux-only; `plaude auth set-token` is the cross-platform alternative).
 
 The base-directory layout after setup:
 
 ```
 %APPDATA%\transcribe/
 ├── environment.json       # doctor state (backend, tool versions/paths)
-├── plaud.json             # remembered recordings directory
+├── plaud.json             # recordings directory, backend/mount, chosen models
+├── models/
+│   ├── whisper/           # cached Whisper models (.bin)
+│   └── llama/             # cached Llama models (.gguf)
 └── tools/
     ├── whisper/           # whisper.cpp binaries (+ DLLs) + manifest.json
-    └── llama/             # llama.cpp binaries (+ DLLs) + manifest.json
+    ├── llama/             # llama.cpp binaries (+ DLLs) + manifest.json
+    └── plaud/             # self-provisioned plaude CLI (optional)
 ```
 
 The recorder is reached through the external `plaude` CLI — over Bluetooth
 Low Energy (default) or USB, **fully offline**: no Plaud cloud, no phone app.
 
+## Recordings workbench
+
+After setup the app opens the recordings workbench: it lists the recordings
+on the device (over BLE only *unsynced* ones are reported; USB shows the
+complete list), downloads each recording into its own subdirectory,
+transcribes the audio with Whisper and summarizes the transcript with the
+Llama model — everything local, everything next to the audio:
+
+```
+<recordingsDir>/
+└── 1730000000/
+    ├── 1730000000.wav     # audio (over BLE: decoded from Opus by plaude)
+    ├── 1730000000.asr     # raw Opus sidecar (BLE only)
+    ├── transcript.txt     # Whisper output
+    └── summary.md         # Llama output
+```
+
+Every step is idempotent — a step is skipped when its output file already
+exists — so "process all new" can be re-run after an interruption and picks
+up where it left off. BLE is slow (~500 B/s: an hour of audio needs roughly
+an hour); USB finishes in seconds.
+
 ## Status
 
 In progress. The **setup wizard** (requirement check and provisioning — the
 GUI equivalent of the old `transcribe doctor` — plus the Plaud Note
-recordings setup) is implemented and ships as a self-contained zip (see the
+recordings setup) and the **recordings workbench** (download from the
+Plaud Note, local transcription and summarization) are implemented and ship
+as a self-contained zip (see the
 [releases](https://github.com/JohannesHolzhaeuer/transcribe-local/releases)).
-Actually transcribing the recordings and summarizing them comes in the next
-steps.
 
 ## Development
 

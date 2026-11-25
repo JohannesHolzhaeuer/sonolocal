@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -199,11 +200,20 @@ public static class Plaud
     }
 
     /// <summary><c>cmd -&gt; (returncode, stdout, stderr)</c>; expected failures are reported, never raised.</summary>
-    public delegate (int ReturnCode, string Stdout, string Stderr) PlaudRunner(string[] command);
+    public delegate (int ReturnCode, string Stdout, string Stderr) PlaudCommand(string[] command, int timeoutMs);
 
-    /// <summary>Runs one plaude command, capturing both streams.</summary>
+    /// <summary>How long a <c>files list</c> may take (a slow device link is the only realistic delay).</summary>
+    public const int ListTimeoutMs = 120_000;
+
+    /// <summary>
+    /// How long one <c>pull-one</c> may take. BLE delivers about 500 B/s, so an
+    /// hour of audio needs roughly an hour; USB finishes in seconds.
+    /// </summary>
+    public const int PullTimeoutMs = 4 * 60 * 60 * 1000;
+
+    /// <summary>Runs one plaude command with a timeout, capturing both streams.</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static (int, string, string) DefaultPlaudRunner(string[] command)
+    public static (int, string, string) DefaultPlaudCommand(string[] command, int timeoutMs)
     {
         try
         {
@@ -226,7 +236,7 @@ public static class Plaud
             process.Start();
             var stdout = process.StandardOutput.ReadToEnd();
             var stderr = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(120_000))
+            if (!process.WaitForExit(timeoutMs))
             {
                 process.Kill(entireProcessTree: true);
                 return (1, "", "plaude timed out");
@@ -247,7 +257,7 @@ public static class Plaud
     /// </summary>
     public static IReadOnlyList<Recording> ListRecordings(
         string plaude,
-        PlaudRunner runner,
+        PlaudCommand command,
         string backend = "ble",
         string? mount = null)
     {
@@ -257,15 +267,15 @@ public static class Plaud
                 $"unknown plaude backend '{backend}'; expected one of {string.Join(", ", Backends)}");
         }
 
-        var command = new List<string> { plaude, "--backend", backend };
+        var cmd = new List<string> { plaude, "--backend", backend };
         if (!string.IsNullOrEmpty(mount))
         {
-            command.Add("--mount");
-            command.Add(mount);
+            cmd.Add("--mount");
+            cmd.Add(mount);
         }
 
-        command.AddRange(["files", "list", "--output", "json"]);
-        var (rc, stdout, stderr) = runner(command.ToArray());
+        cmd.AddRange(["files", "list", "--output", "json"]);
+        var (rc, stdout, stderr) = command(cmd.ToArray(), ListTimeoutMs);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stderr);
@@ -274,8 +284,134 @@ public static class Plaud
         return ParseRecordings(stdout);
     }
 
-    /// <summary>True when at least one file of the recording is in the directory.</summary>
+    /// <summary>
+    /// Downloads one recording from the device into its own subdirectory
+    /// (<c>&lt;destDir&gt;/&lt;id&gt;/</c>) via <c>plaude files pull-one</c>. The
+    /// command transfers <c>&lt;id&gt;.asr</c> (raw Opus, BLE) and/or
+    /// <c>&lt;id&gt;.wav</c>; over BLE the WAV is decoded from the Opus payload by
+    /// plaude itself. Returns the path of the playable WAV.
+    /// </summary>
+    public static string PullOne(
+        string plaude,
+        PlaudCommand command,
+        string recordingId,
+        string destDir,
+        string backend = "ble",
+        string? mount = null)
+    {
+        if (!Backends.Contains(backend, StringComparer.Ordinal))
+        {
+            throw new PlaudException(
+                $"unknown plaude backend '{backend}'; expected one of {string.Join(", ", Backends)}");
+        }
+
+        Directory.CreateDirectory(destDir);
+        var cmd = new List<string> { plaude, "--backend", backend };
+        if (!string.IsNullOrEmpty(mount))
+        {
+            cmd.Add("--mount");
+            cmd.Add(mount);
+        }
+
+        // plaude's own transport timeout defaults to 30 s, far too short for BLE
+        cmd.Add("--timeout");
+        cmd.Add((PullTimeoutMs / 1000).ToString(CultureInfo.InvariantCulture));
+        cmd.AddRange(["files", "pull-one", recordingId, "-o", destDir, "--resume"]);
+
+        var (rc, stdout, stderr) = command(cmd.ToArray(), PullTimeoutMs);
+        if (rc != ExitOk)
+        {
+            throw DescribeFailure(rc, stderr);
+        }
+
+        // plaude writes the files flat into <destDir> (which is the recording's
+        // own subdirectory), i.e. <destDir>/<id>.wav
+        var wav = Path.Combine(destDir, $"{recordingId}.wav");
+        if (File.Exists(wav))
+        {
+            return wav;
+        }
+
+        if (File.Exists(Path.Combine(destDir, $"{recordingId}.asr")))
+        {
+            throw new PlaudException(
+                $"plaude downloaded {recordingId}, but no playable WAV was produced",
+                "the Opus-to-WAV decode may have failed; delete the recording subdirectory and download again");
+        }
+
+        throw new PlaudException($"plaude reported success, but no file for {recordingId} appeared in {destDir}");
+    }
+
+    // -- recordings directory layout ------------------------------------------
+    //
+    // One subdirectory per recording; the transcript and the summary live next
+    // to the audio:
+    //
+    //   <recordingsDir>/<id>/<id>.wav       audio (BLE: decoded, USB: original)
+    //   <recordingsDir>/<id>/<id>.asr       raw Opus sidecar (BLE)
+    //   <recordingsDir>/<id>/transcript.txt whisper output
+    //   <recordingsDir>/<id>/summary.md     llama output
+
+    /// <summary>True when at least one audio file of the recording is in its subdirectory.</summary>
     public static bool IsDownloaded(string recordingsDir, string recordingId) =>
-        File.Exists(Path.Combine(recordingsDir, $"{recordingId}.wav"))
-        || File.Exists(Path.Combine(recordingsDir, $"{recordingId}.asr"));
+        File.Exists(AudioPath(recordingsDir, recordingId))
+        || File.Exists(AsrPath(recordingsDir, recordingId));
+
+    /// <summary>The recording's subdirectory (<c>&lt;recordingsDir&gt;/&lt;id&gt;</c>).</summary>
+    public static string RecordingDir(string recordingsDir, string recordingId) =>
+        Path.Combine(recordingsDir, recordingId);
+
+    /// <summary>Path of the recording's playable WAV.</summary>
+    public static string AudioPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.wav");
+
+    /// <summary>Path of the recording's raw Opus sidecar.</summary>
+    public static string AsrPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.asr");
+
+    /// <summary>Path of the whisper transcript, next to the audio.</summary>
+    public static string TranscriptPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.txt");
+
+    /// <summary>Path of the llama summary, next to the audio.</summary>
+    public static string SummaryPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.md");
+
+    /// <summary>One recording that already exists in the recordings directory.</summary>
+    public sealed record LocalRecording(string Id, DateTime StartedAt, bool HasAudio, bool HasTranscript, bool HasSummary)
+    {
+        /// <summary>True when the recording is fully processed (audio + transcript + summary).</summary>
+        public bool IsComplete => HasAudio && HasTranscript && HasSummary;
+    }
+
+    /// <summary>
+    /// Scans the recordings directory for per-recording subdirectories. Only
+    /// directories named like a unix timestamp (the recording ids) are reported.
+    /// </summary>
+    public static IReadOnlyList<LocalRecording> ListLocal(string recordingsDir)
+    {
+        if (!Directory.Exists(recordingsDir))
+        {
+            return [];
+        }
+
+        var result = new List<LocalRecording>();
+        foreach (var dir in Directory.EnumerateDirectories(recordingsDir).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            var id = Path.GetFileName(dir);
+            if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unix))
+            {
+                continue;
+            }
+
+            result.Add(new LocalRecording(
+                id,
+                DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime,
+                File.Exists(AudioPath(recordingsDir, id)) || File.Exists(AsrPath(recordingsDir, id)),
+                File.Exists(TranscriptPath(recordingsDir, id)),
+                File.Exists(SummaryPath(recordingsDir, id))));
+        }
+
+        return result;
+    }
 }

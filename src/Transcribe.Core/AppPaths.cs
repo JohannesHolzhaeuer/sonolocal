@@ -18,19 +18,36 @@ public static class AppPaths
 }
 
 /// <summary>
+/// The saved Plaud settings. <see cref="Backend"/> and <see cref="Mount"/> select
+/// how recordings are pulled; <see cref="WhisperModel"/> / <see cref="LlamaModel"/>
+/// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
+/// = use the recommendation for this machine.
+/// </summary>
+public sealed record PlaudSettings(
+    string RecordingsDir,
+    string Backend,
+    string? Mount,
+    string? WhisperModel,
+    string? LlamaModel);
+
+/// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
-/// where Plaud Note recordings are saved, so only the first start asks.
+/// where Plaud Note recordings are saved, how they are pulled (backend + USB
+/// mount point), and which models the workbench should use, so later starts do
+/// not ask again. Schema 1 files (recordings dir only) load with the defaults
+/// filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
+    private const int LegacySchemaVersion = 1;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
 
-    /// <summary>The saved recordings directory, or <see langword="null"/> when not set.</summary>
-    public static string? LoadRecordingsDir(string? baseDir = null)
+    /// <summary>The saved settings, or <see langword="null"/> when not set / unreadable.</summary>
+    public static PlaudSettings? Load(string? baseDir = null)
     {
         var path = StateFile(baseDir);
         if (!File.Exists(path))
@@ -44,14 +61,28 @@ public static class PlaudState
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || root.TryGetProperty("schema", out var schema) is false
-                || schema.GetInt32() != SchemaVersion
-                || root.TryGetProperty("recordings_dir", out var dir) is false
-                || dir.ValueKind != JsonValueKind.String)
+                || (schema.GetInt32() is not (SchemaVersion or LegacySchemaVersion)))
             {
                 return null;
             }
 
-            return dir.GetString();
+            if (root.TryGetProperty("recordings_dir", out var dir) is false || dir.ValueKind != JsonValueKind.String)
+            {
+                return null;
+            }
+
+            var backend = GetString(root, "backend");
+            if (backend is not null && !Plaud.Backends.Contains(backend, StringComparer.Ordinal))
+            {
+                backend = "ble";
+            }
+
+            return new PlaudSettings(
+                dir.GetString()!,
+                backend ?? "ble",
+                GetString(root, "mount"),
+                GetString(root, "whisper_model"),
+                GetString(root, "llama_model"));
         }
         catch (Exception)
         {
@@ -59,8 +90,13 @@ public static class PlaudState
         }
     }
 
-    /// <summary>Remembers the recordings directory (atomic write).</summary>
-    public static void SaveRecordingsDir(string recordingsDir, string? baseDir = null)
+    private static string? GetString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+
+    /// <summary>Writes the settings (atomic write); a <paramref name="baseDir"/> of <see langword="null"/> uses the app base.</summary>
+    public static void Save(PlaudSettings settings, string? baseDir = null)
     {
         var basePath = Path.GetFullPath(baseDir ?? AppPaths.BaseDir);
         Directory.CreateDirectory(basePath);
@@ -68,11 +104,26 @@ public static class PlaudState
         {
             ["schema"] = SchemaVersion,
             ["updated_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
-            ["recordings_dir"] = Path.GetFullPath(recordingsDir),
+            ["recordings_dir"] = Path.GetFullPath(settings.RecordingsDir),
+            ["backend"] = settings.Backend,
+            ["mount"] = settings.Mount,
+            ["whisper_model"] = settings.WhisperModel,
+            ["llama_model"] = settings.LlamaModel,
         };
 
         AtomicWrite.Write(
             StateFile(basePath),
             JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+    }
+
+    /// <summary>Convenience: the saved recordings directory, or <see langword="null"/> when not set.</summary>
+    public static string? LoadRecordingsDir(string? baseDir = null) => Load(baseDir)?.RecordingsDir;
+
+    /// <summary>Convenience: remembers the recordings directory, keeping the other settings.</summary>
+    public static void SaveRecordingsDir(string recordingsDir, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new PlaudSettings(
+            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        Save(current with { RecordingsDir = recordingsDir }, baseDir);
     }
 }

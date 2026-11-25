@@ -3,10 +3,11 @@ using Transcribe.Core;
 
 namespace Transcribe.App.Wizard;
 
-/// <summary>Chooses the recordings directory (first run) and reports plaude CLI status.</summary>
+/// <summary>Chooses the recordings directory and sets up plaude (found, or self-provisioned here).</summary>
 public sealed partial class RecordingsPage : WizardPage
 {
     private SetupContext? _context;
+    private bool _busy;
 
     public RecordingsPage()
     {
@@ -18,18 +19,43 @@ public sealed partial class RecordingsPage : WizardPage
     public override async Task LoadAsync(SetupContext context)
     {
         _context = context;
-        var saved = PlaudState.LoadRecordingsDir(context.BaseDir);
-        context.RecordingsDir = saved ?? context.RecordingsDir;
-        DirBox.Text = context.RecordingsDir;
+        var saved = PlaudState.Load(context.BaseDir);
+        if (saved is not null)
+        {
+            context.RecordingsDir = saved.RecordingsDir;
+        }
 
-        var plaude = await Task.Run(Plaud.FindPlaud);
-        PlaudText.Text = plaude is null
-            ? $"Not found on PATH. The Plaud Note integration needs the plaude CLI: {Plaud.Repo} "
-              + "(Rust toolchain; clone the repo and run `make install`). The rest of the setup works without it."
-            : $"Found: {plaude}";
+        DirBox.Text = context.RecordingsDir;
+        await UpdatePlaudeStatusAsync();
     }
 
     public override bool CanGoForward(SetupContext context) => !string.IsNullOrWhiteSpace(context.RecordingsDir);
+
+    private async Task UpdatePlaudeStatusAsync()
+    {
+        var installed = await Task.Run(() => new PlaudToolchain(_context!.BaseDir).Check());
+        if (installed.Ok)
+        {
+            PlaudText.Text = $"Installed: {Path.Combine(_context!.BaseDir, installed.Path!)}";
+            ProvisionButton.Visibility = Visibility.Collapsed;
+            LogScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var onPath = Plaud.FindPlaud();
+        if (onPath is not null)
+        {
+            PlaudText.Text = $"Found on PATH: {onPath}";
+            ProvisionButton.Visibility = Visibility.Collapsed;
+            LogScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PlaudText.Text = "Not found. It can be installed right here: the Rust toolchain is downloaded and "
+            + "plaude is built locally (about 1.5 GB, a few minutes). "
+            + "The rest of the setup works without it.";
+        ProvisionButton.Visibility = Visibility.Visible;
+    }
 
     private void OnDirChanged(object sender, Microsoft.UI.Xaml.Controls.TextChangedEventArgs e)
     {
@@ -39,5 +65,42 @@ public sealed partial class RecordingsPage : WizardPage
         }
 
         RaiseStateChanged();
+    }
+
+    private async void OnProvision(object sender, RoutedEventArgs e)
+    {
+        if (_context is null || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        ProvisionButton.IsEnabled = false;
+        ProvisionButton.Content = "Provisioning plaude ...";
+        LogText.Text = "";
+        LogScroll.Visibility = Visibility.Visible;
+        var context = _context;
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                var toolchain = new PlaudToolchain(
+                    context.BaseDir,
+                    milestone: line => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        LogText.Text += line + Environment.NewLine;
+                        LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    }));
+                return toolchain.EnsureAsync();
+            });
+            await UpdatePlaudeStatusAsync();
+        }
+        finally
+        {
+            _busy = false;
+            ProvisionButton.IsEnabled = true;
+            ProvisionButton.Content = "Provision plaude (download Rust + build, a few minutes)";
+        }
     }
 }
