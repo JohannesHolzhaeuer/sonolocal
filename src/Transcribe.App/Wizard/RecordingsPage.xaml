@@ -19,13 +19,27 @@
 
         <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="8">
-                <TextBlock Text="plaude CLI (Plaud Note access)" FontWeight="SemiBold" />
+                <TextBlock Text="plaude CLI (Plaud Note device)" FontWeight="SemiBold" />
                 <TextBlock x:Name="PlaudText" TextWrapping="Wrap" FontSize="13" />
                 <Button x:Name="ProvisionButton" Content="Provision plaude (download Rust + build, a few minutes)"
                         HorizontalAlignment="Left" Visibility="Collapsed" Click="OnProvision" />
                 <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
                               Visibility="Collapsed">
                     <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Plaud cloud CLI (optional)" FontWeight="SemiBold" />
+                <TextBlock x:Name="CloudText" TextWrapping="Wrap" FontSize="13" />
+                <Button x:Name="CloudProvisionButton" Content="Set up (download Node.js + CLI, about 90 MB)"
+                        HorizontalAlignment="Left" Visibility="Collapsed" Click="OnCloudProvision" />
+                <ScrollViewer x:Name="CloudLogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <TextBlock x:Name="CloudLogText" FontFamily="Cascadia Mono" FontSize="12"
+                               TextWrapping="Wrap" />
                 </ScrollViewer>
             </StackPanel>
         </Border>

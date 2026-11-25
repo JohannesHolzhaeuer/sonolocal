@@ -3,10 +3,12 @@ using System.Globalization;
 namespace Transcribe.Core;
 
 /// <summary>
-/// Transcribes one WAV file with the provisioned <c>whisper-cli</c>. The
-/// command is pure data (see <see cref="BuildCommand"/>) so it is unit-testable;
-/// the process I/O goes through the injectable runner seam. The call blocks for
-/// the duration of the transcription; callers offload it with <c>Task.Run</c>.
+/// Transcribes one audio file (WAV, FLAC, ...) with the provisioned
+/// <c>whisper-cli</c>; whisper's built-in decoder picks the format from the
+/// file's content, so the extension is irrelevant. The command is pure data
+/// (see <see cref="BuildCommand"/>) so it is unit-testable; the process I/O
+/// goes through the injectable runner seam. The call blocks for the duration
+/// of the transcription; callers offload it with <c>Task.Run</c>.
 /// </summary>
 public static class Transcriber
 {
@@ -17,32 +19,32 @@ public static class Transcriber
     public const int DefaultTimeoutMs = 8 * 60 * 60 * 1000;
 
     /// <summary>The whisper-cli command line for one transcription.</summary>
-    public static string[] BuildCommand(string whisper, string model, string wav, string transcriptBase, int threads) =>
+    public static string[] BuildCommand(string whisper, string model, string audio, string transcriptBase, int threads) =>
     [
         whisper,
         "-m", model,
-        "-f", wav,
+        "-f", audio,
         "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
         "-otxt", "-of", transcriptBase,
         "-t", threads.ToString(CultureInfo.InvariantCulture),
     ];
 
     /// <summary>
-    /// Runs whisper on <paramref name="wav"/> and returns the path of the
+    /// Runs whisper on <paramref name="audio"/> and returns the path of the
     /// resulting <c>&lt;transcriptBase&gt;.txt</c>.
     /// </summary>
     public static string Transcribe(
         string whisper,
         string model,
-        string wav,
+        string audio,
         string transcriptBase,
         SystemDetector.Runner runner,
         Action<string> milestone,
         int threads,
         int timeoutMs = DefaultTimeoutMs)
     {
-        milestone($"transcribing {Path.GetFileName(wav)} ...");
-        var (rc, output) = runner(BuildCommand(whisper, model, wav, transcriptBase, threads), null, timeoutMs);
+        milestone($"transcribing {Path.GetFileName(audio)} ...");
+        var (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads), null, timeoutMs);
         if (rc != 0)
         {
             throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");

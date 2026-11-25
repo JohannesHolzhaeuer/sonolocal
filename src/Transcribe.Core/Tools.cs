@@ -32,6 +32,24 @@ public static class Tools
     public static readonly ToolSpec Plaud =
         new("plaud", "Sumatoshi-tech/plaude-cli", ["plaude"], "plaude-cli-master");
 
+    /// <summary>
+    /// ffmpeg (converts locally imported audio files to FLAC). Not part of
+    /// <see cref="All"/>: it is optional (only needed for local file imports)
+    /// and is provisioned on demand by <see cref="FfmpegToolchain"/> from a
+    /// pinned build.
+    /// </summary>
+    public static readonly ToolSpec Ffmpeg =
+        new("ffmpeg", "BtbN/FFmpeg-Builds", ["ffmpeg"], "ffmpeg");
+
+    /// <summary>
+    /// The official Plaud cloud CLI (a pinned Node.js distribution plus the
+    /// @plaud-ai/cli npm package). Not part of <see cref="All"/>: it is
+    /// optional (only needed for the Plaud cloud source) and is provisioned
+    /// on demand by <see cref="PlaudCloudToolchain"/>.
+    /// </summary>
+    public static readonly ToolSpec PlaudCloud =
+        new("plaud-cloud", "plaud-ai/cli", ["node"], "plaud-cloud");
+
     /// <summary>All tools the setup provisions, in display order.</summary>
     public static readonly IReadOnlyList<ToolSpec> All = [Whisper, Llama];
 

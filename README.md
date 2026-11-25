@@ -1,9 +1,11 @@
 # transcribe
 
-A Windows desktop app (WinUI 3) that downloads recordings from a
-[Plaud Note] voice recorder and **transcribes them locally with
-[Whisper]** and **summarizes the result locally with a Llama model**.
-Nothing leaves the machine: no cloud APIs for the audio or the transcript.
+A Windows desktop app (WinUI 3) that takes recordings — from a
+[Plaud Note] voice recorder, from the Plaud cloud, or from audio files that
+are already on the machine — and **transcribes them locally with [Whisper]**
+and **summarizes the result locally with a Llama model**. Transcription and
+summarization never leave the machine: no cloud APIs for the audio or the
+transcript (the cloud source only fetches your own recordings, when you ask).
 
 [Plaud Note]: https://plaud.ai
 [Whisper]: https://github.com/ggerganov/whisper.cpp
@@ -57,7 +59,7 @@ The first start opens a guided wizard that mirrors what the old
 3. **Models** — recommends a Whisper and a Llama model for the machine (by RAM
    tier and GPU VRAM) and shows the full model catalog with estimated runtime
    and RAM usage.
-4. **Recordings** — chooses where Plaud Note recordings are saved (default: a
+4. **Recordings** — chooses where recordings are saved (default: a
    `transcribe` subfolder of the Documents folder) and the pull backend
    (Bluetooth Low Energy or USB). The external
    [plaude](https://github.com/Sumatoshi-tech/plaude-cli) CLI is checked, and
@@ -65,6 +67,10 @@ The first start opens a guided wizard that mirrors what the old
    (rustup) is installed into the temp area and plaude is built from source
    with a small Windows patch (its Bluetooth `auth bootstrap` flow is
    Linux-only; `plaude auth set-token` is the cross-platform alternative).
+   The same step also offers the optional **Plaud cloud CLI** (a pinned
+   Node.js distribution plus the official
+   [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli), about 90 MB)
+   for the cloud recordings source.
 
 The base-directory layout after setup:
 
@@ -78,27 +84,51 @@ The base-directory layout after setup:
 └── tools/
     ├── whisper/           # whisper.cpp binaries (+ DLLs) + manifest.json
     ├── llama/             # llama.cpp binaries (+ DLLs) + manifest.json
-    └── plaud/             # self-provisioned plaude CLI (optional)
+    ├── plaud/             # self-provisioned plaude CLI (optional)
+    ├── plaud-cloud/       # Node.js + official Plaud cloud CLI (optional)
+    └── ffmpeg/            # pinned ffmpeg build, for local file imports (optional)
 ```
 
-The recorder is reached through the external `plaude` CLI — over Bluetooth
-Low Energy (default) or USB, **fully offline**: no Plaud cloud, no phone app.
+The Plaud Note device is reached through the external `plaude` CLI — over
+Bluetooth Low Energy (default) or USB, **fully offline**: no Plaud cloud, no
+phone app. The Plaud cloud, by contrast, is an *optional* third source that
+uses the official Plaud CLI (see below); it only ever fetches your own
+recordings, and the transcription and summarization still run locally.
 
 ## Recordings workbench
 
-After setup the app opens the recordings workbench: it lists the recordings
-on the device (over BLE only *unsynced* ones are reported; USB shows the
-complete list), downloads each recording into its own subdirectory,
-transcribes the audio with Whisper and summarizes the transcript with the
-Llama model — everything local, everything next to the audio:
+After setup the app opens the recordings workbench. Recordings arrive from
+three sources; each lands in its own subdirectory, is transcribed with
+Whisper and summarized with the Llama model — everything local, everything
+next to the audio:
+
+* **The Plaud Note device** — list the recordings on the device (over BLE
+  only *unsynced* ones are reported; USB shows the complete list) and
+  download them over BLE or USB with the `plaude` CLI.
+* **Audio files from this machine** — "Import audio files ..." opens a file
+  picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF). Anything that is not
+  already FLAC is converted to FLAC with a self-provisioned
+  [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
+  before it is handed to Whisper.
+* **The Plaud cloud** — "Set up" installs the official Plaud cloud CLI
+  (a pinned Node.js distribution plus
+  [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli)); "Log in"
+  runs the one-time browser OAuth flow (the token is stored with the app,
+  telemetry is disabled); afterwards the cloud recordings can be listed and
+  downloaded — the CLI hands out a 24-hour presigned URL and this app
+  fetches the audio itself.
 
 ```
 <recordingsDir>/
-└── 1730000000/
-    ├── 1730000000.wav     # audio (over BLE: decoded from Opus by plaude)
-    ├── 1730000000.asr     # raw Opus sidecar (BLE only)
-    ├── transcript.txt     # Whisper output
-    └── summary.md         # Llama output
+├── 1730000000/            # a device recording (one subdirectory per recording)
+│   ├── 1730000000.wav     # audio (over BLE: decoded from Opus by plaude)
+│   ├── 1730000000.asr     # raw Opus sidecar (BLE only)
+│   ├── transcript.txt     # Whisper output
+│   └── summary.md         # Llama output
+├── Q3 planning/           # an imported file or a cloud recording
+│   ├── Q3 planning.flac   # audio (imports are converted to FLAC)
+│   ├── transcript.txt
+│   └── summary.md
 ```
 
 Every step is idempotent — a step is skipped when its output file already
@@ -110,9 +140,10 @@ an hour); USB finishes in seconds.
 
 In progress. The **setup wizard** (requirement check and provisioning — the
 GUI equivalent of the old `transcribe doctor` — plus the Plaud Note
-recordings setup) and the **recordings workbench** (download from the
-Plaud Note, local transcription and summarization) are implemented and ship
-as a self-contained zip (see the
+recordings setup) and the **recordings workbench** (recordings from the
+Plaud Note device, from local audio files, or from the Plaud cloud, with
+local transcription and summarization) are implemented and ship as a
+self-contained zip (see the
 [releases](https://github.com/JohannesHolzhaeuer/transcribe-local/releases)).
 
 ## Development

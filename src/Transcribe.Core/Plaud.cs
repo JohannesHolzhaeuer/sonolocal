@@ -213,42 +213,8 @@ public static class Plaud
 
     /// <summary>Runs one plaude command with a timeout, capturing both streams.</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static (int, string, string) DefaultPlaudCommand(string[] command, int timeoutMs)
-    {
-        try
-        {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = command[0],
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                },
-            };
-            foreach (var argument in command[1..])
-            {
-                process.StartInfo.ArgumentList.Add(argument);
-            }
-
-            process.Start();
-            var stdout = process.StandardOutput.ReadToEnd();
-            var stderr = process.StandardError.ReadToEnd();
-            if (!process.WaitForExit(timeoutMs))
-            {
-                process.Kill(entireProcessTree: true);
-                return (1, "", "plaude timed out");
-            }
-
-            return (process.ExitCode, stdout, stderr);
-        }
-        catch (Exception)
-        {
-            return (1, "", "plaude could not be started");
-        }
-    }
+    public static (int, string, string) DefaultPlaudCommand(string[] command, int timeoutMs) =>
+        ProcessRunner.Run(command, timeoutMs, toolName: "plaude");
 
     /// <summary>
     /// Lists the recordings on the device through an injected runner.
@@ -347,23 +313,50 @@ public static class Plaud
     // One subdirectory per recording; the transcript and the summary live next
     // to the audio:
     //
-    //   <recordingsDir>/<id>/<id>.wav       audio (BLE: decoded, USB: original)
+    //   <recordingsDir>/<id>/<id>.wav       device audio (BLE: decoded, USB: original)
     //   <recordingsDir>/<id>/<id>.asr       raw Opus sidecar (BLE)
+    //   <recordingsDir>/<id>/<id>.flac      imported audio (converted with ffmpeg)
+    //   <recordingsDir>/<id>/<id>.<ext>     cloud audio (the format Plaud stored)
     //   <recordingsDir>/<id>/transcript.txt whisper output
     //   <recordingsDir>/<id>/summary.md     llama output
 
+    /// <summary>Audio file names (lowercase, with dot) whisper's built-in decoder understands.</summary>
+    public static readonly IReadOnlyList<string> AudioExtensions =
+        [".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aiff"];
+
     /// <summary>True when at least one audio file of the recording is in its subdirectory.</summary>
     public static bool IsDownloaded(string recordingsDir, string recordingId) =>
-        File.Exists(AudioPath(recordingsDir, recordingId))
-        || File.Exists(AsrPath(recordingsDir, recordingId));
+        File.Exists(AsrPath(recordingsDir, recordingId))
+        || FindAudio(recordingsDir, recordingId) is not null;
 
     /// <summary>The recording's subdirectory (<c>&lt;recordingsDir&gt;/&lt;id&gt;</c>).</summary>
     public static string RecordingDir(string recordingsDir, string recordingId) =>
         Path.Combine(recordingsDir, recordingId);
 
-    /// <summary>Path of the recording's playable WAV.</summary>
+    /// <summary>Path of the recording's device WAV.</summary>
     public static string AudioPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.wav");
+
+    /// <summary>
+    /// The recording's audio file, whatever its source: device pulls deliver
+    /// <c>&lt;id&gt;.wav</c>, imports <c>&lt;id&gt;.flac</c>, the cloud delivers
+    /// the format Plaud stored (usually <c>.flac</c>). <see langword="null"/>
+    /// when no audio is present.
+    /// </summary>
+    public static string? FindAudio(string recordingsDir, string recordingId)
+    {
+        var dir = RecordingDir(recordingsDir, recordingId);
+        foreach (var ext in AudioExtensions)
+        {
+            var candidate = Path.Combine(dir, recordingId + ext);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Path of the recording's raw Opus sidecar.</summary>
     public static string AsrPath(string recordingsDir, string recordingId) =>
@@ -385,8 +378,10 @@ public static class Plaud
     }
 
     /// <summary>
-    /// Scans the recordings directory for per-recording subdirectories. Only
-    /// directories named like a unix timestamp (the recording ids) are reported.
+    /// Scans the recordings directory for per-recording subdirectories: every
+    /// directory that is named like a unix timestamp (device ids) or that
+    /// contains an audio file (cloud downloads, imports) is reported. The
+    /// start time comes from the id (timestamps) or from the audio file.
     /// </summary>
     public static IReadOnlyList<LocalRecording> ListLocal(string recordingsDir)
     {
@@ -399,15 +394,20 @@ public static class Plaud
         foreach (var dir in Directory.EnumerateDirectories(recordingsDir).OrderBy(d => d, StringComparer.Ordinal))
         {
             var id = Path.GetFileName(dir);
-            if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unix))
+            var isTimestamp = long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unix);
+            var audio = FindAudio(recordingsDir, id);
+            if (isTimestamp is false && audio is null)
             {
-                continue;
+                continue; // not a recording (no audio, no device-style id)
             }
 
+            var startedAt = isTimestamp
+                ? DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime
+                : File.GetLastWriteTime(audio!);
             result.Add(new LocalRecording(
                 id,
-                DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime,
-                File.Exists(AudioPath(recordingsDir, id)) || File.Exists(AsrPath(recordingsDir, id)),
+                startedAt,
+                audio is not null || File.Exists(AsrPath(recordingsDir, id)),
                 File.Exists(TranscriptPath(recordingsDir, id)),
                 File.Exists(SummaryPath(recordingsDir, id))));
         }

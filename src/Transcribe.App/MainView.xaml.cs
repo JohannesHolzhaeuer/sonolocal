@@ -2,14 +2,19 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.App.Wizard;
 using Transcribe.Core;
+using WinRT.Interop;
+using Windows.Storage;
+using Windows.Storage.Pickers;
 
 namespace Transcribe.App;
 
 /// <summary>
-/// The recordings workbench shown after setup: list the Plaud Note's recordings
-/// (BLE or USB), download them into the recordings directory (one subdirectory
-/// each), and transcribe/summarize them locally - everything logged in the pane
-/// at the bottom.
+/// The recordings workbench shown after setup. Recordings arrive from three
+/// sources: the Plaud Note device (BLE or USB), audio files from the machine
+/// (imported, converted to FLAC with ffmpeg), and the Plaud cloud (the
+/// official plaud CLI). Everything lands in the recordings directory (one
+/// subdirectory per recording) and is transcribed/summarized locally -
+/// everything logged in the pane at the bottom.
 /// </summary>
 public sealed partial class MainView : UserControl
 {
@@ -20,22 +25,27 @@ public sealed partial class MainView : UserControl
 
     private sealed record DeviceItem(string Id, string Label, string Detail);
 
+    private sealed record CloudItem(string Id, string Name, string Detail);
+
     private sealed record LocalItem(string Id, string Label, string Status);
 
     private readonly SetupService _service;
     private readonly SetupContext _context;
+    private readonly Window _window;
     private readonly Action _rerun;
 
     private RecordingService? _recordings;
     private string _recordingsDir = AppPaths.DefaultRecordingsDir;
     private bool _loaded;
     private bool _busy;
+    private bool _cloudInstalled;
 
-    public MainView(SetupService service, SetupContext context, Action rerun)
+    public MainView(SetupService service, SetupContext context, Window window, Action rerun)
     {
         InitializeComponent();
         _service = service;
         _context = context;
+        _window = window;
         _rerun = rerun;
         Loaded += OnLoaded;
     }
@@ -68,6 +78,7 @@ public sealed partial class MainView : UserControl
         MountBox.Text = settings?.Mount ?? "";
         _loaded = true;
         MountBox.IsEnabled = Backend() == "usb";
+        UpdateCloudStatus();
 
         var plaude = PlaudToolchain.FindInstalled(_context.BaseDir) ?? Plaud.FindPlaud();
         PlaudeText.Text = plaude is null
@@ -206,6 +217,144 @@ public sealed partial class MainView : UserControl
         });
     }
 
+    // -- local file import --------------------------------------------------------
+
+    private async void OnImport(object sender, RoutedEventArgs e)
+    {
+        IReadOnlyList<StorageFile> files;
+        try
+        {
+            files = await PickAudioFilesAsync();
+        }
+        catch (Exception exc)
+        {
+            Log($"error: could not open the file picker: {exc.Message}");
+            return;
+        }
+
+        if (files.Count == 0)
+        {
+            return;
+        }
+
+        Log($"importing {files.Count} audio file(s) ...");
+        await RunAsync(async () =>
+        {
+            foreach (var file in files)
+            {
+                await _recordings!.ImportAsync(file.Path);
+            }
+
+            RefreshLocal();
+        });
+    }
+
+    private Task<IReadOnlyList<StorageFile>> PickAudioFilesAsync()
+    {
+        var picker = new FileOpenPicker
+        {
+            ViewMode = PickerViewMode.List,
+            SuggestedStartLocation = PickerLocationId.Desktop,
+        };
+        foreach (var extension in Plaud.AudioExtensions)
+        {
+            picker.FileTypeFilter.Add(extension);
+        }
+
+        // The WinRT picker must be tied to the window it opens in.
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+        return picker.PickMultipleFilesAsync().AsTask();
+    }
+
+    // -- Plaud cloud ------------------------------------------------------------------
+
+    private void UpdateCloudStatus()
+    {
+        _cloudInstalled = PlaudCloudToolchain.FindInstalled(_context.BaseDir) is not null;
+        var loggedIn = _cloudInstalled && File.Exists(PlaudCloudToolchain.TokenFile(_context.BaseDir));
+        CloudText.Text = _cloudInstalled
+            ? $"Installed (@plaud-ai/cli {PlaudCloudToolchain.CliVersion}, Node.js {PlaudCloudToolchain.NodeVersion})."
+              + (loggedIn
+                  ? " Logged in."
+                  : " Not logged in yet - \"Log in\" opens the browser once (the token is stored with the app).")
+            : "Not set up yet. \"Set up\" downloads a pinned Node.js distribution and the official Plaud cloud "
+              + "CLI into the tools folder (about 90 MB, once). Only needed for the cloud recordings source.";
+        CloudSetupButton.Visibility = _cloudInstalled ? Visibility.Collapsed : Visibility.Visible;
+        SetBusy();
+    }
+
+    private async void OnCloudSetup(object sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            var toolchain = new PlaudCloudToolchain(
+                _context.BaseDir,
+                milestone: line => DispatcherQueue.TryEnqueue(() => Log(line)));
+            var status = await toolchain.EnsureAsync();
+            UpdateCloudStatus();
+            Log(status.Ok
+                ? "plaud cloud CLI ready"
+                : $"plaud cloud CLI setup failed: {status.Detail}");
+        });
+    }
+
+    private async void OnCloudLogin(object sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            var installed = PlaudCloudToolchain.FindInstalled(_context.BaseDir);
+            if (installed is null)
+            {
+                return;
+            }
+
+            Log("opening the browser for the Plaud login ... it waits up to 2 minutes for the browser");
+            var (rc, stdout, stderr) = await _recordings!.RunCloudAsync(
+                PlaudCloud.LoginCommand(installed.Value.Node, installed.Value.Cli), PlaudCloud.LoginTimeoutMs);
+            if (rc == PlaudCloud.ExitOk)
+            {
+                Log($"login: {stdout.Trim().Replace('\n', ' ')}");
+                UpdateCloudStatus();
+            }
+            else
+            {
+                throw PlaudCloud.DescribeFailure(rc, stdout, stderr);
+            }
+        });
+    }
+
+    private async void OnCloudList(object sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            var files = await _recordings!.ListCloud();
+            CloudList.ItemsSource = files
+                .Select(f => new CloudItem(
+                    f.Id,
+                    f.Name,
+                    $"{f.Id}  {(f.Date is { } date ? date.ToString("yyyy-MM-dd") : "date unknown")}"
+                        + $"  {RecordingService.DescribeDuration(f.DurationMs is null ? 0 : f.DurationMs.Value / 1000.0)}"
+                        + (Plaud.IsDownloaded(_recordingsDir, f.Id) ? "  (already downloaded)" : "")))
+                .ToList();
+            Log($"{files.Count} file(s) in the Plaud cloud (most recent first)");
+        });
+    }
+
+    private async void OnCloudProcess(object sender, RoutedEventArgs e)
+    {
+        var item = CloudList.SelectedItem as CloudItem;
+        if (item is null)
+        {
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            await _recordings!.ProcessCloudAsync(item.Id, WhisperModel(), LlamaModel());
+            RefreshLocal();
+        });
+    }
+
     // -- plumbing -----------------------------------------------------------------
 
     private async Task RunAsync(Func<Task> action)
@@ -246,12 +395,19 @@ public sealed partial class MainView : UserControl
     {
         ListButton.IsEnabled = !_busy;
         ProcessAllButton.IsEnabled = !_busy;
+        ImportButton.IsEnabled = !_busy;
+        CloudSetupButton.IsEnabled = !_busy;
+        CloudLoginButton.IsEnabled = !_busy && _cloudInstalled;
+        CloudListButton.IsEnabled = !_busy && _cloudInstalled;
+        CloudProcessButton.IsEnabled = !_busy && CloudList.SelectedItem is not null;
         DownloadButton.IsEnabled = !_busy && DeviceList.SelectedItem is not null;
         TranscribeButton.IsEnabled = !_busy && LocalList.SelectedItem is not null;
         SummarizeButton.IsEnabled = !_busy && LocalList.SelectedItem is not null;
     }
 
     private void OnDeviceSelection(object sender, SelectionChangedEventArgs e) => SetBusy();
+
+    private void OnCloudSelection(object sender, SelectionChangedEventArgs e) => SetBusy();
 
     private void OnLocalSelection(object sender, SelectionChangedEventArgs e) => SetBusy();
 
