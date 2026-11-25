@@ -155,65 +155,207 @@ public class PlaudTests
         Assert.Empty(Plaud.DescribeFailure(3, "x").Hint);
     }
 
+    private static Plaud.PlaudCommand Capturing((string[] Command, int Timeout)?[] sink, (int Rc, string Out, string Err) result) =>
+        (cmd, timeoutMs) =>
+        {
+            sink[0] = (cmd, timeoutMs);
+            return result;
+        };
+
+    private static Plaud.PlaudCommand Ok(string stdout) => (_, _) => (Plaud.ExitOk, stdout, "");
+
     [Fact]
     public void ListRecordings_BuildsCommandAndParses()
     {
-        string[]? seen = null;
-        var runner = (Plaud.PlaudRunner)(cmd =>
-        {
-            seen = cmd;
-            return (Plaud.ExitOk, ValidPayload, "");
-        });
-        var recordings = Plaud.ListRecordings("plaude", runner);
+        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        var recordings = Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, ValidPayload, "")));
         Assert.Equal(2, recordings.Count);
-        Assert.Equal(new[] { "plaude", "--backend", "ble", "files", "list", "--output", "json" }, seen);
+        Assert.Equal(new[] { "plaude", "--backend", "ble", "files", "list", "--output", "json" }, seen[0].Value.Command);
+        Assert.Equal(Plaud.ListTimeoutMs, seen[0].Value.Timeout);
     }
 
     [Fact]
     public void ListRecordings_UsbWithMount()
     {
-        string[]? seen = null;
-        var runner = (Plaud.PlaudRunner)(cmd =>
-        {
-            seen = cmd;
-            return (Plaud.ExitOk, "[]", "");
-        });
-        Assert.Empty(Plaud.ListRecordings("plaude", runner, backend: "usb", mount: "E:\\"));
-        Assert.Equal(new[] { "plaude", "--backend", "usb", "--mount", "E:\\", "files", "list", "--output", "json" }, seen);
+        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, "[]", "")), backend: "usb", mount: "E:\\");
+        Assert.Equal(new[] { "plaude", "--backend", "usb", "--mount", "E:\\", "files", "list", "--output", "json" }, seen[0].Value.Command);
     }
 
     [Fact]
     public void ListRecordings_UnknownBackendThrows()
     {
-        var runner = (Plaud.PlaudRunner)(_ => (Plaud.ExitOk, "[]", ""));
-        var exc = Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", runner, backend: "wifi"));
+        var exc = Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", Ok("[]"), backend: "wifi"));
         Assert.Contains("unknown plaude backend", exc.Message);
     }
 
     [Fact]
     public void ListRecordings_NonZeroExitThrowsMappedError()
     {
-        var runner = (Plaud.PlaudRunner)(_ => (Plaud.ExitDeviceUnreachable, "gone", ""));
+        Plaud.PlaudCommand runner = (_, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
         Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", runner));
     }
 
     [Fact]
     public void ListRecordings_EmptyList()
     {
-        var runner = (Plaud.PlaudRunner)(_ => (Plaud.ExitOk, "[]", ""));
-        Assert.Empty(Plaud.ListRecordings("plaude", runner));
+        Assert.Empty(Plaud.ListRecordings("plaude", Ok("[]")));
     }
 
     [Fact]
-    public void IsDownloaded_ChecksBothExtensions()
+    public void PullOne_BuildsCommandAndReturnsWav()
     {
         using var dir = new TempDir();
-        Assert.False(Plaud.IsDownloaded(dir.Path, "rec-1"));
-        dir.CreateFile("rec-1.asr");
-        Assert.True(Plaud.IsDownloaded(dir.Path, "rec-1"));
-        dir.CreateFile("rec-2.wav");
-        Assert.True(Plaud.IsDownloaded(dir.Path, "rec-2"));
-        Assert.False(Plaud.IsDownloaded(dir.Path, "rec-3"));
+        var dest = Plaud.RecordingDir(dir.Path, "1730000000");
+        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        var runner = (Plaud.PlaudCommand)((cmd, timeoutMs) =>
+        {
+            seen[0] = (cmd, timeoutMs);
+            Directory.CreateDirectory(dest);
+            File.WriteAllText(Path.Combine(dest, "1730000000.wav"), "wav");
+            return (Plaud.ExitOk, "", "");
+        });
+        var wav = Plaud.PullOne("plaude", runner, "1730000000", dest);
+        Assert.Equal(Path.Combine(dest, "1730000000.wav"), wav);
+        Assert.Equal(
+            new[]
+            {
+                "plaude", "--backend", "ble",
+                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(),
+                "files", "pull-one", "1730000000", "-o", dest, "--resume",
+            },
+            seen[0].Value.Command);
+        Assert.Equal(Plaud.PullTimeoutMs, seen[0].Value.Timeout);
+    }
+
+    [Fact]
+    public void PullOne_UsbWithMount()
+    {
+        using var dir = new TempDir();
+        var dest = Plaud.RecordingDir(dir.Path, "1730000001");
+        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        var runner = (Plaud.PlaudCommand)((cmd, _) =>
+        {
+            seen[0] = (cmd, 0);
+            Directory.CreateDirectory(dest);
+            File.WriteAllText(Path.Combine(dest, "1730000001.wav"), "wav");
+            return (Plaud.ExitOk, "", "");
+        });
+        Plaud.PullOne("plaude", runner, "1730000001", dest, backend: "usb", mount: "E:\\");
+        Assert.Equal(
+            new[]
+            {
+                "plaude", "--backend", "usb", "--mount", "E:\\",
+                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(),
+                "files", "pull-one", "1730000001", "-o", dest, "--resume",
+            },
+            seen[0].Value.Command);
+    }
+
+    [Fact]
+    public void PullOne_UnknownBackendThrows()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<PlaudException>(
+            () => Plaud.PullOne("plaude", Ok(""), "1", dir.Path, backend: "wifi"));
+        Assert.Contains("unknown plaude backend", exc.Message);
+    }
+
+    [Fact]
+    public void PullOne_NonZeroExitThrowsMappedError()
+    {
+        using var dir = new TempDir();
+        Plaud.PlaudCommand runner = (_, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", runner, "1", dir.Path));
+        Assert.Contains("unreachable", exc.Message);
+    }
+
+    [Fact]
+    public void PullOne_NoFileAppearedThrows()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1", dir.Path));
+        Assert.Contains("no file for 1 appeared", exc.Message);
+    }
+
+    [Fact]
+    public void PullOne_AsButNoWavThrowsWithHint()
+    {
+        using var dir = new TempDir();
+        var dest = Plaud.RecordingDir(dir.Path, "1730000002");
+        Directory.CreateDirectory(dest);
+        File.WriteAllText(Plaud.AsrPath(dir.Path, "1730000002"), "asr");
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1730000002", dest));
+        Assert.Contains("no playable WAV was produced", exc.Message);
+        Assert.NotEmpty(exc.Hint);
+    }
+
+    [Fact]
+    public void IsDownloaded_ChecksAudioFilesInSubdirectory()
+    {
+        using var dir = new TempDir();
+        Assert.False(Plaud.IsDownloaded(dir.Path, "1730000000"));
+        dir.CreateFile("1730000000/1730000000.asr");
+        Assert.True(Plaud.IsDownloaded(dir.Path, "1730000000"));
+        dir.CreateFile("1730000001/1730000001.wav");
+        Assert.True(Plaud.IsDownloaded(dir.Path, "1730000001"));
+        // the old flat layout no longer counts
+        dir.CreateFile("1730000002.wav");
+        Assert.False(Plaud.IsDownloaded(dir.Path, "1730000002"));
+    }
+
+    [Fact]
+    public void Layout_HelpersPointNextToTheAudio()
+    {
+        using var dir = new TempDir();
+        var root = dir.Path;
+        Assert.Equal(Path.Combine(root, "1730000000"), Plaud.RecordingDir(root, "1730000000"));
+        Assert.Equal(Path.Combine(root, "1730000000", "1730000000.wav"), Plaud.AudioPath(root, "1730000000"));
+        Assert.Equal(Path.Combine(root, "1730000000", "1730000000.asr"), Plaud.AsrPath(root, "1730000000"));
+        Assert.Equal(Path.Combine(root, "1730000000", "transcript.txt"), Plaud.TranscriptPath(root, "1730000000"));
+        Assert.Equal(Path.Combine(root, "1730000000", "summary.md"), Plaud.SummaryPath(root, "1730000000"));
+    }
+
+    [Fact]
+    public void ListLocal_ReturnsPerRecordingSubdirectories()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000100/1730000100.wav");
+        dir.CreateFile("1730000200/1730000200.asr"); // playable audio only via the Opus sidecar
+        dir.CreateFile("1730000000/1730000000.wav");
+        dir.CreateFile("1730000000/1730000000.asr");
+        dir.CreateFile("1730000000/transcript.txt");
+        dir.CreateFile("1730000000/summary.md");
+        dir.CreateFile("notes/1730000005.wav"); // not a timestamp: ignored
+        dir.CreateFile("stray.txt"); // not a directory: ignored
+
+        var local = Plaud.ListLocal(dir.Path);
+        Assert.Equal(3, local.Count);
+        Assert.Equal("1730000000", local[0].Id);
+        Assert.Equal(
+            DateTimeOffset.FromUnixTimeSeconds(1730000000).LocalDateTime,
+            local[0].StartedAt);
+        Assert.True(local[0].HasAudio);
+        Assert.True(local[0].HasTranscript);
+        Assert.True(local[0].HasSummary);
+        Assert.True(local[0].IsComplete);
+        Assert.Equal("1730000100", local[1].Id);
+        Assert.True(local[1].HasAudio);
+        Assert.False(local[1].HasTranscript);
+        Assert.False(local[1].HasSummary);
+        Assert.False(local[1].IsComplete);
+        Assert.Equal("1730000200", local[2].Id);
+        Assert.True(local[2].HasAudio);
+        Assert.False(local[2].HasTranscript);
+        Assert.False(local[2].HasSummary);
+        Assert.False(local[2].IsComplete);
+    }
+
+    [Fact]
+    public void ListLocal_MissingDirectoryIsEmpty()
+    {
+        using var dir = new TempDir();
+        Assert.Empty(Plaud.ListLocal(Path.Combine(dir.Path, "nope")));
     }
 
     [Fact]

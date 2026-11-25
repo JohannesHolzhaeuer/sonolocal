@@ -43,10 +43,11 @@ public sealed partial class DonePage : WizardPage
         lines.Add($"recordings: {context.RecordingsDir}");
         SummaryText.Text = string.Join(Environment.NewLine, lines);
 
-        var plaude = Plaud.FindPlaud();
+        var plaude = PlaudToolchain.FindInstalled(context.BaseDir) ?? Plaud.FindPlaud();
         WarningsText.Text = plaude is null
-            ? "Heads up: the plaude CLI was not found, so Plaud Note recordings cannot be listed or downloaded yet. "
-              + $"Install it from {Plaud.Repo} (Rust toolchain; `make install` in the repo) whenever you are ready."
+            ? "Heads up: the plaude CLI is not set up yet, so Plaud Note recordings cannot be listed or "
+              + "downloaded yet. You can provision it in the Recordings step of this wizard "
+              + $"(or install it yourself from {Plaud.Repo})."
             : "";
     }
 

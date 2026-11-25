@@ -1,14 +1,15 @@
 <wz:WizardPage
-        x:Class="Transcribe.App.Wizard.RecordingsPage"
+    x:Class="Transcribe.App.Wizard.RecordingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
         <TextBlock Text="Recordings" FontSize="24" FontWeight="SemiBold" />
         <TextBlock TextWrapping="Wrap" Opacity="0.85">
-            Plaud Note recordings are downloaded into this folder (one
-            &lt;id&gt;.wav + &lt;id&gt;.asr per recording). The choice is remembered;
-            you can change it later by re-running the wizard.
+            Plaud Note recordings are downloaded into this folder - one
+            subdirectory per recording, with the audio, the transcript and the
+            summary next to each other. The choice is remembered; you can change
+            it later by re-running the wizard.
         </TextBlock>
 
         <StackPanel Spacing="8">
@@ -17,9 +18,15 @@
         </StackPanel>
 
         <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
-            <StackPanel Spacing="6">
+            <StackPanel Spacing="8">
                 <TextBlock Text="plaude CLI (Plaud Note access)" FontWeight="SemiBold" />
                 <TextBlock x:Name="PlaudText" TextWrapping="Wrap" FontSize="13" />
+                <Button x:Name="ProvisionButton" Content="Provision plaude (download Rust + build, a few minutes)"
+                        HorizontalAlignment="Left" Visibility="Collapsed" Click="OnProvision" />
+                <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+                </ScrollViewer>
             </StackPanel>
         </Border>
     </StackPanel>

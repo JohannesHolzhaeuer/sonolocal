@@ -1,0 +1,86 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class TranscriberTests
+{
+    [Fact]
+    public void BuildCommand_UsesAutoLanguageAndTxtOutput()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8);
+        Assert.Equal(
+            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript", "-t", "8" },
+            command);
+    }
+
+    [Fact]
+    public void Transcribe_WritesTranscriptAndReturnsPath()
+    {
+        using var dir = new TempDir();
+        var wav = dir.CreateFile("a.wav");
+        var milestones = new List<string>();
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            // mimic whisper-cli: -of <base> writes <base>.txt
+            var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+            File.WriteAllText(baseName + ".txt", "hello");
+            return (0, "done");
+        });
+
+        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", wav, Path.Combine(dir.Path, "transcript"), runner, milestones.Add, 4);
+        Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
+        Assert.Equal("hello", File.ReadAllText(transcript));
+        Assert.Contains("transcribing a.wav ...", milestones);
+    }
+
+    [Fact]
+    public void Transcribe_NonZeroExitThrowsWithTail()
+    {
+        using var dir = new TempDir();
+        SystemDetector.Runner runner = (_, _, _) => (2, "boom");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), dir.CreateFile("t"), runner, _ => { }, 1));
+        Assert.Contains("whisper failed (exit code 2)", exc.Message);
+        Assert.Contains("boom", exc.Message);
+        Assert.Empty(exc.Hint);
+    }
+
+    [Fact]
+    public void Transcribe_MissingTranscriptThrows()
+    {
+        using var dir = new TempDir();
+        SystemDetector.Runner runner = (_, _, _) => (0, "");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "nope"), runner, _ => { }, 1));
+        Assert.Contains("produced no transcript", exc.Message);
+    }
+
+    [Fact]
+    public void Transcribe_EmptyTranscriptThrows()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "t");
+        File.WriteAllText(baseName + ".txt", "");
+        SystemDetector.Runner runner = (_, _, _) => (0, "");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1));
+        Assert.Contains("produced no transcript", exc.Message);
+    }
+
+    [Theory]
+    [InlineData("short", "short")]
+    [InlineData("", "")]
+    public void Tail_KeepsShortOutput(string input, string expected)
+    {
+        Assert.Equal(expected, Transcriber.Tail(input));
+    }
+
+    [Fact]
+    public void Tail_TruncatesLongOutputKeepingTheEnd()
+    {
+        var text = new string('x', 600);
+        var tail = Transcriber.Tail(text);
+        Assert.Equal("..." + new string('x', 500), tail);
+        Assert.Equal(503, tail.Length);
+    }
+}

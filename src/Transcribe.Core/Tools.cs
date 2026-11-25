@@ -24,6 +24,14 @@ public static class Tools
     public static readonly ToolSpec Llama =
         new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp");
 
+    /// <summary>
+    /// The plaude CLI (Plaud Note device access). Not part of <see cref="All"/>:
+    /// it is optional (the app works without a Plaud device) and is provisioned
+    /// separately by <see cref="PlaudToolchain"/> (Rust toolchain + source build).
+    /// </summary>
+    public static readonly ToolSpec Plaud =
+        new("plaud", "Sumatoshi-tech/plaude-cli", ["plaude"], "plaude-cli-master");
+
     /// <summary>All tools the setup provisions, in display order.</summary>
     public static readonly IReadOnlyList<ToolSpec> All = [Whisper, Llama];
 

@@ -27,8 +27,12 @@ Distribution & self-provisioning design:
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /
 llama.cpp provisioning, model recommendations, plus the Plaud Note
-recordings-directory setup and plaude-CLI check). Transcription and
-summarization of recordings come in later steps.
+recordings-directory setup and the optional self-provisioning of the
+plaude CLI) **and the recordings workbench**: download Plaud Note
+recordings (plaude CLI, BLE or USB) into one subdirectory per recording,
+transcribe the audio with whisper and summarize the transcript with a Llama
+model, both written next to the audio. Later steps: polishing (progress
+reporting, interruption handling, model re-download UX).
 
 ## Repository layout
 
@@ -40,12 +44,18 @@ summarization of recordings come in later steps.
 ├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
-│   ├── Tools.cs                     # ToolSpec (whisper/llama) + prebuilt asset matching
+│   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install
-│   ├── Models.cs                    # model catalog + per-system recommendations
-│   ├── Plaud.cs                     # plaude CLI invocations, JSON parsing, exit codes
+│   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
+│   ├── ModelStore.cs                # model download/cache under models/<family>/
+│   ├── Plaud.cs                     # plaude CLI invocations, layout, JSON parsing, exit codes
+│   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
+│   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
+│   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
+│   ├── RecordingService.cs          # workbench orchestration (download → transcribe → summarize)
+│   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 2)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
@@ -55,7 +65,7 @@ summarization of recordings come in later steps.
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or MainView
 │   ├── MainView.xaml(.cs)           # already-configured state
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (184 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (331 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
