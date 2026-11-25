@@ -4,24 +4,29 @@ namespace Transcribe.Core.Tests;
 
 public class SummarizerTests
 {
-    private const string RealisticStdout = """
-
-
-        Loading model...
-
-        ██ ██
-        build      : b12681-d141011c2
-        model      : m.gguf
-
-        > Write a summary of the transcript below.
-        <<TRANSCRIPT
-        hello world
-        TRANSCRIPT>>>
-        Overview sentence.
-        - a key point
-
-        [ Prompt: 297.0 t/s | Generation: 34.2 t/s ]
-        """;
+    // Joined (not a multi-line raw string): a raw string would inherit the
+    // file's line endings, which differ between local checkouts and CI.
+    private static readonly string RealisticStdout = string.Join(
+        "\n",
+        new[]
+        {
+            "",
+            "",
+            "Loading model...",
+            "",
+            "██ ██",
+            "build      : b12681-d141011c2",
+            "model      : m.gguf",
+            "",
+            "> Write a summary of the transcript below.",
+            "<<TRANSCRIPT",
+            "hello world",
+            "TRANSCRIPT>>>",
+            "Overview sentence.",
+            "- a key point",
+            "",
+            "[ Prompt: 297.0 t/s | Generation: 34.2 t/s ]",
+        });
 
     [Fact]
     public void BuildCommand_UsesSingleTurnNonInteractiveFlags()
