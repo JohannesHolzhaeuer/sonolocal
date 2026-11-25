@@ -15,6 +15,12 @@ public sealed class SetupContext
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
 
+    /// <summary>Whisper model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
+    public string? WhisperModel { get; set; }
+
+    /// <summary>Llama model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
+    public string? LlamaModel { get; set; }
+
     public IReadOnlyList<ToolStatus> ToolStatuses { get; set; } = [];
 }
 

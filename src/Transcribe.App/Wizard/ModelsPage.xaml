@@ -4,11 +4,19 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
-        <TextBlock Text="Model recommendations" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock Text="Models" FontSize="24" FontWeight="SemiBold" />
         <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
-            <StackPanel Spacing="8">
-                <TextBlock x:Name="WhisperText" FontSize="15" FontWeight="SemiBold" />
-                <TextBlock x:Name="LlamaText" FontSize="15" FontWeight="SemiBold" />
+            <StackPanel Spacing="10">
+                <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
+                           Text="The recommendation for this machine is preselected - pick any model you like. The models run one after the other, never in parallel, so each only needs to fit in your RAM on its own." />
+                <StackPanel Spacing="4">
+                    <TextBlock Text="whisper (transcription)" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="WhisperBox" Width="260" HorizontalAlignment="Left" SelectionChanged="OnModelChanged" />
+                </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="llama (summarization)" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="LlamaBox" Width="260" HorizontalAlignment="Left" SelectionChanged="OnModelChanged" />
+                </StackPanel>
                 <TextBlock x:Name="ReasonText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
             </StackPanel>
         </Border>
