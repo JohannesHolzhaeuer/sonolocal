@@ -116,14 +116,16 @@ dotnet build Transcribe.slnx                                   # whole solution 
 # → dist/Transcribe.App.exe (same location for Debug and Release)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
 # → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true
-# → dist/publish/ (the folder a release zip is made from)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
+  -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None
+# → dist/publish/ (the folder the release zip is made from; self-contained,
+# ships the .NET and the Windows App SDK runtimes, so it runs on a clean
+# machine; WindowsPackageType=None is overridden per publish, never in the
+# csproj, or the MSIX build breaks)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
   -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true
 # → dist/publish/ with a SINGLE Transcribe.App.exe and no DLLs (the
-# single-file release artifact; Windows App SDK requires
-# WindowsPackageType=None for single-file publish — override it per-publish,
-# never in the csproj, or the MSIX build breaks)
+# single-file release artifact)
 ```
 
 ## How to test
