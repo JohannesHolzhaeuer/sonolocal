@@ -67,6 +67,7 @@ public sealed partial class MainView : UserControl
         Select(LlamaBox, settings?.LlamaModel ?? recommendation.Llama.File);
         MountBox.Text = settings?.Mount ?? "";
         _loaded = true;
+        MountBox.IsEnabled = Backend() == "usb";
 
         var plaude = PlaudToolchain.FindInstalled(_context.BaseDir) ?? Plaud.FindPlaud();
         PlaudeText.Text = plaude is null
