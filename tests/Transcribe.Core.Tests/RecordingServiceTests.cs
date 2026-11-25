@@ -37,10 +37,13 @@ public class RecordingServiceTests : IDisposable
         }
     }
 
-    /// <summary>Fakes whisper-cli and llama-cli: writes the transcript / prints the summary.</summary>
+    /// <summary>Fakes whisper-cli, llama-cli and ffmpeg: writes the transcript / prints the summary / converts.</summary>
     private sealed class FakeModels
     {
         public List<string[]> Commands { get; } = [];
+
+        /// <summary>When set, ffmpeg exits with code 1 and this output.</summary>
+        public string? FfmpegError { get; set; }
 
         public (int, string) Run(string[] command, IDictionary<string, string>? environment, int timeoutMs)
         {
@@ -58,7 +61,91 @@ public class RecordingServiceTests : IDisposable
                 return (0, LlamaStdout);
             }
 
+            if (name == "ffmpeg")
+            {
+                if (FfmpegError is not null)
+                {
+                    return (1, FfmpegError);
+                }
+
+                File.WriteAllText(command[^1], "flac");
+                return (0, "");
+            }
+
             throw new InvalidOperationException($"unexpected model command {name}");
+        }
+    }
+
+    /// <summary>Fakes the official plaud cloud CLI: files prints a table, audio prints a URL.</summary>
+    private sealed class FakeCloud
+    {
+        public List<(string[] Command, int TimeoutMs, IDictionary<string, string> Environment)> Calls { get; } = [];
+        public int Exit { get; set; }
+        public string FilesStdout { get; set; } = FilesTable;
+        public string AudioStdout { get; set; } =
+            "Audio Download URL:\nhttps://plaud.test/files/{id}.flac?X-Amz-Signature=abc\n";
+
+        /// <summary>A realistic <c>plaud files</c> table (fixed-width rows, built without raw literals).</summary>
+        public static readonly string FilesTable = string.Join("\n",
+        [
+            " Files on this page: 2",
+            " " + "ID".PadRight(34) + " " + "NAME".PadRight(36) + " " + "DATE".PadRight(12) + " DURATION",
+            " " + new string('─', 98),
+            " " + "7f3a9c2e1b4d5f608192".PadRight(34) + " " + "Q3 planning".PadRight(36) + " " + "2026-11-25".PadRight(12) + " 12m05s",
+            " " + "0123456789abcdef012345".PadRight(34) + " " + "Call with vendor".PadRight(36) + " " + "2026-11-20".PadRight(12) + " 1h20m",
+            " Page 1",
+        ]);
+
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string> environment)
+        {
+            Calls.Add((command, timeoutMs, environment));
+            if (Exit != 0)
+            {
+                return (Exit, "", "");
+            }
+
+            if (command.Contains("files"))
+            {
+                return (PlaudCloud.ExitOk, FilesStdout, "");
+            }
+
+            if (command.Contains("audio"))
+            {
+                var id = command[Array.IndexOf(command, "audio") + 1];
+                return (PlaudCloud.ExitOk, AudioStdout.Replace("{id}", id), "");
+            }
+
+            if (command.Contains("login"))
+            {
+                return (PlaudCloud.ExitOk, "Logged in as test@example.com", "");
+            }
+
+            return (PlaudCloud.ExitOk, "", "");
+        }
+    }
+
+    /// <summary>Fakes the cloud audio download: writes the configured bytes to the destination.</summary>
+    private sealed class FakeDownload
+    {
+        public List<Uri> Urls { get; } = [];
+
+        /// <summary>Bytes the "server" sends (default: a FLAC magic header).</summary>
+        public byte[] Bytes { get; set; } = { 0x66, 0x4C, 0x61, 0x43, 0, 0, 0, 0 };
+
+        /// <summary>When set, the download fails with this exception.</summary>
+        public Exception? Failure { get; set; }
+
+        public Task<string> Run(Uri url, string dest, Action<long>? progress)
+        {
+            Urls.Add(url);
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.WriteAllBytes(dest, Bytes);
+            return Task.FromResult("sha");
         }
     }
 
@@ -67,30 +154,45 @@ public class RecordingServiceTests : IDisposable
         private readonly TempDir _base;
         private readonly TempDir _recordings;
 
+        public const string CloudNode = "C:\\node.exe";
+        public const string CloudCli = "C:\\cli.js";
+
         public Setup(Func<string?>? findPlaud, Func<ToolSpec, string>? findTool)
         {
             _base = new TempDir();
             _recordings = new TempDir();
             Plaude = new FakePlaude();
+            Cloud = new FakeCloud();
+            Download = new FakeDownload();
             ModelRunner = new FakeModels();
             Milestones = [];
-            Service = new RecordingService(
-                _base.Path,
-                _recordings.Path,
+            BaseDir = _base.Path;
+            RecordingsDir = _recordings.Path;
+            WhisperModel = Models.WhisperModels[0].File;
+            LlamaModel = Models.LlamaModels[0].File;
+            Service = CreateService(findPlaud, findTool);
+        }
+
+        private RecordingService CreateService(Func<string?>? findPlaud, Func<ToolSpec, string>? findTool) =>
+            new(
+                BaseDir,
+                RecordingsDir,
                 milestone: Milestones.Add,
                 findPlaud: findPlaud ?? (() => "C:\\plaude.exe"),
                 plaudeCommand: Plaude.Run,
                 runner: ModelRunner.Run,
                 ensureModel: model => Task.FromResult(model.File),
-                findTool: findTool ?? (spec => spec.Name == "whisper" ? "C:\\tools\\whisper.exe" : "C:\\tools\\llama.exe"));
-            BaseDir = _base.Path;
-            RecordingsDir = _recordings.Path;
-            WhisperModel = Models.WhisperModels[0].File;
-            LlamaModel = Models.LlamaModels[0].File;
-        }
+                findTool: findTool ?? (spec => spec.Name == "whisper" ? "C:\\tools\\whisper.exe" : "C:\\tools\\llama.exe"),
+                downloadFile: Download.Run,
+                findPlaudCloud: () => (CloudNode, CloudCli),
+                cloudCommand: Cloud.Run,
+                findFfmpeg: () => "C:\\tools\\ffmpeg.exe",
+                ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)));
 
-        public RecordingService Service { get; }
+        public RecordingService Service { get; set; }
         public FakePlaude Plaude { get; }
+        public FakeCloud Cloud { get; }
+        public FakeDownload Download { get; }
         public FakeModels ModelRunner { get; }
         public List<string> Milestones { get; }
         public string BaseDir { get; }
@@ -364,6 +466,328 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(() => null, null);
         await Assert.ThrowsAsync<ProcessingException>(
             () => s.Service.ProcessAllNewAsync("ble", null, s.Whisper, s.Llama));
+    }
+
+    // -- local file import ---------------------------------------------------------
+
+    [Fact]
+    public async Task ImportAsync_CopiesFlacFilesAsIs()
+    {
+        using var s = new Setup(null, null);
+        var source = Path.Combine(s.BaseDir, "Q3 review.flac");
+        File.WriteAllText(source, "FLACDATA");
+
+        var audio = await s.Service.ImportAsync(source);
+
+        Assert.Equal(Path.Combine(s.RecordingsDir, "Q3 review", "Q3 review.flac"), audio);
+        Assert.Equal("FLACDATA", File.ReadAllText(audio));
+        // already-FLAC files do not touch ffmpeg
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+    }
+
+    [Fact]
+    public async Task ImportAsync_ConvertsOtherFormatsWithFfmpeg()
+    {
+        using var s = new Setup(null, null);
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var audio = await s.Service.ImportAsync(source);
+
+        Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), audio);
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Equal("C:\\tools\\ffmpeg.exe", command[0]);
+        Assert.Equal(source, command[Array.IndexOf(command, "-i") + 1]);
+        Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), command[^1]);
+    }
+
+    [Fact]
+    public async Task ImportAsync_ExistingRecordingIsASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), "flac");
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var audio = await s.Service.ImportAsync(source);
+
+        Assert.Equal("flac", File.ReadAllText(audio));
+        Assert.Empty(s.ModelRunner.Commands);
+        Assert.Contains("talk: already imported", string.Join('\n', s.Milestones));
+    }
+
+    [Fact]
+    public async Task ImportAsync_MissingSourceThrows()
+    {
+        using var s = new Setup(null, null);
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ImportAsync("nope.mp3"));
+        Assert.Contains("no such file", exc.Message);
+    }
+
+    [Fact]
+    public async Task ImportAsync_FfmpegFailureSurfaces()
+    {
+        using var s = new Setup(null, null);
+        s.ModelRunner.FfmpegError = "invalid data";
+        var source = Path.Combine(s.BaseDir, "bad.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ImportAsync(source));
+
+        Assert.Contains("ffmpeg failed", exc.Message);
+        Assert.Contains("invalid data", exc.Message);
+    }
+
+    [Fact]
+    public async Task ImportAsync_AutoProvisionsFfmpegWhenMissing()
+    {
+        using var s = new Setup(null, null);
+        s.Service = new RecordingService(
+            s.BaseDir,
+            s.RecordingsDir,
+            milestone: s.Milestones.Add,
+            plaudeCommand: s.Plaude.Run,
+            runner: s.ModelRunner.Run,
+            ensureModel: model => Task.FromResult(model.File),
+            downloadFile: s.Download.Run,
+            findPlaudCloud: () => (Setup.CloudNode, Setup.CloudCli),
+            cloudCommand: s.Cloud.Run,
+            // findFfmpeg left at the default (the real Provisioner check against s.BaseDir)
+            ensureFfmpeg: () =>
+            {
+                var dir = Path.Combine(s.BaseDir, "tools", "ffmpeg", "bin");
+                Directory.CreateDirectory(dir);
+                File.WriteAllText(Path.Combine(dir, "ffmpeg.exe"), "ffmpeg");
+                File.WriteAllText(
+                    Path.Combine(s.BaseDir, "tools", "ffmpeg", "manifest.json"),
+                    """{"version": "autobuild"}""");
+                return Task.FromResult(new ToolStatus(Tools.Ffmpeg, true));
+            });
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var audio = await s.Service.ImportAsync(source);
+
+        Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), audio);
+        Assert.Contains("ffmpeg is not installed yet", string.Join('\n', s.Milestones));
+        // the conversion ran with the freshly installed binary
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Equal(Path.Combine(s.BaseDir, "tools", "ffmpeg", "bin", "ffmpeg.exe"), command[0]);
+    }
+
+    [Fact]
+    public async Task ImportAsync_FfmpegProvisioningFailureThrowsWithHint()
+    {
+        using var s = new Setup(null, null);
+        s.Service = new RecordingService(
+            s.BaseDir,
+            s.RecordingsDir,
+            plaudeCommand: s.Plaude.Run,
+            runner: s.ModelRunner.Run,
+            // the "provisioning" does not install anything
+            ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, false)));
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ImportAsync(source));
+
+        Assert.Contains("ffmpeg could not be installed", exc.Message);
+        Assert.NotEmpty(exc.Hint);
+    }
+
+    // -- Plaud cloud -------------------------------------------------------------------
+
+    [Fact]
+    public async Task ListCloud_ParsesTheCliTable()
+    {
+        using var s = new Setup(null, null);
+        var files = await s.Service.ListCloud();
+        Assert.Equal(2, files.Count);
+        Assert.Equal("7f3a9c2e1b4d5f608192", files[0].Id);
+        Assert.Equal("Q3 planning", files[0].Name);
+        Assert.Equal(12 * 60_000 + 5_000, files[0].DurationMs);
+        Assert.Equal(
+            new[] { Setup.CloudNode, Setup.CloudCli, "files", "-p", "1", "-s", "100" },
+            s.Cloud.Calls[0].Command);
+    }
+
+    [Fact]
+    public async Task ListCloud_RunsWithTheCliEnvironment()
+    {
+        using var s = new Setup(null, null);
+        await s.Service.ListCloud();
+        var environment = s.Cloud.Calls[0].Environment;
+        Assert.Equal(Path.Combine(s.BaseDir, "tools", "plaud-cloud", "home"), environment["USERPROFILE"]);
+        Assert.Equal("1", environment["PLAUD_TELEMETRY_DISABLED"]);
+    }
+
+    [Fact]
+    public async Task ListCloud_WithoutTheCloudCliThrowsWithHint()
+    {
+        using var s = new Setup(null, null);
+        s.Service = new RecordingService(
+            s.BaseDir, s.RecordingsDir,
+            plaudeCommand: s.Plaude.Run,
+            runner: s.ModelRunner.Run,
+            findPlaudCloud: () => null);
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ListCloud());
+        Assert.Contains("Plaud cloud CLI is not set up", exc.Message);
+        Assert.Contains("Set up", exc.Hint);
+    }
+
+    [Fact]
+    public async Task RunCloud_PassesTheCommandAndEnvironmentThrough()
+    {
+        using var s = new Setup(null, null);
+        var (rc, stdout, _) = await s.Service.RunCloudAsync(
+            PlaudCloud.LoginCommand(Setup.CloudNode, Setup.CloudCli), PlaudCloud.LoginTimeoutMs);
+        Assert.Equal(PlaudCloud.ExitOk, rc);
+        Assert.Contains("Logged in", stdout);
+        Assert.Equal(PlaudCloud.LoginTimeoutMs, s.Cloud.Calls[0].TimeoutMs);
+        Assert.Equal(
+            Path.Combine(s.BaseDir, "tools", "plaud-cloud", "home"),
+            s.Cloud.Calls[0].Environment["USERPROFILE"]);
+    }
+
+    [Fact]
+    public async Task DownloadCloud_DownloadsTheAudioIntoTheRecordingSubdirectory()
+    {
+        using var s = new Setup(null, null);
+        var audio = await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+        Assert.Equal(
+            Path.Combine(s.RecordingsDir, "7f3a9c2e1b4d5f608192", "7f3a9c2e1b4d5f608192.flac"),
+            audio);
+        Assert.Equal(
+            PlaudCloud.AudioUrlCommand(Setup.CloudNode, Setup.CloudCli, "7f3a9c2e1b4d5f608192"),
+            s.Cloud.Calls[0].Command);
+        Assert.Single(s.Download.Urls);
+        Assert.StartsWith("https://plaud.test/files/7f3a9c2e1b4d5f608192.flac", s.Download.Urls[0].AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task DownloadCloud_UsesTheSniffedExtension()
+    {
+        using var s = new Setup(null, null);
+        // the URL says .flac, the bytes say WAV
+        s.Download.Bytes = [0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0];
+        var audio = await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+        Assert.EndsWith(".wav", audio);
+    }
+
+    [Fact]
+    public async Task DownloadCloud_UnknownBytesFallBackToTheUrlExtension()
+    {
+        using var s = new Setup(null, null);
+        s.Download.Bytes = [0x01, 0x02, 0x03, 0x04];
+        var audio = await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+        Assert.EndsWith(".flac", audio);
+    }
+
+    [Fact]
+    public async Task DownloadCloud_ExistingAudioIsASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(
+            Path.Combine(Plaud.RecordingDir(s.RecordingsDir, "7f3a9c2e1b4d5f608192"), "7f3a9c2e1b4d5f608192.flac"),
+            "flac");
+        var audio = await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+        Assert.Empty(s.Cloud.Calls);
+        Assert.Empty(s.Download.Urls);
+        Assert.Contains("already downloaded", string.Join('\n', s.Milestones));
+    }
+
+    [Fact]
+    public async Task DownloadCloud_AuthFailureSurfacesTheHint()
+    {
+        using var s = new Setup(null, null);
+        s.Cloud.Exit = PlaudCloud.ExitAuthFailed;
+        var exc = await Assert.ThrowsAsync<PlaudException>(() => s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192"));
+        Assert.Contains("login is missing", exc.Message);
+    }
+
+    [Fact]
+    public async Task DownloadCloud_DownloadFailureThrowsWithHintAndCleansUp()
+    {
+        using var s = new Setup(null, null);
+        s.Download.Failure = new HttpRequestException("offline");
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192"));
+        Assert.Contains("the cloud download failed", exc.Message);
+        Assert.Contains("24 hours", exc.Hint);
+        var dir = Plaud.RecordingDir(s.RecordingsDir, "7f3a9c2e1b4d5f608192");
+        Assert.Empty(Directory.EnumerateFiles(dir));
+    }
+
+    [Fact]
+    public async Task ProcessCloud_DownloadsTranscribesAndSummarizes()
+    {
+        using var s = new Setup(null, null);
+        await s.Service.ProcessCloudAsync("7f3a9c2e1b4d5f608192", s.Whisper, s.Llama);
+        Assert.True(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, "7f3a9c2e1b4d5f608192")));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "7f3a9c2e1b4d5f608192")));
+        var log = string.Join('\n', s.Milestones);
+        Assert.Contains("processing 7f3a9c2e1b4d5f608192 (Plaud cloud)", log);
+        Assert.Contains("7f3a9c2e1b4d5f608192: done", log);
+    }
+
+    // -- id / url / magic-byte helpers ---------------------------------------------------
+
+    [Theory]
+    [InlineData("Q3 review", "Q3 review")]
+    [InlineData("a/b:c*d?", "a-b-c-d-")]
+    [InlineData("  spaced  ", "spaced")]
+    [InlineData("dots..", "dots")]
+    [InlineData("x", "x")]
+    public void SanitizeId_CleansFileNames(string stem, string expected)
+    {
+        Assert.Equal(expected, RecordingService.SanitizeId(stem));
+    }
+
+    [Theory]
+    [InlineData("...")]
+    [InlineData("")]
+    public void SanitizeId_EmptyYieldsANamedImport(string stem)
+    {
+        Assert.StartsWith("import-", RecordingService.SanitizeId(stem));
+    }
+
+    [Fact]
+    public void SanitizeId_CapsLongNames()
+    {
+        Assert.Equal(80, RecordingService.SanitizeId(new string('a', 200)).Length);
+    }
+
+    [Theory]
+    [InlineData("https://host/bucket/rec.flac?X-Amz-Signature=abc", ".flac")]
+    [InlineData("https://host/bucket/rec.WAV", ".wav")]
+    [InlineData("https://host/bucket/rec.mp3", ".mp3")]
+    [InlineData("https://host/bucket/rec", ".flac")]
+    [InlineData("https://host/bucket/rec.xyz", ".flac")]
+    public void ExtensionFor_ReadsTheUrlPath(string url, string expected)
+    {
+        Assert.Equal(expected, RecordingService.ExtensionFor(url));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46 }, ".wav")]     // RIFF
+    [InlineData(new byte[] { 0x66, 0x4C, 0x61, 0x43 }, ".flac")]     // fLaC
+    [InlineData(new byte[] { 0x4F, 0x67, 0x67, 0x53 }, ".ogg")]      // OggS
+    [InlineData(new byte[] { 0x1A, 0x45, 0xDF, 0xA3 }, ".m4a")]      // ftyp
+    [InlineData(new byte[] { 0x49, 0x44, 0x33, 0x03 }, ".mp3")]      // ID3
+    [InlineData(new byte[] { 0xFF, 0xE0, 0x00, 0x10 }, ".mp3")]      // MPEG frame sync
+    [InlineData(new byte[] { 0x01, 0x02, 0x03, 0x04 }, null)]
+    [InlineData(new byte[] { 0x01, 0x02 }, null)]
+    public void SniffExtension_ReadsTheMagicBytes(byte[] head, string? expected)
+    {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "x.bin");
+        File.WriteAllBytes(file, head);
+        Assert.Equal(expected, RecordingService.SniffExtension(file));
+    }
+
+    [Fact]
+    public void SniffExtension_MissingFileIsNull()
+    {
+        Assert.Null(RecordingService.SniffExtension("does-not-exist"));
     }
 
     [Theory]

@@ -400,4 +400,77 @@ public class PlaudTests
         Assert.Equal(78, Plaud.ExitTokenRejected);
         Assert.Equal(new[] { "ble", "usb" }, Plaud.Backends);
     }
+
+    // -- multi-source audio files ------------------------------------------------------
+
+    [Fact]
+    public void FindAudio_ReturnsTheAudioFileWhateverItsFormat()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000000/1730000000.wav", "wav");
+        Assert.Equal(Path.Combine(dir.Path, "1730000000", "1730000000.wav"), Plaud.FindAudio(dir.Path, "1730000000"));
+        dir.CreateFile("Q3 review/Q3 review.flac", "flac");
+        Assert.Equal(Path.Combine(dir.Path, "Q3 review", "Q3 review.flac"), Plaud.FindAudio(dir.Path, "Q3 review"));
+        dir.CreateFile("7f3a/7f3a.m4a", "m4a");
+        Assert.Equal(Path.Combine(dir.Path, "7f3a", "7f3a.m4a"), Plaud.FindAudio(dir.Path, "7f3a"));
+    }
+
+    [Fact]
+    public void FindAudio_PrefersTheWavOverOtherFormats()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000000/1730000000.flac", "flac");
+        dir.CreateFile("1730000000/1730000000.wav", "wav");
+        Assert.Equal(Path.Combine(dir.Path, "1730000000", "1730000000.wav"), Plaud.FindAudio(dir.Path, "1730000000"));
+    }
+
+    [Fact]
+    public void FindAudio_NullWhenNoAudio()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000000/transcript.txt", "t");
+        Assert.Null(Plaud.FindAudio(dir.Path, "1730000000"));
+    }
+
+    [Fact]
+    public void IsDownloaded_CountsAnyAudioFormat()
+    {
+        using var dir = new TempDir();
+        Assert.False(Plaud.IsDownloaded(dir.Path, "Q3 review"));
+        dir.CreateFile("Q3 review/Q3 review.flac");
+        Assert.True(Plaud.IsDownloaded(dir.Path, "Q3 review"));
+    }
+
+    [Fact]
+    public void ListLocal_ReportsImportedAndCloudRecordings()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000000/1730000000.wav");
+        dir.CreateFile("Q3 review/Q3 review.flac");
+        dir.CreateFile("7f3a9c2e1b4d5f608192/7f3a9c2e1b4d5f608192.flac");
+        dir.CreateFile("notes/readme.txt"); // no audio, not a timestamp: ignored
+
+        var local = Plaud.ListLocal(dir.Path);
+
+        Assert.Equal(3, local.Count);
+        Assert.Equal("1730000000", local[0].Id);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1730000000).LocalDateTime, local[0].StartedAt);
+        Assert.Equal("7f3a9c2e1b4d5f608192", local[1].Id);
+        Assert.True(local[1].HasAudio);
+        Assert.Equal("Q3 review", local[2].Id);
+        // non-timestamp ids take the start time from the audio file
+        Assert.Equal(File.GetLastWriteTime(Path.Combine(dir.Path, "Q3 review", "Q3 review.flac")), local[2].StartedAt);
+    }
+
+    [Fact]
+    public void ListLocal_TimestampDirectoryWithoutAudioKeepsTheIdTime()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("1730000000/transcript.txt");
+        var local = Plaud.ListLocal(dir.Path);
+        Assert.Single(local);
+        Assert.Equal("1730000000", local[0].Id);
+        Assert.False(local[0].HasAudio);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1730000000).LocalDateTime, local[0].StartedAt);
+    }
 }

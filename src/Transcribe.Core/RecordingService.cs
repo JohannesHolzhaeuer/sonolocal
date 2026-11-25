@@ -1,14 +1,16 @@
 namespace Transcribe.Core;
 
 /// <summary>
-/// Drives the recordings workbench: listing recordings on the Plaud device,
-/// downloading each one into its own subdirectory of the recordings directory,
-/// transcribing the audio with whisper and summarizing the transcript with a
-/// Llama model - everything local, everything next to the audio. Steps are
-/// sequential and idempotent (a step is skipped when its output file already
-/// exists), so "process all new" can be re-run after an interruption. All
-/// device/model I/O goes through injectable seams (no real device or network
-/// in tests).
+/// Drives the recordings workbench. Recordings arrive from three sources:
+/// the Plaud Note device (BLE/USB via the plaude CLI), local audio files
+/// (imported and converted to FLAC with ffmpeg), and the Plaud cloud
+/// (presigned URL from the official plaud CLI). Each recording lands in its
+/// own subdirectory of the recordings directory, and is transcribed with
+/// whisper and summarized with a Llama model - everything local, everything
+/// next to the audio. Steps are sequential and idempotent (a step is skipped
+/// when its output file already exists), so batch runs can be re-run after an
+/// interruption. All device/model/network I/O goes through injectable seams
+/// (no real device, network or ffmpeg in tests).
 /// </summary>
 public sealed class RecordingService
 {
@@ -17,6 +19,11 @@ public sealed class RecordingService
     private readonly SystemDetector.Runner _runner;
     private readonly Func<ModelInfo, Task<string>> _ensureModel;
     private readonly Func<ToolSpec, string> _findTool;
+    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Func<(string Node, string Cli)?> _findPlaudCloud;
+    private readonly PlaudCloud.CloudCommand _cloudCommand;
+    private readonly Func<string?> _findFfmpeg;
+    private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
@@ -38,7 +45,12 @@ public sealed class RecordingService
         Plaud.PlaudCommand? plaudeCommand = null,
         SystemDetector.Runner? runner = null,
         Func<ModelInfo, Task<string>>? ensureModel = null,
-        Func<ToolSpec, string>? findTool = null)
+        Func<ToolSpec, string>? findTool = null,
+        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        Func<(string Node, string Cli)?>? findPlaudCloud = null,
+        PlaudCloud.CloudCommand? cloudCommand = null,
+        Func<string?>? findFfmpeg = null,
+        Func<Task<ToolStatus>>? ensureFfmpeg = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
@@ -49,6 +61,11 @@ public sealed class RecordingService
         _runner = runner ?? SystemDetector.DefaultRunner;
         _ensureModel = ensureModel ?? (model => new ModelStore(BaseDir).EnsureAsync(model));
         _findTool = findTool ?? (spec => DefaultFindTool(BaseDir, spec));
+        _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
+        _findPlaudCloud = findPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
+        _cloudCommand = cloudCommand ?? PlaudCloud.DefaultCloudCommand;
+        _findFfmpeg = findFfmpeg ?? DefaultFindFfmpeg;
+        _ensureFfmpeg = ensureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
     }
 
     /// <summary>The plaude binary (self-provisioned first, then PATH), or <see langword="null"/>.</summary>
@@ -78,8 +95,8 @@ public sealed class RecordingService
     /// <summary>Transcribes one downloaded recording with whisper; returns the transcript path.</summary>
     public async Task<string> TranscribeAsync(string id, ModelInfo model)
     {
-        var wav = Plaud.AudioPath(RecordingsDir, id);
-        if (!File.Exists(wav))
+        var audio = Plaud.FindAudio(RecordingsDir, id);
+        if (audio is null)
         {
             throw new ProcessingException($"no audio for {id}", "download the recording first");
         }
@@ -88,7 +105,7 @@ public sealed class RecordingService
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
         var baseName = Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null);
         return await Task.Run(
-            () => Transcriber.Transcribe(whisper, modelPath, wav, baseName, _runner, Milestone, Threads))
+            () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads))
             .ConfigureAwait(false);
     }
 
@@ -146,6 +163,204 @@ public sealed class RecordingService
         return done;
     }
 
+    // -- Plaud cloud -------------------------------------------------------------
+
+    /// <summary>Lists the recordings in the Plaud cloud account (most recent first).</summary>
+    public async Task<IReadOnlyList<CloudFile>> ListCloud()
+    {
+        var (node, cli) = RequirePlaudCloud();
+        return await Task.Run(
+            () => PlaudCloud.ListCloud(node, cli, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir)))
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>Runs one already-built plaud-cloud-CLI command (e.g. the login) with the CLI environment.</summary>
+    public Task<(int ReturnCode, string Stdout, string Stderr)> RunCloudAsync(string[] command, int timeoutMs) =>
+        Task.Run(() => _cloudCommand(command, timeoutMs, PlaudCloudToolchain.Environment(BaseDir)));
+
+    /// <summary>
+    /// Downloads one cloud recording into <c>&lt;recordingsDir&gt;/&lt;id&gt;/</c>:
+    /// the CLI hands out a 24-hour presigned URL, this app downloads the audio
+    /// (the file's magic bytes decide its extension). Returns the audio path.
+    /// </summary>
+    public async Task<string> DownloadCloudAsync(string id)
+    {
+        var existing = Plaud.FindAudio(RecordingsDir, id);
+        if (existing is not null)
+        {
+            Milestone($"{id}: already downloaded");
+            return existing;
+        }
+
+        Milestone($"fetching the download URL for {id} ...");
+        var (node, cli) = RequirePlaudCloud();
+        var url = await Task.Run(
+            () => PlaudCloud.GetAudioUrl(node, cli, id, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir)))
+            .ConfigureAwait(false);
+        Milestone("downloading audio ...");
+
+        var dest = Plaud.RecordingDir(RecordingsDir, id);
+        Directory.CreateDirectory(dest);
+        var part = Path.Combine(dest, id + ExtensionFor(url) + ".part");
+        Provisioner.TryDelete(part); // a leftover of an interrupted download
+        try
+        {
+            await _downloadFile(new Uri(url), part, null).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            Provisioner.TryDelete(part);
+            throw new ProcessingException(
+                $"the cloud download failed: {exc.Message}",
+                "the URL is valid for 24 hours; run the download again");
+        }
+
+        // the URL's extension is a hint; the bytes decide
+        var audio = Path.Combine(dest, id + (SniffExtension(part) ?? ExtensionFor(url)));
+        Provisioner.TryDelete(audio); // a leftover of an interrupted run
+        File.Move(part, audio);
+        Milestone($"{id}: audio saved");
+        return audio;
+    }
+
+    /// <summary>
+    /// Downloads, transcribes and summarizes one cloud recording (the full
+    /// pipeline, same sequential/idempotent semantics as the device steps).
+    /// </summary>
+    public async Task ProcessCloudAsync(string id, ModelInfo whisper, ModelInfo llama)
+    {
+        Milestone($"processing {id} (Plaud cloud) ...");
+        await DownloadCloudAsync(id).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper).ConfigureAwait(false);
+        await SummarizeAsync(id, llama).ConfigureAwait(false);
+        Milestone($"{id}: done");
+    }
+
+    // -- local file import -----------------------------------------------------------
+
+    /// <summary>
+    /// Imports one audio file from the machine: it gets a recording
+    /// subdirectory named after the file, and its audio is converted to FLAC
+    /// with ffmpeg (already-FLAC files are copied as-is). Returns the audio
+    /// path. Re-running with the same file is a no-op.
+    /// </summary>
+    public async Task<string> ImportAsync(string sourceFile)
+    {
+        if (!File.Exists(sourceFile))
+        {
+            throw new ProcessingException($"no such file: {sourceFile}");
+        }
+
+        var id = SanitizeId(Path.GetFileNameWithoutExtension(sourceFile));
+        var existing = Plaud.FindAudio(RecordingsDir, id);
+        if (existing is not null)
+        {
+            Milestone($"{id}: already imported");
+            return existing;
+        }
+
+        var dest = Path.Combine(Plaud.RecordingDir(RecordingsDir, id), id + ".flac");
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        var extension = Path.GetExtension(sourceFile).ToLowerInvariant();
+        if (extension == ".flac")
+        {
+            Milestone($"importing {Path.GetFileName(sourceFile)} ...");
+            await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true)).ConfigureAwait(false);
+        }
+        else
+        {
+            var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
+            await Task.Run(
+                () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone))
+                .ConfigureAwait(false);
+        }
+
+        Milestone($"{id}: audio saved");
+        return dest;
+    }
+
+    /// <summary>
+    /// A recording directory name from a file name: invalid path characters
+    /// become '-', leading/trailing dots and spaces are removed, and the result
+    /// is capped at 80 characters. An empty result yields a unique
+    /// <c>import-&lt;unix-seconds&gt;</c> name.
+    /// </summary>
+    public static string SanitizeId(string fileNameStem)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string([.. fileNameStem.Select(ch => invalid.Contains(ch) ? '-' : ch)]);
+        cleaned = cleaned.Trim().Trim('.');
+        if (cleaned.Length > 80)
+        {
+            cleaned = cleaned[..80].TrimEnd();
+        }
+
+        return cleaned.Length == 0
+            ? $"import-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}"
+            : cleaned;
+    }
+
+    /// <summary>The audio extension promised by a download URL (its path's extension when known, else <c>.flac</c>).</summary>
+    public static string ExtensionFor(string url)
+    {
+        var extension = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
+        return Plaud.AudioExtensions.Contains(extension) ? extension : ".flac";
+    }
+
+    /// <summary>
+    /// The audio format in a file's magic bytes (FLAC, WAV, OGG, MP3, M4A),
+    /// or <see langword="null"/> when unrecognized.
+    /// </summary>
+    public static string? SniffExtension(string path)
+    {
+        byte[] head;
+        try
+        {
+            using var handle = File.OpenRead(path);
+            head = new byte[12];
+            if (handle.Read(head, 0, 12) < 4)
+            {
+                return null;
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+
+        if (head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F')
+        {
+            return ".wav";
+        }
+
+        if (head[0] == (byte)'f' && head[1] == (byte)'L' && head[2] == (byte)'a' && head[3] == (byte)'C')
+        {
+            return ".flac";
+        }
+
+        if (head[0] == (byte)'O' && head[1] == (byte)'g' && head[2] == (byte)'g' && head[3] == (byte)'S')
+        {
+            return ".ogg";
+        }
+
+        if (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3)
+        {
+            return ".m4a";
+        }
+
+        if (head[0] == (byte)'I' && head[1] == (byte)'D' && head[2] == (byte)'3')
+        {
+            return ".mp3";
+        }
+
+        if (head[0] == 0xFF && (head[1] & 0xC0) == 0xC0)
+        {
+            return ".mp3"; // MPEG frame sync
+        }
+
+        return null;
+    }
+
     private string RequirePlaud()
     {
         var plaude = _findPlaud();
@@ -158,6 +373,50 @@ public sealed class RecordingService
         }
 
         return plaude;
+    }
+
+    private (string Node, string Cli) RequirePlaudCloud()
+    {
+        var installed = _findPlaudCloud();
+        if (installed is null)
+        {
+            throw new ProcessingException(
+                "the Plaud cloud CLI is not set up",
+                "set it up in the workbench (Plaud cloud - Set up) or in the setup wizard (Recordings step)");
+        }
+
+        return installed.Value;
+    }
+
+    private async Task<string> EnsureFfmpegAsync()
+    {
+        var ffmpeg = _findFfmpeg();
+        if (ffmpeg is not null)
+        {
+            return ffmpeg;
+        }
+
+        Milestone("ffmpeg is not installed yet - downloading it for the first import (~90 MB) ...");
+        await Task.Run(() => _ensureFfmpeg()).ConfigureAwait(false);
+        ffmpeg = _findFfmpeg();
+        if (ffmpeg is null)
+        {
+            throw new ProcessingException("ffmpeg could not be installed", "check the log above, then try the import again");
+        }
+
+        return ffmpeg;
+    }
+
+    private string? DefaultFindFfmpeg()
+    {
+        // Check reports a path exactly when the tool is installed.
+        var status = new Provisioner(BaseDir).Check(Tools.Ffmpeg);
+        if (status.Path is null)
+        {
+            return null;
+        }
+
+        return Path.Combine(BaseDir, status.Path.Replace('/', Path.DirectorySeparatorChar));
     }
 
     private static string DefaultFindTool(string baseDir, ToolSpec spec)
