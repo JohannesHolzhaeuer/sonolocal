@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.5.0...v0.6.0) (2026-11-25)
+
+
+### Features
+
+* download, transcribe and summarize Plaud Note recordings locally ([#24](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/24)) ([603fed8](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/603fed885b1529933bc6a197ee78152c72c2f2b7))
+
 ## [0.5.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.4.0...v0.5.0) (2026-11-24)
 
 
