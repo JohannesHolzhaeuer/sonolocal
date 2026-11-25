@@ -107,7 +107,7 @@ public sealed partial class MainWindow : Window
     {
         _wizardActive = false;
         NavBar.Visibility = Visibility.Collapsed;
-        PageHost.Content = new MainView(_service, _context, OnRerunSetup);
+        PageHost.Content = new MainView(_service, _context, this, OnRerunSetup);
     }
 
     private void OnRerunSetup() => _ = NavigateTo(0);

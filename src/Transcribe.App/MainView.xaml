@@ -72,14 +72,44 @@
 
             <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
                 <StackPanel Spacing="8">
+                    <TextBlock Text="Plaud cloud" FontWeight="SemiBold" />
+                    <TextBlock x:Name="CloudText" TextWrapping="Wrap" FontSize="13" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="CloudSetupButton" Content="Set up (download Node.js + CLI)"
+                                Click="OnCloudSetup" Visibility="Collapsed" />
+                        <Button x:Name="CloudLoginButton" Content="Log in" Click="OnCloudLogin" IsEnabled="False" />
+                        <Button x:Name="CloudListButton" Content="List files" Click="OnCloudList" IsEnabled="False" />
+                        <Button x:Name="CloudProcessButton" Content="Download + process selected"
+                                Click="OnCloudProcess" IsEnabled="False" />
+                    </StackPanel>
+                    <ListBox x:Name="CloudList" Height="140" SelectionMode="Single"
+                             SelectionChanged="OnCloudSelection">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="16">
+                                    <TextBlock Text="{Binding Name}" Width="240"
+                                               FontFamily="Cascadia Mono" FontSize="13" />
+                                    <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.7"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </StackPanel>
+            </Border>
+
+            <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+                <StackPanel Spacing="8">
                     <TextBlock Text="Recordings on this machine" FontWeight="SemiBold" />
+                    <Button x:Name="ImportButton" Content="Import audio files from this machine ..."
+                            Click="OnImport" HorizontalAlignment="Left" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="TranscribeButton" Content="Transcribe selected"
                                 Click="OnTranscribeSelected" IsEnabled="False" />
                         <Button x:Name="SummarizeButton" Content="Summarize selected"
                                 Click="OnSummarizeSelected" IsEnabled="False" />
                         <Button x:Name="ProcessAllButton"
-                                Content="Process all new (download + transcribe + summarize)"
+                                Content="Process all new (device: download + transcribe + summarize)"
                                 Click="OnProcessAll" />
                     </StackPanel>
                     <ListBox x:Name="LocalList" Height="170" SelectionMode="Single"
