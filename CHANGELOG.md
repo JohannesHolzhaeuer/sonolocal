@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.2...v0.9.0) (2026-11-26)
+
+
+### Features
+
+* progress bar for transcriptions and other long-running steps ([#38](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/38)) ([d219717](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d21971742a3778419463667cda4879d2cd03f2ca))
+* whisper initial-prompt hints and full pipeline for imported files ([#35](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/35)) ([5727a79](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/5727a79fcdc69068675c248a87200c3441ac172a))
+
+
+### Bug Fixes
+
+* re-provision tools when the selected backend no longer matches ([#37](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/37)) ([60a57d0](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/60a57d0f3c309089494027488382f5909e5f22f1))
+
 ## [0.8.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.1...v0.8.2) (2026-11-26)
 
 
