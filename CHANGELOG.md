@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.0...v0.8.1) (2026-11-26)
+
+
+### Bug Fixes
+
+* bundle the Windows App Runtime into the unpackaged dev build ([#31](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/31)) ([fca7240](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/fca7240650e28977a41a1ec6a043fed30c778620))
+
 ## [0.8.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.7.0...v0.8.0) (2026-11-25)
 
 
