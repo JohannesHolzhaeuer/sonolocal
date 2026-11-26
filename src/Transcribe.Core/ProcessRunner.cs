@@ -12,13 +12,18 @@ namespace Transcribe.Core;
 /// </summary>
 public static class ProcessRunner
 {
-    /// <summary>Runs one <paramref name="command"/> with a timeout, capturing both streams.</summary>
+    /// <summary>
+    /// Runs one <paramref name="command"/> with a timeout, capturing both streams.
+    /// When <paramref name="onStderrLine"/> is given, stderr is delivered line by
+    /// line while the process runs (whisper's progress lines arrive this way).
+    /// </summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
     public static (int ReturnCode, string Stdout, string Stderr) Run(
         string[] command,
         int timeoutMs,
         IDictionary<string, string>? environment = null,
-        string toolName = "the process")
+        string toolName = "the process",
+        Action<string>? onStderrLine = null)
     {
         try
         {
@@ -49,8 +54,22 @@ public static class ProcessRunner
             process.Start();
             // read stderr on a side thread: reading the two streams sequentially can
             // deadlock once a pipe buffer fills up
-            var stderr = string.Empty;
-            var reader = new Thread(() => stderr = process.StandardError.ReadToEnd())
+            var wholeStderr = string.Empty;
+            var lineStderr = new System.Text.StringBuilder();
+            var reader = new Thread(() =>
+            {
+                if (onStderrLine is null)
+                {
+                    wholeStderr = process.StandardError.ReadToEnd();
+                    return;
+                }
+
+                while (process.StandardError.ReadLine() is { } line)
+                {
+                    onStderrLine(line);
+                    lineStderr.AppendLine(line);
+                }
+            })
             {
                 IsBackground = true, // ends once the process closes its streams
             };
@@ -63,7 +82,7 @@ public static class ProcessRunner
                 return (1, "", $"{toolName} timed out");
             }
 
-            return (process.ExitCode, stdout, stderr);
+            return (process.ExitCode, stdout, onStderrLine is null ? wholeStderr : lineStderr.ToString());
         }
         catch (Exception)
         {

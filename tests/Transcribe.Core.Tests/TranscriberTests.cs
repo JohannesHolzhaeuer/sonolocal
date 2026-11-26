@@ -37,6 +37,106 @@ public class TranscriberTests
     }
 
     [Fact]
+    public void BuildCommand_WithProgressAppendsTheFlag()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
+            "This is a team meeting.", progress: true);
+        Assert.Equal(
+            new[]
+            {
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript",
+                "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
+            },
+            command);
+    }
+
+    [Fact]
+    public void BuildCommand_WithoutProgressOmitsTheFlag()
+    {
+        Assert.DoesNotContain("--print-progress", Transcriber.BuildCommand("w", "m", "a.wav", "t", 8));
+        Assert.DoesNotContain("--print-progress", Transcriber.BuildCommand("w", "m", "a.wav", "t", 8, "prompt"));
+    }
+
+    [Theory]
+    [InlineData("whisper_print_progress_callback: progress =  42%", true, 42)]
+    [InlineData("whisper_print_progress_callback: progress = 100%", true, 100)]
+    [InlineData("whisper_print_progress_callback: progress = 5%", true, 5)]
+    [InlineData("no progress here", false, 0)]
+    [InlineData("whisper_print_progress_callback: progress = ", false, 0)]
+    [InlineData("whisper_print_progress_callback: progress = 42", false, 0)]
+    [InlineData("progress = %", false, 0)]
+    public void TryParseProgress_ReadsThePercentLine(string line, bool shouldParse, int expected)
+    {
+        Assert.Equal(shouldParse, Transcriber.TryParseProgress(line, out var percent));
+        Assert.Equal(shouldParse ? expected : 0, percent);
+    }
+
+    [Fact]
+    public void Transcribe_WithProgressStreamsThePercentLines()
+    {
+        using var dir = new TempDir();
+        var wav = dir.CreateFile("a.wav");
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var seen = new List<int>();
+        var plainRunnerCalled = false;
+        string[]? command = null;
+
+        var transcript = Transcriber.Transcribe(
+            "whisper-cli", "m.bin", wav, baseName,
+            runner: (_, _, _) =>
+            {
+                plainRunnerCalled = true; // the streaming seam is used instead
+                throw new InvalidOperationException("plain runner must not run");
+            },
+            _ => { }, 4,
+            onProgress: seen.Add,
+            streaming: (cmd, _, line) =>
+            {
+                command = cmd;
+                line("read_audio_data: reading audio data ...");
+                line("whisper_print_progress_callback: progress =  40%");
+                line("whisper_print_progress_callback: progress =  90%");
+                line("whisper_print_progress_callback: progress = 100%");
+                File.WriteAllText(baseName + ".txt", "hello");
+                return (0, "ok");
+            });
+
+        Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
+        Assert.False(plainRunnerCalled);
+        Assert.NotNull(command);
+        Assert.Equal("--print-progress", command![^1]);
+        Assert.Equal(new[] { 40, 90, 100 }, seen);
+    }
+
+    [Fact]
+    public void Transcribe_WithProgressSurfacesWhisperFailures()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe(
+                "whisper-cli", "m.bin", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "t"),
+                runner: (_, _, _) => throw new InvalidOperationException(),
+                _ => { }, 4,
+                onProgress: _ => { },
+                streaming: (_, _, _) => (3, "out of memory")));
+        Assert.Contains("whisper failed (exit code 3)", exc.Message);
+        Assert.Contains("out of memory", exc.Message);
+    }
+
+    [Fact]
+    public void Transcribe_WithProgressUsesTheDefaultStreamingRunnerWhenNoneIsInjected()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe(
+                "definitely-not-a-real-binary", "m.bin", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "t"),
+                runner: (_, _, _) => throw new InvalidOperationException(),
+                _ => { }, 4,
+                onProgress: _ => { }));
+        Assert.Contains("whisper failed", exc.Message);
+    }
+
+    [Fact]
     public void Transcribe_WritesTranscriptAndReturnsPath()
     {
         using var dir = new TempDir();

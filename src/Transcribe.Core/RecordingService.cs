@@ -37,6 +37,15 @@ public sealed class RecordingService
     /// <summary>Milestone lines for the UI log.</summary>
     public Action<string> Milestone { get; }
 
+    /// <summary>
+    /// Progress for the current step - a percentage (0..100) when the step can
+    /// measure it (whisper), <see langword="null"/> when it cannot (everything
+    /// else: indeterminate). <see langword="null"/> when no one listens.
+    /// </summary>
+    public Action<double?>? Progress { get; }
+
+    private readonly Transcriber.StreamingRunner _streaming;
+
     public RecordingService(
         string baseDir,
         string recordingsDir,
@@ -50,12 +59,16 @@ public sealed class RecordingService
         Func<(string Node, string Cli)?>? findPlaudCloud = null,
         PlaudCloud.CloudCommand? cloudCommand = null,
         Func<string?>? findFfmpeg = null,
-        Func<Task<ToolStatus>>? ensureFfmpeg = null)
+        Func<Task<ToolStatus>>? ensureFfmpeg = null,
+        Action<double?>? progress = null,
+        Transcriber.StreamingRunner? streaming = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
         Threads = Environment.ProcessorCount;
         Milestone = milestone ?? (_ => { });
+        Progress = progress;
+        _streaming = streaming ?? Transcriber.DefaultStreamingRunner();
         _findPlaud = findPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
         _plaude = plaudeCommand ?? Plaud.DefaultPlaudCommand;
         _runner = runner ?? SystemDetector.DefaultRunner;
@@ -86,6 +99,7 @@ public sealed class RecordingService
     {
         var plaude = RequirePlaud();
         var dest = Plaud.RecordingDir(RecordingsDir, id);
+        Progress?.Invoke(null); // the pull can take a long time over BLE
         Milestone($"downloading {id} ({backend}) ... this can take a while over BLE");
         var wav = await Task.Run(() => Plaud.PullOne(plaude, _plaude, id, dest, backend, mount)).ConfigureAwait(false);
         Milestone($"{id}: audio saved");
@@ -101,12 +115,16 @@ public sealed class RecordingService
             throw new ProcessingException($"no audio for {id}", "download the recording first");
         }
 
+        Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
         var whisper = _findTool(Tools.Whisper);
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
         var baseName = Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null);
+        Action<int>? onProgress = Progress is { } progress
+            ? percent => progress((double)percent)
+            : null;
         return await Task.Run(
             () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
-                initialPrompt: initialPrompt))
+                initialPrompt: initialPrompt, onProgress: onProgress, streaming: _streaming))
             .ConfigureAwait(false);
     }
 
@@ -119,6 +137,7 @@ public sealed class RecordingService
             throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
         }
 
+        Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         var llama = _findTool(Tools.Llama);
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
         var outPath = Plaud.SummaryPath(RecordingsDir, id);
@@ -194,6 +213,7 @@ public sealed class RecordingService
             return existing;
         }
 
+        Progress?.Invoke(null); // the URL fetch and the download can take a while
         Milestone($"fetching the download URL for {id} ...");
         var (node, cli) = RequirePlaudCloud();
         var url = await Task.Run(
@@ -253,6 +273,7 @@ public sealed class RecordingService
             throw new ProcessingException($"no such file: {sourceFile}");
         }
 
+        Progress?.Invoke(null); // the ffmpeg conversion can take a while
         var id = SanitizeId(Path.GetFileNameWithoutExtension(sourceFile));
         var existing = Plaud.FindAudio(RecordingsDir, id);
         if (existing is not null)

@@ -144,6 +144,12 @@
             <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
                 <StackPanel Spacing="6">
                     <TextBlock Text="Log" FontWeight="SemiBold" />
+                    <StackPanel x:Name="ProgressPanel" Orientation="Horizontal" Spacing="10"
+                                Visibility="Collapsed">
+                        <ProgressBar x:Name="ProgressBar" Width="320" Height="8" />
+                        <TextBlock x:Name="ProgressText" Width="64" FontSize="12" Opacity="0.7"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
                     <ScrollViewer x:Name="LogScroll" Height="150" VerticalScrollBarVisibility="Auto">
                         <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12"
                                    TextWrapping="Wrap" />

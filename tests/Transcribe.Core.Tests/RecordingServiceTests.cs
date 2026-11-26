@@ -157,7 +157,11 @@ public class RecordingServiceTests : IDisposable
         public const string CloudNode = "C:\\node.exe";
         public const string CloudCli = "C:\\cli.js";
 
-        public Setup(Func<string?>? findPlaud, Func<ToolSpec, string>? findTool)
+        public Setup(
+            Func<string?>? findPlaud,
+            Func<ToolSpec, string>? findTool,
+            Action<double?>? progress = null,
+            Transcriber.StreamingRunner? streaming = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -170,10 +174,12 @@ public class RecordingServiceTests : IDisposable
             RecordingsDir = _recordings.Path;
             WhisperModel = Models.WhisperModels[0].File;
             LlamaModel = Models.LlamaModels[0].File;
-            Service = CreateService(findPlaud, findTool);
+            Service = CreateService(findPlaud, findTool, progress, streaming);
         }
 
-        private RecordingService CreateService(Func<string?>? findPlaud, Func<ToolSpec, string>? findTool) =>
+        private RecordingService CreateService(
+            Func<string?>? findPlaud, Func<ToolSpec, string>? findTool,
+            Action<double?>? progress, Transcriber.StreamingRunner? streaming) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -187,7 +193,9 @@ public class RecordingServiceTests : IDisposable
                 findPlaudCloud: () => (CloudNode, CloudCli),
                 cloudCommand: Cloud.Run,
                 findFfmpeg: () => "C:\\tools\\ffmpeg.exe",
-                ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)));
+                ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
+                progress: progress,
+                streaming: streaming);
 
         public RecordingService Service { get; set; }
         public FakePlaude Plaude { get; }
@@ -805,6 +813,80 @@ public class RecordingServiceTests : IDisposable
         await s.Service.ProcessCloudAsync("7f3a9c2e1b4d5f608192", s.Whisper, s.Llama, "This is a phone call.");
         var whisper = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
         Assert.Equal("This is a phone call.", whisper[Array.IndexOf(whisper, "--prompt") + 1]);
+    }
+
+    // -- progress ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task TranscribeAsync_ReportsWhisperProgressToTheCallback()
+    {
+        var seen = new List<double?>();
+        var streamingCommands = new List<string[]>();
+        using var s = new Setup(null, null, progress: seen.Add, streaming: (cmd, _, line) =>
+        {
+            streamingCommands.Add(cmd);
+            line("read_audio_data: reading audio data ...");
+            line("whisper_print_progress_callback: progress =  35%");
+            line("whisper_print_progress_callback: progress = 100%");
+            var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+            File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
+            return (0, "");
+        });
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+
+        await s.Service.TranscribeAsync("1730000001", s.Whisper);
+
+        Assert.Equal(new List<double?> { null, 35, 100 }, seen);
+        Assert.Single(streamingCommands);
+        Assert.Equal("--print-progress", streamingCommands[0][^1]);
+        Assert.Empty(s.ModelRunner.Commands); // the plain runner never saw whisper
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_ReportsAnIndeterminateProgress()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000001"), "text");
+
+        await s.Service.SummarizeAsync("1730000001", s.Llama);
+
+        Assert.Equal(new List<double?> { null }, seen);
+    }
+
+    [Fact]
+    public async Task DownloadAsync_ReportsAnIndeterminateProgress()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+
+        await s.Service.DownloadAsync("1730000001", "ble", null);
+
+        Assert.Equal(new List<double?> { null }, seen);
+    }
+
+    [Fact]
+    public async Task DownloadCloudAsync_ReportsAnIndeterminateProgress()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+
+        await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+
+        Assert.Equal(new List<double?> { null }, seen);
+    }
+
+    [Fact]
+    public async Task ImportAsync_ReportsAnIndeterminateProgress()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        await s.Service.ImportAsync(source);
+
+        Assert.Equal(new List<double?> { null }, seen);
     }
 
     // -- id / url / magic-byte helpers ---------------------------------------------------
