@@ -14,6 +14,22 @@ public class PlaudToolchainTests
         }
         """;
 
+    private const string BleManifestFile = "crates/plaud-transport-ble/Cargo.toml";
+
+    private const string GatedMarker = "[target.'cfg(target_os = \"linux\")'.dependencies]";
+
+    private const string BluerDependencyLine = "bluer = { workspace = true, optional = true }";
+
+    private const string OriginalBleManifest = """
+        [dependencies]
+        btleplug = { workspace = true, optional = true }
+        bluer = { workspace = true, optional = true }
+        uuid = { workspace = true, optional = true }
+
+        [features]
+        btleplug-backend = ["btleplug", "bluer", "uuid", "futures"]
+        """;
+
     private static Func<Uri, string, Action<long>?, Task<string>> DefaultDownload() => (uri, dest, _) =>
     {
         var text = uri.ToString();
@@ -28,7 +44,8 @@ public class PlaudToolchainTests
                 dest,
                 "plaude-cli-master",
                 ("Cargo.toml", "[workspace]"),
-                (BluerFile, OriginalBluer));
+                (BluerFile, OriginalBluer),
+                (BleManifestFile, OriginalBleManifest));
         }
         else
         {
@@ -254,6 +271,15 @@ public class PlaudToolchainTests
         var stub = File.ReadAllText(patched);
         Assert.Contains("Transcribe stub", stub);
         Assert.DoesNotContain("use bluer::", stub);
+        // the bluer dependency is moved behind the Linux-only target gate
+        var manifest = Path.Combine(area.Path, "plaud", "plaude-cli-master", BleManifestFile);
+        var patchedManifest = File.ReadAllText(manifest);
+        Assert.Contains(GatedMarker, patchedManifest);
+        Assert.Contains("btleplug-backend = [\"btleplug\", \"bluer\", \"uuid\", \"futures\"]", patchedManifest);
+        var markerIndex = patchedManifest.IndexOf(GatedMarker, StringComparison.Ordinal);
+        Assert.True(
+            patchedManifest.IndexOf(BluerDependencyLine, StringComparison.Ordinal) > markerIndex,
+            "the bluer dependency line must sit below the target gate");
         // rustup install and the cargo build ran with the long timeouts
         Assert.Equal(2, runner.Commands.Count);
         Assert.Equal("rustup-init.exe", Path.GetFileName(runner.Commands[0][0]));
@@ -298,6 +324,9 @@ public class PlaudToolchainTests
         var bluer = Path.Combine(src, BluerFile);
         Directory.CreateDirectory(Path.GetDirectoryName(bluer)!);
         File.WriteAllText(bluer, "Transcribe stub (pre-patched)");
+        var manifest = Path.Combine(src, BleManifestFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+        File.WriteAllText(manifest, $"{GatedMarker}\n{BluerDependencyLine}\n");
         var binary = Path.Combine(src, "target", "release", "plaude.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(binary)!);
         File.WriteAllText(binary, "plaude");
@@ -386,6 +415,32 @@ public class PlaudToolchainTests
     }
 
     [Fact]
+    public async Task EnsureAsync_SourceWithoutBluerGateIsRedownloaded()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        var cargo = Path.Combine(area.Path, "plaud", "rust", "cargo", "bin", "cargo.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(cargo)!);
+        File.WriteAllText(cargo, "cargo");
+        // the stub is in place but the manifest gate is not (an older patch
+        // version): the source must be re-fetched and both patches applied
+        var src = Path.Combine(area.Path, "plaud", "plaude-cli-master");
+        var bluer = Path.Combine(src, BluerFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(bluer)!);
+        File.WriteAllText(bluer, "Transcribe stub (pre-patched)");
+
+        var (chain, runner, milestones) = Create(baseDir, area);
+        var status = await chain.EnsureAsync();
+
+        Assert.True(status.Ok);
+        Assert.Single(runner.Commands);
+        Assert.Equal("cargo", Path.GetFileNameWithoutExtension(runner.Commands[0][0]));
+        Assert.Contains("downloading plaude source (master) ...", milestones);
+        var manifest = File.ReadAllText(Path.Combine(src, BleManifestFile));
+        Assert.Contains(GatedMarker, manifest);
+    }
+
+    [Fact]
     public async Task EnsureAsync_SourceDownloadFailure()
     {
         using var baseDir = new TempDir();
@@ -444,52 +499,87 @@ public class PlaudToolchainTests
         Assert.Contains(message, status.Detail);
     }
 
-    // -- bluer patch -----------------------------------------------------------------
+    // -- windows patches ----------------------------------------------------------------
 
-    [Fact]
-    public void ApplyBluerPatch_ReplacesTheOriginal()
+    private static void CreateSourceDir(TempDir dir, string bluerContent, string? manifestContent)
     {
-        using var dir = new TempDir();
         var file = Path.Combine(dir.Path, BluerFile);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, OriginalBluer);
-
-        PlaudToolchain.ApplyBluerPatch(dir.Path);
-
-        var patched = File.ReadAllText(file);
-        Assert.Contains("Transcribe stub", patched);
-        Assert.DoesNotContain("use bluer::", patched);
+        File.WriteAllText(file, bluerContent);
+        if (manifestContent is not null)
+        {
+            var manifest = Path.Combine(dir.Path, BleManifestFile);
+            Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+            File.WriteAllText(manifest, manifestContent);
+        }
     }
 
     [Fact]
-    public void ApplyBluerPatch_AlreadyPatchedIsLeftAlone()
+    public void ApplyWindowsPatches_ReplacesTheOriginals()
     {
         using var dir = new TempDir();
-        var file = Path.Combine(dir.Path, BluerFile);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, "Transcribe stub (pre-patched)");
+        CreateSourceDir(dir, OriginalBluer, OriginalBleManifest);
 
-        PlaudToolchain.ApplyBluerPatch(dir.Path);
+        PlaudToolchain.ApplyWindowsPatches(dir.Path);
 
-        Assert.Equal("Transcribe stub (pre-patched)", File.ReadAllText(file));
+        var stub = File.ReadAllText(Path.Combine(dir.Path, BluerFile));
+        Assert.Contains("Transcribe stub", stub);
+        Assert.DoesNotContain("use bluer::", stub);
+        var lines = File.ReadAllLines(Path.Combine(dir.Path, BleManifestFile));
+        var markerIndex = Array.IndexOf(lines, GatedMarker);
+        Assert.True(markerIndex >= 0, "the target gate section is present");
+        Assert.Equal(BluerDependencyLine, lines[^1]); // the dependency line moved to the gate section
+        Assert.DoesNotContain(lines.Take(markerIndex), line => line.Trim() == BluerDependencyLine);
+        Assert.Contains("btleplug = { workspace = true, optional = true }", string.Join('\n', lines));
     }
 
     [Fact]
-    public void ApplyBluerPatch_ChangedUpstreamThrows()
+    public void ApplyWindowsPatches_AlreadyPatchedIsLeftAlone()
     {
         using var dir = new TempDir();
-        var file = Path.Combine(dir.Path, BluerFile);
-        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        File.WriteAllText(file, "entirely different code");
-        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyBluerPatch(dir.Path));
+        var stub = "Transcribe stub (pre-patched)";
+        var manifest = $"{GatedMarker}\n{BluerDependencyLine}\n";
+        CreateSourceDir(dir, stub, manifest);
+
+        PlaudToolchain.ApplyWindowsPatches(dir.Path);
+
+        Assert.Equal(stub, File.ReadAllText(Path.Combine(dir.Path, BluerFile)));
+        Assert.Equal(manifest, File.ReadAllText(Path.Combine(dir.Path, BleManifestFile)));
+    }
+
+    [Fact]
+    public void ApplyWindowsPatches_ChangedBluerUpstreamThrows()
+    {
+        using var dir = new TempDir();
+        CreateSourceDir(dir, "entirely different code", OriginalBleManifest);
+        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyWindowsPatches(dir.Path));
         Assert.Contains("no longer applies", exc.Message);
     }
 
     [Fact]
-    public void ApplyBluerPatch_MissingFileThrows()
+    public void ApplyWindowsPatches_MissingBluerFileThrows()
     {
         using var dir = new TempDir();
-        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyBluerPatch(dir.Path));
+        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyWindowsPatches(dir.Path));
         Assert.Contains("layout changed", exc.Message);
+    }
+
+    [Fact]
+    public void ApplyWindowsPatches_MissingManifestThrows()
+    {
+        using var dir = new TempDir();
+        CreateSourceDir(dir, "Transcribe stub (pre-patched)", manifestContent: null);
+        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyWindowsPatches(dir.Path));
+        Assert.Contains("layout changed", exc.Message);
+        Assert.Contains("Cargo.toml", exc.Message);
+    }
+
+    [Fact]
+    public void ApplyWindowsPatches_ChangedManifestUpstreamThrows()
+    {
+        using var dir = new TempDir();
+        CreateSourceDir(dir, OriginalBluer, "[dependencies]\nsomething-else = { workspace = true }\n");
+        var exc = Assert.Throws<ProvisionException>(() => PlaudToolchain.ApplyWindowsPatches(dir.Path));
+        Assert.Contains("no longer applies", exc.Message);
     }
 }
