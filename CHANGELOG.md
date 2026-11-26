@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.1...v0.8.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* gate the Linux-only bluer dependency when building plaude on Windows ([#33](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/33)) ([589d7ee](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/589d7eea65790b6c29b9ad63e9babde8b870b3c1))
+
 ## [0.8.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.0...v0.8.1) (2026-11-26)
 
 
