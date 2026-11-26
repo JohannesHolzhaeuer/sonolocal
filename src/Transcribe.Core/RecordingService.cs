@@ -93,7 +93,7 @@ public sealed class RecordingService
     }
 
     /// <summary>Transcribes one downloaded recording with whisper; returns the transcript path.</summary>
-    public async Task<string> TranscribeAsync(string id, ModelInfo model)
+    public async Task<string> TranscribeAsync(string id, ModelInfo model, string? initialPrompt = null)
     {
         var audio = Plaud.FindAudio(RecordingsDir, id);
         if (audio is null)
@@ -105,7 +105,8 @@ public sealed class RecordingService
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
         var baseName = Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null);
         return await Task.Run(
-            () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads))
+            () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
+                initialPrompt: initialPrompt))
             .ConfigureAwait(false);
     }
 
@@ -132,7 +133,8 @@ public sealed class RecordingService
     /// time (BLE is the bottleneck); a failure stops the run, re-running picks
     /// up where it left off. Returns the number of recordings processed.
     /// </summary>
-    public async Task<int> ProcessAllNewAsync(string backend, string? mount, ModelInfo whisper, ModelInfo llama)
+    public async Task<int> ProcessAllNewAsync(
+        string backend, string? mount, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
     {
         var plaude = RequirePlaud();
         Milestone("listing recordings on the device ...");
@@ -154,7 +156,7 @@ public sealed class RecordingService
         {
             Milestone($"processing {recording.Id} ({recording.Kind}, {DescribeDuration(recording.DurationSeconds)}) ...");
             await DownloadAsync(recording.Id, backend, mount).ConfigureAwait(false);
-            await TranscribeAsync(recording.Id, whisper).ConfigureAwait(false);
+            await TranscribeAsync(recording.Id, whisper, initialPrompt).ConfigureAwait(false);
             await SummarizeAsync(recording.Id, llama).ConfigureAwait(false);
             Milestone($"{recording.Id}: done");
             done++;
@@ -227,11 +229,11 @@ public sealed class RecordingService
     /// Downloads, transcribes and summarizes one cloud recording (the full
     /// pipeline, same sequential/idempotent semantics as the device steps).
     /// </summary>
-    public async Task ProcessCloudAsync(string id, ModelInfo whisper, ModelInfo llama)
+    public async Task ProcessCloudAsync(string id, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
     {
         Milestone($"processing {id} (Plaud cloud) ...");
         await DownloadCloudAsync(id).ConfigureAwait(false);
-        await TranscribeAsync(id, whisper).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
         await SummarizeAsync(id, llama).ConfigureAwait(false);
         Milestone($"{id}: done");
     }
@@ -277,6 +279,23 @@ public sealed class RecordingService
 
         Milestone($"{id}: audio saved");
         return dest;
+    }
+
+    /// <summary>
+    /// Imports one audio file and runs the full pipeline on it - convert,
+    /// transcribe, summarize - like the device and cloud flows do. Re-importing
+    /// the same file is a no-op for the conversion; the transcription and the
+    /// summary are simply produced (or overwritten). Returns the recording id.
+    /// </summary>
+    public async Task<string> ImportAndProcessAsync(
+        string sourceFile, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+    {
+        var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
+        var id = Path.GetFileNameWithoutExtension(audio);
+        await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+        await SummarizeAsync(id, llama).ConfigureAwait(false);
+        Milestone($"{id}: done");
+        return id;
     }
 
     /// <summary>

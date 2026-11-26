@@ -75,6 +75,11 @@ public sealed partial class MainView : UserControl
         Select(BackendBox, settings?.Backend ?? "ble");
         Select(WhisperBox, settings?.WhisperModel ?? recommendation.Whisper.File);
         Select(LlamaBox, settings?.LlamaModel ?? recommendation.Llama.File);
+        RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
+        var savedType = settings?.WhisperRecordingType ?? "general";
+        RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == savedType)
+            ?? WhisperPrompt.Types[0];
+        DictionaryBox.Text = settings?.WhisperDictionary ?? "";
         MountBox.Text = settings?.Mount ?? "";
         _loaded = true;
         MountBox.IsEnabled = Backend() == "usb";
@@ -107,6 +112,8 @@ public sealed partial class MainView : UserControl
 
     private void OnMountChanged(object sender, TextChangedEventArgs e) => SaveSettings();
 
+    private void OnSettingsTextChanged(object sender, TextChangedEventArgs e) => SaveSettings();
+
     private void OnSettingsChanged(object sender, SelectionChangedEventArgs e) => SaveSettings();
 
     private void SaveSettings()
@@ -116,6 +123,7 @@ public sealed partial class MainView : UserControl
             return;
         }
 
+        var dictionary = DictionaryBox.Text.Trim();
         var settings = PlaudState.Load(_context.BaseDir) ?? new PlaudSettings(
             _recordingsDir, "ble", null, null, null);
         PlaudState.Save(settings with
@@ -124,6 +132,8 @@ public sealed partial class MainView : UserControl
             Mount = string.IsNullOrEmpty(Mount()) ? null : Mount(),
             WhisperModel = (WhisperBox.SelectedItem as ComboItem)?.Value,
             LlamaModel = (LlamaBox.SelectedItem as ComboItem)?.Value,
+            WhisperRecordingType = (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general",
+            WhisperDictionary = dictionary.Length == 0 ? null : dictionary,
         }, _context.BaseDir);
         MountBox.IsEnabled = Backend() == "usb";
     }
@@ -141,6 +151,9 @@ public sealed partial class MainView : UserControl
 
     private ModelInfo LlamaModel() =>
         Models.Resolve("llama", (LlamaBox.SelectedItem as ComboItem)?.Value ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
+
+    private string? WhisperInitialPrompt() =>
+        WhisperPrompt.Build((RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value, DictionaryBox.Text);
 
     // -- actions ----------------------------------------------------------------
 
@@ -186,7 +199,7 @@ public sealed partial class MainView : UserControl
 
         await RunAsync(async () =>
         {
-            await _recordings!.TranscribeAsync(item.Id, WhisperModel());
+            await _recordings!.TranscribeAsync(item.Id, WhisperModel(), WhisperInitialPrompt());
             RefreshLocal();
         });
     }
@@ -211,7 +224,7 @@ public sealed partial class MainView : UserControl
         await RunAsync(async () =>
         {
             var done = await _recordings!.ProcessAllNewAsync(
-                Backend(), Mount(), WhisperModel(), LlamaModel());
+                Backend(), Mount(), WhisperModel(), LlamaModel(), WhisperInitialPrompt());
             RefreshLocal();
             Log(done == 0 ? "nothing to do" : $"{done} recording(s) processed");
         });
@@ -237,12 +250,13 @@ public sealed partial class MainView : UserControl
             return;
         }
 
-        Log($"importing {files.Count} audio file(s) ...");
+        Log($"importing {files.Count} audio file(s) ... each is converted, then transcribed and summarized");
         await RunAsync(async () =>
         {
             foreach (var file in files)
             {
-                await _recordings!.ImportAsync(file.Path);
+                await _recordings!.ImportAndProcessAsync(
+                    file.Path, WhisperModel(), LlamaModel(), WhisperInitialPrompt());
             }
 
             RefreshLocal();
@@ -350,7 +364,7 @@ public sealed partial class MainView : UserControl
 
         await RunAsync(async () =>
         {
-            await _recordings!.ProcessCloudAsync(item.Id, WhisperModel(), LlamaModel());
+            await _recordings!.ProcessCloudAsync(item.Id, WhisperModel(), LlamaModel(), WhisperInitialPrompt());
             RefreshLocal();
         });
     }

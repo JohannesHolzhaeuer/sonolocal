@@ -21,27 +21,33 @@ public static class AppPaths
 /// The saved Plaud settings. <see cref="Backend"/> and <see cref="Mount"/> select
 /// how recordings are pulled; <see cref="WhisperModel"/> / <see cref="LlamaModel"/>
 /// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
-/// = use the recommendation for this machine.
+/// = use the recommendation for this machine; <see cref="WhisperRecordingType"/>
+/// / <see cref="WhisperDictionary"/> feed the optional whisper initial prompt
+/// (see <see cref="WhisperPrompt"/>) - <see langword="null"/> = no hint.
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
     string Backend,
     string? Mount,
     string? WhisperModel,
-    string? LlamaModel);
+    string? LlamaModel,
+    string? WhisperRecordingType = null,
+    string? WhisperDictionary = null);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
 /// where Plaud Note recordings are saved, how they are pulled (backend + USB
-/// mount point), and which models the workbench should use, so later starts do
-/// not ask again. Schema 1 files (recordings dir only) load with the defaults
-/// filled in.
+/// mount point), which models the workbench should use, and the optional
+/// whisper initial-prompt settings, so later starts do not ask again. Schema 1
+/// (recordings dir only) and schema 2 (no prompt settings) files load with the
+/// defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 2;
-    private const int LegacySchemaVersion = 1;
+    public const int SchemaVersion = 3;
+    private const int LegacySchemaVersion1 = 1;
+    private const int LegacySchemaVersion2 = 2;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -61,7 +67,7 @@ public static class PlaudState
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || root.TryGetProperty("schema", out var schema) is false
-                || (schema.GetInt32() is not (SchemaVersion or LegacySchemaVersion)))
+                || (schema.GetInt32() is not (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2)))
             {
                 return null;
             }
@@ -82,7 +88,9 @@ public static class PlaudState
                 backend ?? "ble",
                 GetString(root, "mount"),
                 GetString(root, "whisper_model"),
-                GetString(root, "llama_model"));
+                GetString(root, "llama_model"),
+                GetString(root, "whisper_recording_type"),
+                GetString(root, "whisper_dictionary"));
         }
         catch (Exception)
         {
@@ -109,6 +117,8 @@ public static class PlaudState
             ["mount"] = settings.Mount,
             ["whisper_model"] = settings.WhisperModel,
             ["llama_model"] = settings.LlamaModel,
+            ["whisper_recording_type"] = settings.WhisperRecordingType,
+            ["whisper_dictionary"] = settings.WhisperDictionary,
         };
 
         AtomicWrite.Write(

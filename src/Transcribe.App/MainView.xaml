@@ -41,6 +41,19 @@
                                       SelectionChanged="OnSettingsChanged" />
                         </StackPanel>
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Recording type (whisper hint, optional)" FontSize="12" Opacity="0.7" />
+                            <ComboBox x:Name="RecordingTypeBox" Width="220" DisplayMemberPath="Name"
+                                      SelectionChanged="OnSettingsChanged" />
+                        </StackPanel>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Dictionary (words whisper should prefer, comma-separated, optional)"
+                                       FontSize="12" Opacity="0.7" />
+                            <TextBox x:Name="DictionaryBox" Width="400" FontSize="12"
+                                     TextChanged="OnSettingsTextChanged" />
+                        </StackPanel>
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

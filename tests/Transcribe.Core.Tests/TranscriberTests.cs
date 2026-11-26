@@ -14,6 +14,29 @@ public class TranscriberTests
     }
 
     [Fact]
+    public void BuildCommand_WithInitialPromptAppendsTheFlag()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
+            "This is a doctor appointment. Frequently used terms: osteochondroma.");
+        Assert.Equal(
+            new[]
+            {
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript",
+                "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
+            },
+            command);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public void BuildCommand_WithoutAUsablePromptOmitsTheFlag(string? prompt)
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8, prompt);
+        Assert.DoesNotContain("--prompt", command);
+    }
+
+    [Fact]
     public void Transcribe_WritesTranscriptAndReturnsPath()
     {
         using var dir = new TempDir();
