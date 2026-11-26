@@ -64,7 +64,8 @@ public sealed partial class MainView : UserControl
         _recordings = new RecordingService(
             _context.BaseDir,
             _recordingsDir,
-            milestone: line => DispatcherQueue.TryEnqueue(() => Log(line)));
+            milestone: line => DispatcherQueue.TryEnqueue(() => Log(line)),
+            progress: percent => DispatcherQueue.TryEnqueue(() => OnProgress(percent)));
 
         BackendBox.ItemsSource = new[]
         {
@@ -411,6 +412,16 @@ public sealed partial class MainView : UserControl
 
     private void SetBusy()
     {
+        if (_busy)
+        {
+            ProgressPanel.Visibility = Visibility.Visible;
+            OnProgress(null); // indeterminate until a step reports a percentage
+        }
+        else
+        {
+            ProgressPanel.Visibility = Visibility.Collapsed;
+        }
+
         ListButton.IsEnabled = !_busy;
         ProcessAllButton.IsEnabled = !_busy;
         ImportButton.IsEnabled = !_busy;
@@ -445,6 +456,23 @@ public sealed partial class MainView : UserControl
     {
         LogText.Text += $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
         LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+    }
+
+    /// <summary>The progress of the current step: a percentage when known (whisper), else indeterminate.</summary>
+    private void OnProgress(double? percent)
+    {
+        if (percent is null)
+        {
+            ProgressBar.IsIndeterminate = true;
+            ProgressBar.Value = 0;
+            ProgressText.Text = "";
+        }
+        else
+        {
+            ProgressBar.IsIndeterminate = false;
+            ProgressBar.Value = Math.Clamp(percent.Value, 0.0, 100.0);
+            ProgressText.Text = $"{(int)percent:0}%";
+        }
     }
 
     private void OnRerun(object sender, RoutedEventArgs e) => _rerun();

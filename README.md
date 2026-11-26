@@ -154,6 +154,11 @@ exists — so "process all new" can be re-run after an interruption and picks
 up where it left off. BLE is slow (~500 B/s: an hour of audio needs roughly
 an hour); USB finishes in seconds.
 
+While a step runs, the log pane shows a progress bar: the transcription
+reports its real percentage (whisper's `--print-progress` lines), and the
+steps that cannot measure themselves (downloads, the ffmpeg conversion, the
+summarization) run with an indeterminate bar.
+
 ## Status
 
 In progress. The **setup wizard** (requirement check and provisioning — the
