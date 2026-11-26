@@ -57,6 +57,10 @@ The first start opens a guided wizard that mirrors what the old
    with a fully self-provisioned, portable toolchain (a MinGW GCC compiler,
    Ninja and CMake are downloaded on the fly — no `git`, no system compiler
    or SDK needed; the CUDA backend still requires the NVIDIA CUDA toolkit).
+   Tools are tied to the backend they were built for: when a later run picks
+   a different backend, the wizard flags the stale builds and replaces them
+   (on Windows, a Vulkan whisper means a source build, since upstream ships
+   no Windows Vulkan prebuilts).
 3. **Models** — recommends a Whisper and a Llama model for the machine (by RAM
    tier and GPU VRAM), and lets you pick any other: the models run one after
    the other, never in parallel, so each only has to fit in the RAM on its

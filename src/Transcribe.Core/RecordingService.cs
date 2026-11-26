@@ -440,7 +440,10 @@ public sealed class RecordingService
 
     private static string DefaultFindTool(string baseDir, ToolSpec spec)
     {
-        var status = new Provisioner(baseDir).Check(spec);
+        // a tool built for a different backend than the recorded one is not usable
+        var state = EnvironmentState.Load(baseDir);
+        var backend = state is null || state.TryGetValue("backend", out var b) is false ? null : b as string;
+        var status = new Provisioner(baseDir).Check(spec, backend);
         if (status.Ok is false || status.Path is null)
         {
             throw new ProcessingException(

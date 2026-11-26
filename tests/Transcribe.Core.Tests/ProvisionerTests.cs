@@ -76,6 +76,60 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public void Check_BackendMatchIsOk()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"tool": "whisper", "version": "b520", "backend": "cpu"}""");
+        var status = new Provisioner(dir.Path).Check(Tools.Whisper, "cpu");
+        Assert.True(status.Ok);
+    }
+
+    [Fact]
+    public void Check_BackendMismatchIsNotInstalled()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"tool": "whisper", "version": "b520", "backend": "cpu"}""");
+        var status = new Provisioner(dir.Path).Check(Tools.Whisper, "vulkan");
+        Assert.False(status.Ok);
+        Assert.Equal("b520", status.Version);
+        Assert.Equal("installed for 'cpu', but 'vulkan' is selected", status.Detail);
+        Assert.Null(status.Path);
+    }
+
+    [Fact]
+    public void Check_WithoutABackendIgnoresTheManifestBackend()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"tool": "whisper", "version": "b520", "backend": "cuda"}""");
+        Assert.True(new Provisioner(dir.Path).Check(Tools.Whisper).Ok);
+    }
+
+    [Fact]
+    public void Check_AManifestWithoutABackendIsAccepted()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"tool": "whisper", "version": "b520"}""");
+        Assert.True(new Provisioner(dir.Path).Check(Tools.Whisper, "vulkan").Ok);
+    }
+
+    [Fact]
+    public void CheckAll_ForwardsTheBackend()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520", "backend": "cpu"}""");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b510", "backend": "cpu"}""");
+        Assert.All(new Provisioner(dir.Path).CheckAll(Tools.All, "vulkan"), s => Assert.False(s.Ok));
+        Assert.All(new Provisioner(dir.Path).CheckAll(Tools.All, "cpu"), s => Assert.True(s.Ok));
+        Assert.All(new Provisioner(dir.Path).CheckAll(Tools.All), s => Assert.True(s.Ok));
+    }
+
+    [Fact]
     public void CheckAll_CoversEverySpec()
     {
         using var dir = new TempDir();
@@ -97,13 +151,46 @@ public class ProvisionerTests
         using var dir = new TempDir();
         var provisioner = new Provisioner(dir.Path);
         dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520", "backend": "cuda"}""");
         dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b510", "backend": "cuda"}""");
         provisioner.RecordEnvironment("cuda",
         [
             new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b520"),
             new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "b510"),
         ]);
         Assert.True(provisioner.EnvironmentReady());
+    }
+
+    [Fact]
+    public void EnvironmentReady_FalseWhenAToolWasBuiltForAnotherBackend()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path);
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520", "backend": "cpu"}"""); // old build
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b510", "backend": "vulkan"}""");
+        provisioner.RecordEnvironment("vulkan",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b520"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "b510"),
+        ]);
+        Assert.False(provisioner.EnvironmentReady());
+    }
+
+    [Fact]
+    public void EnvironmentReady_WithoutABackendInTheStateOnlyChecksTheBinaries()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520"}""");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b510"}""");
+        File.WriteAllText(
+            Path.Combine(dir.Path, "environment.json"),
+            """{"schema": 1, "tools": {"whisper": {"binary": "tools/whisper/bin/whisper-cli.exe", "version": "b520"}, "llama": {"binary": "tools/llama/bin/llama-cli.exe", "version": "b510"}}}""");
+        Assert.True(new Provisioner(dir.Path).EnvironmentReady());
     }
 
     [Fact]
@@ -339,13 +426,40 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
-        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b999"}""");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b999", "backend": "cuda"}""");
         var fetched = 0;
         var provisioner = new Provisioner(dir.Path, fetchJson: _ => { fetched++; return Task.FromResult(CudaReleaseJson); });
         var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
         Assert.True(status.Ok);
         Assert.Equal("b999", status.Version);
         Assert.Equal(0, fetched); // no release lookup needed
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ReplacesABuildForAnotherBackend()
+    {
+        using var dir = new TempDir();
+        // installed for the cpu backend, but cuda is selected now
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b999", "backend": "cpu"}""");
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(CudaReleaseJson),
+            downloadFile: (uri, dest, progress) =>
+            {
+                Assert.Equal("https://example.org/b520.zip", uri.ToString());
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("newsha");
+            });
+
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
+
+        Assert.True(status.Ok);
+        Assert.Equal("b520", status.Version);
+        var manifest = File.ReadAllText(Path.Combine(dir.Path, "tools/whisper/manifest.json"));
+        Assert.Contains("\"backend\": \"cuda\"", manifest);
     }
 
     // -- provisioning: source build -------------------------------------------------

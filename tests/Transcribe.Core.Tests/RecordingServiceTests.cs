@@ -442,15 +442,33 @@ public class RecordingServiceTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task TranscribeAsync_DefaultToolLookupUsesTheProvisionedBinary()
+    [Theory]
+    [InlineData(null, null, true)]               // no environment state, no manifest backend
+    [InlineData("cpu", "cpu", true)]             // backends match
+    [InlineData("vulkan", "cpu", false)]         // mismatch: the tool is not usable
+    [InlineData("no-backend-key", "cpu", true)]  // state without a "backend" property
+    public async Task TranscribeAsync_DefaultToolLookup_ChecksTheEnvironmentBackend(
+        string? envBackend, string? manifestBackend, bool expectedOk)
     {
         _spareBase = new TempDir();
         var recordings = Path.Combine(_spareBase.Path, "recordings");
         var whisperDir = Path.Combine(_spareBase.Path, "tools", "whisper");
         Directory.CreateDirectory(Path.Combine(whisperDir, "bin"));
         File.WriteAllText(Path.Combine(whisperDir, "bin", "whisper-cli.exe"), "x");
-        File.WriteAllText(Path.Combine(whisperDir, "manifest.json"), """{"tool": "whisper", "version": "b520"}""");
+        File.WriteAllText(
+            Path.Combine(whisperDir, "manifest.json"),
+            manifestBackend is null
+                ? """{"tool": "whisper", "version": "b520"}"""
+                : """{"tool": "whisper", "version": "b520", "backend": "cpu"}""");
+        if (envBackend is not null)
+        {
+            File.WriteAllText(
+                Path.Combine(_spareBase.Path, "environment.json"),
+                envBackend == "no-backend-key"
+                    ? """{"schema": 1, "tools": {}}"""
+                    : "{\"schema\": 1, \"backend\": \"" + envBackend + "\", \"tools\": {}}");
+        }
+
         var commands = new List<string[]>();
         var service = new RecordingService(
             _spareBase.Path,
@@ -465,6 +483,15 @@ public class RecordingServiceTests : IDisposable
                 return (0, "");
             });
         WriteRecordingFile(Plaud.AudioPath(recordings, "1730000000"), "wav");
+
+        if (expectedOk is false)
+        {
+            var exc = await Assert.ThrowsAsync<ProcessingException>(
+                () => service.TranscribeAsync("1730000000", Models.WhisperModels[0]));
+            Assert.Contains("installed for 'cpu', but 'vulkan' is selected", exc.Message);
+            Assert.Equal("re-run the setup wizard", exc.Hint);
+            return;
+        }
 
         var transcript = await service.TranscribeAsync("1730000000", Models.WhisperModels[0]);
 

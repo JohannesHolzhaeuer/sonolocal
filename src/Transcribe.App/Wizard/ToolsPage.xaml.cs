@@ -25,7 +25,8 @@ public sealed partial class ToolsPage : WizardPage
             return;
         }
 
-        ShowStatuses(await Task.Run(() => new Provisioner(context.BaseDir).CheckAll(Tools.All)));
+        // a build for the old backend shows up as not installed here (with the reason)
+        ShowStatuses(await Task.Run(() => new Provisioner(context.BaseDir).CheckAll(Tools.All, context.Backend)));
         if (AllReady(context.ToolStatuses))
         {
             ProgressText.Text = "Both tools are installed - nothing to do.";
