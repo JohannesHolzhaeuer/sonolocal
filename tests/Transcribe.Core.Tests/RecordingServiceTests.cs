@@ -334,6 +334,16 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TranscribeAsync_PassesTheInitialPromptToWhisper()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        await s.Service.TranscribeAsync("1730000000", s.Whisper, "This is a doctor appointment.");
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("This is a doctor appointment.", command[Array.IndexOf(command, "--prompt") + 1]);
+    }
+
+    [Fact]
     public async Task SummarizeAsync_MissingTranscriptThrowsWithHint()
     {
         using var s = new Setup(null, null);
@@ -417,6 +427,19 @@ public class RecordingServiceTests : IDisposable
             .Select(c => c.Command[Array.IndexOf(c.Command, "pull-one") + 1])
             .ToList();
         Assert.Equal(new[] { "1730000000", "1730000100" }, pulled);
+    }
+
+    [Fact]
+    public async Task ProcessAllNew_PassesTheInitialPromptToWhisper()
+    {
+        using var s = new Setup(null, null);
+        await s.Service.ProcessAllNewAsync("ble", null, s.Whisper, s.Llama, "This is a team meeting.");
+        var whispers = s.ModelRunner.Commands.Where(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper").ToList();
+        Assert.Equal(2, whispers.Count); // the fake device lists two recordings
+        foreach (var whisper in whispers)
+        {
+            Assert.Equal("This is a team meeting.", whisper[Array.IndexOf(whisper, "--prompt") + 1]);
+        }
     }
 
     [Fact]
@@ -595,6 +618,52 @@ public class RecordingServiceTests : IDisposable
         Assert.NotEmpty(exc.Hint);
     }
 
+    [Fact]
+    public async Task ImportAndProcessAsync_ConvertsTranscribesAndSummarizes()
+    {
+        using var s = new Setup(null, null);
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var id = await s.Service.ImportAndProcessAsync(source, s.Whisper, s.Llama, "This is a team meeting.");
+
+        Assert.Equal("talk", id);
+        Assert.True(File.Exists(Path.Combine(s.RecordingsDir, "talk", "talk.flac")));
+        Assert.True(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, "talk")));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "talk")));
+        // all three tools ran, and the prompt reached whisper
+        var whisper = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("This is a team meeting.", whisper[Array.IndexOf(whisper, "--prompt") + 1]);
+        Assert.Contains(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Contains(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Contains("talk: done", string.Join('\n', s.Milestones));
+    }
+
+    [Fact]
+    public async Task ImportAndProcessAsync_MissingSourceThrowsBeforeAnyProcessing()
+    {
+        using var s = new Setup(null, null);
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.ImportAndProcessAsync("nope.mp3", s.Whisper, s.Llama));
+        Assert.Contains("no such file", exc.Message);
+        Assert.Empty(s.ModelRunner.Commands);
+    }
+
+    [Fact]
+    public async Task ImportAndProcessAsync_ConversionFailureStopsBeforeTranscription()
+    {
+        using var s = new Setup(null, null);
+        s.ModelRunner.FfmpegError = "invalid data";
+        var source = Path.Combine(s.BaseDir, "bad.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.ImportAndProcessAsync(source, s.Whisper, s.Llama));
+
+        Assert.Contains("ffmpeg failed", exc.Message);
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+    }
+
     // -- Plaud cloud -------------------------------------------------------------------
 
     [Fact]
@@ -727,6 +796,15 @@ public class RecordingServiceTests : IDisposable
         var log = string.Join('\n', s.Milestones);
         Assert.Contains("processing 7f3a9c2e1b4d5f608192 (Plaud cloud)", log);
         Assert.Contains("7f3a9c2e1b4d5f608192: done", log);
+    }
+
+    [Fact]
+    public async Task ProcessCloud_PassesTheInitialPromptToWhisper()
+    {
+        using var s = new Setup(null, null);
+        await s.Service.ProcessCloudAsync("7f3a9c2e1b4d5f608192", s.Whisper, s.Llama, "This is a phone call.");
+        var whisper = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("This is a phone call.", whisper[Array.IndexOf(whisper, "--prompt") + 1]);
     }
 
     // -- id / url / magic-byte helpers ---------------------------------------------------

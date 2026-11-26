@@ -112,10 +112,11 @@ next to the audio:
   only *unsynced* ones are reported; USB shows the complete list) and
   download them over BLE or USB with the `plaude` CLI.
 * **Audio files from this machine** — "Import audio files ..." opens a file
-  picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF). Anything that is not
-  already FLAC is converted to FLAC with a self-provisioned
-  [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
-  before it is handed to Whisper.
+  picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF) and runs the full
+  pipeline on each file: anything that is not already FLAC is converted to
+  FLAC with a self-provisioned [ffmpeg](https://github.com/BtbN/FFmpeg-Builds)
+  (downloaded once, ~90 MB), then the recording is transcribed and
+  summarized — like the other sources.
 * **The Plaud cloud** — "Set up" installs the official Plaud cloud CLI
   (a pinned Node.js distribution plus
   [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli)); "Log in"
@@ -136,6 +137,13 @@ next to the audio:
 │   ├── transcript.txt
 │   └── summary.md
 ```
+
+The workbench also offers two optional whisper hints (per machine, saved in
+`plaud.json`): a **recording type** (doctor appointment, team meeting, ...)
+that tells Whisper what kind of talk it is hearing, and a **dictionary**
+(comma-separated words or phrases, e.g. names or technical terms) that
+Whisper is nudged to prefer. Both are combined into Whisper's
+`--prompt` initial state; with neither set, Whisper runs exactly as before.
 
 Every step is idempotent — a step is skipped when its output file already
 exists — so "process all new" can be re-run after an interruption and picks

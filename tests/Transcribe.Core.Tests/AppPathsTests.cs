@@ -41,14 +41,18 @@ public class PlaudStateTests
     public void Save_Load_FullSettingsRoundTrip()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf"), dir.Path);
+        PlaudState.Save(new PlaudSettings(
+            @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
+            "osteochondroma, pain therapy"), dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
         Assert.Equal(@"E:\PLAUD_NOTE", settings.Mount);
         Assert.Equal("ggml-small.bin", settings.WhisperModel);
         Assert.Equal("Qwen3-8B-Q4_K_M.gguf", settings.LlamaModel);
-        Assert.Equal(PlaudState.SchemaVersion, 2);
+        Assert.Equal("doctor", settings.WhisperRecordingType);
+        Assert.Equal("osteochondroma, pain therapy", settings.WhisperDictionary);
+        Assert.Equal(3, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -64,6 +68,21 @@ public class PlaudStateTests
         Assert.Null(settings.Mount);
         Assert.Null(settings.WhisperModel);
         Assert.Null(settings.LlamaModel);
+        Assert.Null(settings.WhisperRecordingType);
+        Assert.Null(settings.WhisperDictionary);
+    }
+
+    [Fact]
+    public void Load_Schema2FillsPromptDefaults()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 2, "recordings_dir": "D:\\recordings", "whisper_model": "ggml-base.bin"}""");
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal("ggml-base.bin", settings.WhisperModel);
+        Assert.Null(settings.WhisperRecordingType);
+        Assert.Null(settings.WhisperDictionary);
     }
 
     [Fact]
@@ -82,11 +101,13 @@ public class PlaudStateTests
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, PlaudState.FileName),
-            """{"schema": 2, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null}""");
+            """{"schema": 3, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null, "whisper_recording_type": 7, "whisper_dictionary": ["a"]}""");
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Null(settings.Mount);
         Assert.Null(settings.LlamaModel);
+        Assert.Null(settings.WhisperRecordingType);
+        Assert.Null(settings.WhisperDictionary);
     }
 
     [Fact]

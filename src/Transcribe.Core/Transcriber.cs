@@ -19,15 +19,27 @@ public static class Transcriber
     public const int DefaultTimeoutMs = 8 * 60 * 60 * 1000;
 
     /// <summary>The whisper-cli command line for one transcription.</summary>
-    public static string[] BuildCommand(string whisper, string model, string audio, string transcriptBase, int threads) =>
-    [
-        whisper,
-        "-m", model,
-        "-f", audio,
-        "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
-        "-otxt", "-of", transcriptBase,
-        "-t", threads.ToString(CultureInfo.InvariantCulture),
-    ];
+    public static string[] BuildCommand(
+        string whisper, string model, string audio, string transcriptBase, int threads, string? initialPrompt = null)
+    {
+        var command = new List<string>
+        {
+            whisper,
+            "-m", model,
+            "-f", audio,
+            "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
+            "-otxt", "-of", transcriptBase,
+            "-t", threads.ToString(CultureInfo.InvariantCulture),
+        };
+        if (string.IsNullOrWhiteSpace(initialPrompt) is false)
+        {
+            // the initial prompt has no short flag in whisper.cpp (-p is --processors)
+            command.Add("--prompt");
+            command.Add(initialPrompt);
+        }
+
+        return [.. command];
+    }
 
     /// <summary>
     /// Runs whisper on <paramref name="audio"/> and returns the path of the
@@ -41,10 +53,11 @@ public static class Transcriber
         SystemDetector.Runner runner,
         Action<string> milestone,
         int threads,
-        int timeoutMs = DefaultTimeoutMs)
+        int timeoutMs = DefaultTimeoutMs,
+        string? initialPrompt = null)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
-        var (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads), null, timeoutMs);
+        var (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt), null, timeoutMs);
         if (rc != 0)
         {
             throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");
