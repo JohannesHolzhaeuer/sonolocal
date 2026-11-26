@@ -279,7 +279,11 @@ public sealed partial class MainWindow : Window
 
     private async void OnCheckEnvironment(object sender, RoutedEventArgs e)
     {
-        var dialog = new CheckEnvironmentDialog(_service);
+        // WinUI 3: a ContentDialog must get the host's XamlRoot before ShowAsync
+        var dialog = new CheckEnvironmentDialog(_service)
+        {
+            XamlRoot = Content.XamlRoot,
+        };
         dialog.WizardRequested += (_, _) => _ = ShowWizardPage(0);
         await dialog.ShowAsync();
     }
