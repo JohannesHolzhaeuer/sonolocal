@@ -53,7 +53,11 @@ public sealed partial class MainView : UserControl
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         var system = await Task.Run(() => _service.DetectSystem());
-        var statuses = await Task.Run(() => new Provisioner(_context.BaseDir).CheckAll(Tools.All));
+        var envState = EnvironmentState.Load(_context.BaseDir);
+        var backend = envState?.TryGetValue("backend", out var recordedBackend) == true
+            ? recordedBackend as string
+            : Backends.Pick(system);
+        var statuses = await Task.Run(() => new Provisioner(_context.BaseDir).CheckAll(Tools.All, backend));
         var recommendation = Models.Recommend(system, Backends.Pick(system));
         var settings = PlaudState.Load(_context.BaseDir);
         _recordingsDir = settings?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
@@ -92,7 +96,7 @@ public sealed partial class MainView : UserControl
             : $"Available: {plaude}";
 
         var missing = statuses.Where(s => !s.Ok).Select(s => s.Spec.Name).ToList();
-        StatusText.Text = $"{system.Describe()}  |  tools: {string.Join(", ", statuses.Select(s => s.Spec.Name + (s.Ok ? " ok" : " MISSING")))}"
+        StatusText.Text = $"{system.Describe()}  |  tools: {string.Join(", ", statuses.Select(s => s.Spec.Name + (s.Ok ? " ok" : $" MISSING ({s.Detail})")))}"
             + (missing.Count > 0 ? $"  |  attention: {string.Join(", ", missing)} - re-run the setup wizard" : "")
             + $"  |  recordings: {_recordingsDir}";
 

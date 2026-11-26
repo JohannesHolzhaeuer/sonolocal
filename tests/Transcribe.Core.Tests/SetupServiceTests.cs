@@ -68,7 +68,9 @@ public class SetupServiceTests
         // ... and tools alone are not enough
         var provisioner = new Provisioner(dir.Path);
         dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "1", "backend": "cpu"}""");
         dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "2", "backend": "cpu"}""");
         provisioner.RecordEnvironment("cpu",
         [
             new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "1"),

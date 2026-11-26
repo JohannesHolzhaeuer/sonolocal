@@ -123,8 +123,15 @@ public sealed class Provisioner
 
     // -- checks -------------------------------------------------------------
 
-    /// <summary>Checks whether <paramref name="spec"/> is already provisioned in the base dir.</summary>
-    public ToolStatus Check(ToolSpec spec)
+    /// <summary>
+    /// Checks whether <paramref name="spec"/> is already provisioned in the base
+    /// dir, and - when <paramref name="backend"/> is given - whether the installed
+    /// build matches it. A build for a different backend is treated as not
+    /// installed (a tool installed for <c>cpu</c> does not satisfy a
+    /// <c>vulkan</c> selection). A manifest without a recorded backend is
+    /// accepted: it cannot be contradicted.
+    /// </summary>
+    public ToolStatus Check(ToolSpec spec, string? backend = null)
     {
         var toolDir = ToolDir(spec);
         var manifestPath = Path.Combine(toolDir, "manifest.json");
@@ -134,14 +141,23 @@ public sealed class Provisioner
         }
 
         string? version;
+        string? installedBackend;
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
             version = document.RootElement.TryGetProperty("version", out var v) ? v.GetString() : "?";
+            installedBackend = document.RootElement.TryGetProperty("backend", out var b) ? b.GetString() : null;
         }
         catch (Exception)
         {
             return new ToolStatus(spec, false, Detail: "manifest unreadable");
+        }
+
+        if (backend is not null && installedBackend is not null && installedBackend != backend)
+        {
+            return new ToolStatus(
+                spec, false, Version: version,
+                Detail: $"installed for '{installedBackend}', but '{backend}' is selected");
         }
 
         var binary = FindBinary(toolDir, spec.BinaryNames);
@@ -154,14 +170,24 @@ public sealed class Provisioner
         return new ToolStatus(spec, true, Path: relative, Version: version);
     }
 
-    public IReadOnlyList<ToolStatus> CheckAll(IEnumerable<ToolSpec> specs) =>
-        specs.Select(Check).ToList();
+    public IReadOnlyList<ToolStatus> CheckAll(IEnumerable<ToolSpec> specs, string? backend = null) =>
+        specs.Select(spec => Check(spec, backend)).ToList();
 
-    /// <summary>True when the recorded state is complete and all binaries exist.</summary>
+    /// <summary>
+    /// True when the recorded state is complete, all binaries exist, and - when
+    /// the state records a backend - every tool matches it (a backend switch
+    /// must re-provision, not silently keep a build for the old backend).
+    /// </summary>
     public bool EnvironmentReady()
     {
         var state = EnvironmentState.Load(BaseDir);
-        return state is not null && EnvironmentState.IsCurrent(state, BaseDir);
+        if (state is null || EnvironmentState.IsCurrent(state, BaseDir) is false)
+        {
+            return false;
+        }
+
+        var backend = state.TryGetValue("backend", out var b) ? b as string : null;
+        return CheckAll(Tools.All, backend).All(s => s.Ok);
     }
 
     // -- releases -----------------------------------------------------------
@@ -250,7 +276,8 @@ public sealed class Provisioner
     public async Task<ToolStatus> EnsureAsync(
         ToolSpec spec, string backend, string osName, string arch, bool dryRun = false)
     {
-        var status = Check(spec);
+        // a build for a different backend counts as missing: it is replaced below
+        var status = Check(spec, backend);
         if (status.Ok)
         {
             return status;
