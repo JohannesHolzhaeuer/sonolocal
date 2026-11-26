@@ -13,6 +13,14 @@
     <!-- the MSIX packaging output goes to the shared dist/ directory
          (defined in Directory.Build.props), not the project directory -->
     <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
+    <!-- Self-contained Windows App SDK deployment: the Windows App Runtime
+          is bundled into the build output, so dist/Transcribe.App.exe starts
+          on machines WITHOUT a registered Windows App Runtime framework
+          package (e.g. managed dev boxes where the runtime MSIX cannot be
+          installed). It also makes the MSIX self-contained (no runtime
+          package dependency). The release zips pass the same property
+          explicitly, so nothing changes for them. -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
   </PropertyGroup>
 
   <!-- Optional code-signing: pass -p:TranscribeCertFile=<pfx>
