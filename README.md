@@ -70,8 +70,9 @@ The first start opens a guided wizard that mirrors what the old
    [plaude](https://github.com/Sumatoshi-tech/plaude-cli) CLI is checked, and
    when it is missing it can be provisioned right there: a Rust toolchain
    (rustup) is installed into the temp area and plaude is built from source
-   with a small Windows patch (its Bluetooth `auth bootstrap` flow is
-   Linux-only; `plaude auth set-token` is the cross-platform alternative).
+   with small Windows patches (its Bluetooth `auth bootstrap` flow and its
+   BlueZ/`bluer` dependency are Linux-only; `plaude auth set-token` is the
+   cross-platform alternative).
    The same step also offers the optional **Plaud cloud CLI** (a pinned
    Node.js distribution plus the official
    [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli), about 90 MB)

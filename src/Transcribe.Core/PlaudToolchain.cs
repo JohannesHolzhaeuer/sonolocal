@@ -6,7 +6,8 @@ namespace Transcribe.Core;
 /// Self-provisions the <c>plaude</c> CLI (Plaud Note device access) into
 /// <c>&lt;base&gt;/tools/plaud/</c>: it downloads the Rust toolchain
 /// (<c>rustup-init</c> with RUSTUP_HOME/CARGO_HOME inside the build area),
-/// fetches the plaude-cli source tarball, applies a small Windows patch, and
+/// fetches the plaude-cli source tarball, applies the Windows patches
+    /// (a BlueZ stub and a Linux-only gate for the <c>bluer</c> dependency), and
 /// builds <c>plaude.exe</c> with cargo. The heavy parts (toolchain, source,
 /// build tree) live in the build (temp) area and are marker-cached, so the
 /// flow is idempotent; only the small installed binary is in the base
@@ -33,15 +34,25 @@ public sealed class PlaudToolchain
     private static readonly Uri SourceUri =
         new($"https://codeload.github.com/Sumatoshi-tech/plaude-cli/tar.gz/refs/heads/{Branch}");
 
-    // Windows patch: plaude's `auth bootstrap` flow has a BlueZ (Linux D-Bus)
-    // GATT-peripheral implementation that does not build on Windows. The file
-    // is replaced with a stub that fails with an actionable error; everything
-    // the app needs (files, device, auth set-token, ble/usb transports) is
-    // unaffected. The marker check below makes a future upstream change fail
-    // loudly instead of silently applying the patch to different code.
+    // Windows patches: the real `btleplug` BLE-central backend (which the app
+    // needs) builds cross-platform, but the BLE transport crate also carries
+    // two BlueZ (Linux D-Bus) pieces that do not:
+    //   (1) the GATT-peripheral implementation of the `auth bootstrap` flow -
+    //       replaced with a stub that fails with an actionable error;
+    //   (2) the `bluer` crate dependency itself - moved behind a Linux-only
+    //       target gate, because the crate (via libdbus) does not compile on
+    //       other platforms even when no code references it.
+    // Everything the app needs (files, device, auth set-token, ble/usb
+    // transports) is unaffected. The marker checks make a future upstream
+    // change fail loudly instead of silently applying the patches to
+    // different code.
     private const string BluerFile = "crates/plaud-transport-ble/src/bootstrap/bluer_peripheral.rs";
     private const string BluerMarker = "use bluer::";
     private const string StubMarker = "Transcribe stub";
+
+    private const string BleManifest = "crates/plaud-transport-ble/Cargo.toml";
+    private const string BleManifestDependencyLine = "bluer = { workspace = true, optional = true }";
+    private const string BleManifestPatchedMarker = "[target.'cfg(target_os = \"linux\")'.dependencies]";
 
     private const string BluerStub = """
         //! Transcribe stub for the BlueZ GATT peripheral used by the `auth bootstrap` flow.
@@ -223,7 +234,8 @@ public sealed class PlaudToolchain
     private async Task<string> EnsureSourceAsync()
     {
         var sourceDir = Path.Combine(BuildArea, Tools.Plaud.BuildDir);
-        if (Directory.Exists(sourceDir) && IsPatched(Path.Combine(sourceDir, BluerFile)))
+        if (Directory.Exists(sourceDir) && IsPatched(Path.Combine(sourceDir, BluerFile))
+            && IsBluerGated(Path.Combine(sourceDir, BleManifest)))
         {
             return sourceDir;
         }
@@ -255,39 +267,70 @@ public sealed class PlaudToolchain
         Directory.Move(top, sourceDir);
         Provisioner.TryDelete(archive);
         Provisioner.DeleteDirectoryTree(extractDir);
-        ApplyBluerPatch(sourceDir);
+        ApplyWindowsPatches(sourceDir);
         return sourceDir;
     }
 
     /// <summary>
-    /// Replaces the BlueZ peripheral file with the Windows stub. Fails when the
-    /// upstream file no longer matches the expected shape (the patch would then
-    /// hide a real incompatibility).
+    /// Applies the two patches that make the plaude source build on Windows:
+    /// replaces the BlueZ GATT-peripheral file with the stub, and moves the
+    /// <c>bluer</c> dependency in the BLE transport manifest behind a Linux-only
+    /// target gate. Fails when an upstream file no longer matches the expected
+    /// shape (a patch would then hide a real incompatibility). Idempotent.
     /// </summary>
-    public static void ApplyBluerPatch(string sourceDir)
+    public static void ApplyWindowsPatches(string sourceDir)
     {
-        var file = Path.Combine(sourceDir, BluerFile);
-        if (!File.Exists(file))
+        var bluerFile = Path.Combine(sourceDir, BluerFile);
+        if (!File.Exists(bluerFile))
         {
             throw new ProvisionException(
                 "the plaude source layout changed (crates/plaud-transport-ble/src/bootstrap/bluer_peripheral.rs is missing); the Windows patch does not apply");
         }
 
-        if (!IsPatched(file))
+        if (!IsPatched(bluerFile))
         {
-            var original = File.ReadAllText(file);
+            var original = File.ReadAllText(bluerFile);
             if (original.Contains(BluerMarker, StringComparison.Ordinal) is false)
             {
                 throw new ProvisionException(
-                    "the plaude source changed; the Windows bluer patch no longer applies, so the build would be wrong");
+                    "the plaude source changed; the Windows bluer stub no longer applies, so the build would be wrong");
             }
 
-            File.WriteAllText(file, BluerStub);
+            File.WriteAllText(bluerFile, BluerStub);
         }
+
+        var manifest = Path.Combine(sourceDir, BleManifest);
+        if (!File.Exists(manifest))
+        {
+            throw new ProvisionException(
+                "the plaude source layout changed (crates/plaud-transport-ble/Cargo.toml is missing); the Windows patch does not apply");
+        }
+
+        if (IsBluerGated(manifest))
+        {
+            return;
+        }
+
+        var lines = File.ReadAllLines(manifest).ToList();
+        var dependencyIndex = lines.FindIndex(line => line.Trim() == BleManifestDependencyLine);
+        if (dependencyIndex < 0)
+        {
+            throw new ProvisionException(
+                "the plaude source changed; the Windows bluer dependency gate no longer applies, so the build would be wrong");
+        }
+
+        lines.RemoveAt(dependencyIndex);
+        lines.Add(string.Empty);
+        lines.Add(BleManifestPatchedMarker);
+        lines.Add(BleManifestDependencyLine);
+        File.WriteAllLines(manifest, lines);
     }
 
     private static bool IsPatched(string file) =>
         File.Exists(file) && File.ReadAllText(file).Contains(StubMarker, StringComparison.Ordinal);
+
+    private static bool IsBluerGated(string manifest) =>
+        File.Exists(manifest) && File.ReadAllText(manifest).Contains(BleManifestPatchedMarker, StringComparison.Ordinal);
 
     /// <summary>
     /// Builds <c>plaude.exe</c> when the build output is missing and returns its
