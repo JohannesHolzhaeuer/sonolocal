@@ -1,0 +1,28 @@
+<wb:WorkbenchPage
+    x:Class="Transcribe.App.Workbench.LocalPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Transcribe.App.Workbench">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Audio files on this machine" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
+                   Text="Pick the audio files to process (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF). Anything that is not FLAC is converted first; the result is stored next to the other recordings." />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="AddButton" Content="Add audio files ..." Click="OnAdd" />
+            <Button x:Name="RemoveButton" Content="Remove selected" Click="OnRemove" IsEnabled="False" />
+        </StackPanel>
+        <ListBox x:Name="ItemList" Height="240" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="16"
+                                AutomationProperties.Name="{Binding Label}">
+                        <TextBlock Text="{Binding Label}" Width="360" FontFamily="Cascadia Mono" FontSize="13"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="SelectionText" FontSize="13" Opacity="0.75" />
+    </StackPanel>
+</wb:WorkbenchPage>

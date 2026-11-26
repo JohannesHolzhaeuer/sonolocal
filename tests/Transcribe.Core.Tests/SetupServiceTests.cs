@@ -81,6 +81,80 @@ public class SetupServiceTests
         Assert.True(service.IsConfigured());
     }
 
+    // -- workbench readiness ---------------------------------------------------------
+
+    /// <summary>A base dir where the environment is fully configured (whisper + llama + recordings dir).</summary>
+    private static SetupService ConfiguredService(TempDir dir)
+    {
+        var service = new SetupService(dir.Path);
+        var recordingsDir = Path.Combine(dir.Path, "recordings");
+        Directory.CreateDirectory(recordingsDir);
+        PlaudState.SaveRecordingsDir(recordingsDir, dir.Path);
+        var provisioner = new Provisioner(dir.Path);
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "1", "backend": "cpu"}""");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "2", "backend": "cpu"}""");
+        provisioner.RecordEnvironment("cpu",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "1"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "2"),
+        ]);
+        return service;
+    }
+
+    [Fact]
+    public void WorkbenchReady_FalseWhileTheEnvironmentIsIncomplete()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/plaud/plaude.exe");
+        var service = new SetupService(dir.Path);
+        Assert.True(service.PlaudeAvailable());
+        Assert.False(service.IsConfigured());
+        Assert.False(service.WorkbenchReady());
+    }
+
+    [Fact]
+    public void WorkbenchReady_TrueWithTheSelfProvisionedPlaude()
+    {
+        using var dir = new TempDir();
+        var service = ConfiguredService(dir);
+        dir.CreateFile("tools/plaud/plaude.exe");
+
+        var originalPath = Environment.GetEnvironmentVariable("PATH")!;
+        Environment.SetEnvironmentVariable("PATH", ""); // force the provisioned-binary branch
+        try
+        {
+            Assert.True(service.PlaudeAvailable());
+            Assert.True(service.WorkbenchReady());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+        }
+    }
+
+    [Fact]
+    public void PlaudeAvailable_TrueForAPathBinary()
+    {
+        using var dir = new TempDir();
+        var service = ConfiguredService(dir);
+        using var bin = new TempDir("bin");
+        bin.CreateFile("plaude.exe", "\0");
+
+        var originalPath = Environment.GetEnvironmentVariable("PATH")!;
+        Environment.SetEnvironmentVariable("PATH", bin.Path + Path.PathSeparator + originalPath);
+        try
+        {
+            Assert.True(service.PlaudeAvailable());
+            Assert.True(service.WorkbenchReady());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PATH", originalPath);
+        }
+    }
+
     [Fact]
     public async Task EnsureToolsAsync_InstallsBothToolsWithMilestones()
     {

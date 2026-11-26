@@ -1,0 +1,55 @@
+<wb:WorkbenchPage
+    x:Class="Transcribe.App.Workbench.OutputPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Transcribe.App.Workbench">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Output" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock x:Name="SummaryText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
+        <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="10">
+                <TextBlock Text="Models (run locally, one after the other)" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <StackPanel Spacing="2" Width="300">
+                        <TextBlock Text="whisper (transcription)" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="WhisperBox" DisplayMemberPath="Name" SelectionChanged="OnModelChanged" />
+                        <TextBlock x:Name="WhisperEstimate" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Spacing="2" Width="300">
+                        <TextBlock Text="llama (summarization)" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="LlamaBox" DisplayMemberPath="Name" SelectionChanged="OnModelChanged" />
+                        <TextBlock x:Name="LlamaEstimate" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <StackPanel Spacing="2" Width="300">
+                        <TextBlock Text="Recording type (whisper hint, optional)" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" SelectionChanged="OnHintChanged" />
+                    </StackPanel>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Dictionary (words whisper should prefer, comma-separated, optional)" FontSize="12" Opacity="0.7" />
+                        <TextBox x:Name="DictionaryBox" Height="32" FontSize="12" TextChanged="OnHintTextChanged" />
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <StackPanel Spacing="6">
+            <TextBlock Text="Recordings in this run" FontWeight="SemiBold" />
+            <ScrollViewer Height="180" VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="ItemList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,2,0,2"
+                                        AutomationProperties.Name="{Binding Label}">
+                                <TextBlock Text="{Binding Label}" Width="360" FontFamily="Cascadia Mono" FontSize="13"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+        <TextBlock x:Name="DestinationText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" />
+    </StackPanel>
+</wb:WorkbenchPage>

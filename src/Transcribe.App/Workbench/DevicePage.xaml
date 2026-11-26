@@ -1,0 +1,35 @@
+<wb:WorkbenchPage
+    x:Class="Transcribe.App.Workbench.DevicePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Transcribe.App.Workbench">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Plaud Note device" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
+        <StackPanel Orientation="Horizontal" Spacing="16">
+            <StackPanel Spacing="2">
+                <TextBlock Text="Connection" FontSize="12" Opacity="0.7" />
+                <ComboBox x:Name="BackendBox" Width="150" DisplayMemberPath="Name" SelectionChanged="OnBackendChanged" />
+            </StackPanel>
+            <StackPanel Spacing="2">
+                <TextBlock Text="USB mount path (usb only)" FontSize="12" Opacity="0.7" />
+                <TextBox x:Name="MountBox" Width="280" FontFamily="Cascadia Mono" FontSize="12" />
+            </StackPanel>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="ListButton" Content="List recordings" Click="OnList" />
+            <TextBlock x:Name="ListHint" FontSize="12" Opacity="0.6" VerticalAlignment="Center"
+                       Text="Over BLE only recordings that have not been synced by the Plaud app are listed; USB shows everything on the device." />
+        </StackPanel>
+        <ListBox x:Name="ItemList" Height="220" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <TextBlock Text="{Binding Label}" Width="260" FontFamily="Cascadia Mono" FontSize="13" />
+                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+    </StackPanel>
+</wb:WorkbenchPage>

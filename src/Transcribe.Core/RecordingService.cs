@@ -28,8 +28,12 @@ public sealed class RecordingService
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
 
-    /// <summary>Directory the per-recording subdirectories are created in.</summary>
-    public string RecordingsDir { get; }
+    /// <summary>
+    /// Directory the per-recording subdirectories are created in. Settable so
+    /// the UI can point an existing service at the recordings directory the
+    /// setup wizard just saved.
+    /// </summary>
+    public string RecordingsDir { get; set; }
 
     /// <summary>How many threads whisper/llama get (processor count by default).</summary>
     public int Threads { get; }
@@ -72,7 +76,9 @@ public sealed class RecordingService
         _findPlaud = findPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
         _plaude = plaudeCommand ?? Plaud.DefaultPlaudCommand;
         _runner = runner ?? SystemDetector.DefaultRunner;
-        _ensureModel = ensureModel ?? (model => new ModelStore(BaseDir).EnsureAsync(model));
+        // default: the model store reports its downloads through the same
+        // milestone lines the run uses, so a missing model shows up in the log
+        _ensureModel = ensureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone).EnsureAsync(model));
         _findTool = findTool ?? (spec => DefaultFindTool(BaseDir, spec));
         _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
         _findPlaudCloud = findPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
@@ -147,10 +153,78 @@ public sealed class RecordingService
     }
 
     /// <summary>
+    /// One unit of a processing run: a recording plus where its audio comes
+    /// from. <c>"ble"</c>/<c>"usb"</c> pull from the Plaud Note device (the
+    /// source is the connection), <c>"cloud"</c> downloads from the Plaud
+    /// cloud, <c>"local"</c> audio already sits in the recordings directory -
+    /// or, when <c>SourceFile</c> is set, is still on the machine and gets
+    /// imported (converted to FLAC) first.
+    /// </summary>
+    public sealed record WorkItem(string Id, string Source, string? Mount = null, string? SourceFile = null)
+    {
+        /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
+        public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
+    }
+
+    /// <summary>
+    /// Processes the given work items sequentially: fetch the audio (from the
+    /// device or the cloud, when needed), transcribe, summarize. Sequential,
+    /// one recording at a time (BLE is the bottleneck); steps are idempotent,
+    /// a failure stops the run and the remaining items can be selected again.
+    /// Returns the number of recordings processed.
+    /// </summary>
+    public async Task<int> ProcessItemsAsync(
+        IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+    {
+        if (items.Count == 0)
+        {
+            Milestone("nothing to process");
+            return 0;
+        }
+
+        Milestone($"processing {items.Count} recording(s) ...");
+        var done = 0;
+        foreach (var item in items)
+        {
+            var id = item.Id;
+            Milestone($"processing {id} ({DescribeSource(item.Source)}) ...");
+            if (item.Source is "ble" or "usb")
+            {
+                await DownloadAsync(id, item.Source, item.Mount).ConfigureAwait(false);
+            }
+            else if (item.Source == "cloud")
+            {
+                await DownloadCloudAsync(id).ConfigureAwait(false);
+            }
+            else if (item.SourceFile is not null)
+            {
+                // the import owns the id (SanitizeId of the file name); for an
+                // empty stem it differs from the precomputed one
+                var audio = await ImportAsync(item.SourceFile).ConfigureAwait(false);
+                id = Path.GetFileNameWithoutExtension(audio);
+            }
+
+            await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+            await SummarizeAsync(id, llama).ConfigureAwait(false);
+            Milestone($"{id}: done");
+            done++;
+        }
+
+        return done;
+    }
+
+    private static string DescribeSource(string source) => source switch
+    {
+        "ble" => "Plaud Note, BLE",
+        "usb" => "Plaud Note, USB",
+        "cloud" => "Plaud cloud",
+        _ => "this machine",
+    };
+
+    /// <summary>
     /// Downloads, transcribes and summarizes every recording on the device that
-    /// is not in the recordings directory yet. Sequential, one recording at a
-    /// time (BLE is the bottleneck); a failure stops the run, re-running picks
-    /// up where it left off. Returns the number of recordings processed.
+    /// is not in the recordings directory yet. Returns the number of
+    /// recordings processed.
     /// </summary>
     public async Task<int> ProcessAllNewAsync(
         string backend, string? mount, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
@@ -169,19 +243,9 @@ public sealed class RecordingService
             return 0;
         }
 
-        Milestone($"{pending.Count} new recording(s) to process");
-        var done = 0;
-        foreach (var recording in pending)
-        {
-            Milestone($"processing {recording.Id} ({recording.Kind}, {DescribeDuration(recording.DurationSeconds)}) ...");
-            await DownloadAsync(recording.Id, backend, mount).ConfigureAwait(false);
-            await TranscribeAsync(recording.Id, whisper, initialPrompt).ConfigureAwait(false);
-            await SummarizeAsync(recording.Id, llama).ConfigureAwait(false);
-            Milestone($"{recording.Id}: done");
-            done++;
-        }
-
-        return done;
+        return await ProcessItemsAsync(
+            [.. pending.Select(r => new WorkItem(r.Id, backend, mount))],
+            whisper, llama, initialPrompt).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------

@@ -34,6 +34,20 @@ public sealed class SetupService
     public bool EnvironmentReady() => new Provisioner(BaseDir).EnvironmentReady();
 
     /// <summary>
+    /// True when the plaude CLI (the Plaud Note device source) is available:
+    /// self-provisioned under the base directory or on the PATH.
+    /// </summary>
+    public bool PlaudeAvailable() =>
+        PlaudToolchain.FindInstalled(BaseDir) is not null || Plaud.FindPlaud() is not null;
+
+    /// <summary>
+    /// True when the workbench can start without the setup wizard: whisper and
+    /// llama are ready (matching the recorded backend), the recordings
+    /// directory is saved, and the plaude CLI is available.
+    /// </summary>
+    public bool WorkbenchReady() => IsConfigured() && PlaudeAvailable();
+
+    /// <summary>
     /// Ensures both tools are installed (download prebuilt or build source).
     /// Reports milestone lines and current-download byte counts through the
     /// callbacks.

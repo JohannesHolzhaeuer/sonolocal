@@ -1,0 +1,153 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Transcribe.Core;
+
+namespace Transcribe.App.Workbench;
+
+/// <summary>
+/// Step 3: the models (with estimates for the selected recordings) and the
+/// optional whisper hints. The Next button ("Transcribe") starts the run.
+/// </summary>
+public sealed partial class OutputPage : WorkbenchPage
+{
+    private sealed record Choice(ModelInfo Model, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private sealed record OutputRow(string Label, string Detail);
+
+    private WorkbenchContext? _context;
+    private bool _loaded;
+
+    public OutputPage()
+    {
+        InitializeComponent();
+    }
+
+    public override string Title => "Output";
+
+    public override Task LoadAsync(WorkbenchContext context)
+    {
+        _context = context;
+        WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new Choice(m, m.Name)).ToList();
+        LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new Choice(m, m.Name)).ToList();
+        Select(WhisperBox, context.WhisperModel);
+        Select(LlamaBox, context.LlamaModel);
+        RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
+        RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == context.RecordingType)
+            ?? WhisperPrompt.Types[0];
+        DictionaryBox.Text = context.Dictionary ?? "";
+        _loaded = true;
+        ShowItems();
+        ShowEstimates();
+        DestinationText.Text = $"Transcript and summary are written into {context.RecordingsDir} (one subdirectory per recording).";
+        RaiseStateChanged();
+        return Task.CompletedTask;
+    }
+
+    public override bool CanGoForward(WorkbenchContext context) => context.Items.Count > 0;
+
+    // -- models + hints --------------------------------------------------------
+
+    private void OnModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loaded)
+        {
+            return;
+        }
+
+        SaveSettings();
+        ShowEstimates();
+    }
+
+    private void OnHintChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loaded)
+        {
+            SaveSettings();
+        }
+    }
+
+    private void OnHintTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loaded)
+        {
+            SaveSettings();
+        }
+    }
+
+    private void SaveSettings()
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        context.WhisperModel = (WhisperBox.SelectedItem as Choice)?.Model.File ?? context.WhisperModel;
+        context.LlamaModel = (LlamaBox.SelectedItem as Choice)?.Model.File ?? context.LlamaModel;
+        context.RecordingType = (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general";
+        var dictionary = DictionaryBox.Text.Trim();
+        context.Dictionary = dictionary.Length == 0 ? null : dictionary;
+
+        var settings = PlaudState.Load(context.BaseDir)
+            ?? new PlaudSettings(context.RecordingsDir, context.DeviceBackend, context.Mount, null, null);
+        PlaudState.Save(settings with
+        {
+            WhisperModel = context.WhisperModel,
+            LlamaModel = context.LlamaModel,
+            WhisperRecordingType = context.RecordingType,
+            WhisperDictionary = context.Dictionary,
+        }, context.BaseDir);
+    }
+
+    private static void Select(ComboBox box, string? file)
+    {
+        var item = box.Items.OfType<Choice>().FirstOrDefault(i => i.Model.File == file);
+        if (item is not null)
+        {
+            box.SelectedItem = item;
+        }
+    }
+
+    private ModelInfo WhisperModel() =>
+        (WhisperBox.SelectedItem as Choice)?.Model ?? Models.WhisperModels[0];
+
+    private ModelInfo LlamaModel() =>
+        (LlamaBox.SelectedItem as Choice)?.Model ?? Models.LlamaModels[0];
+
+    // -- display ----------------------------------------------------------------
+
+    private void ShowItems()
+    {
+        ItemList.ItemsSource = _context?.Items
+            .Select(i => new OutputRow(i.Label, i.Detail + (i.Imported ? "   ✓ imported" : "")))
+            .ToList();
+    }
+
+    private void ShowEstimates()
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var totalSeconds = context.Items.Count > 0
+            && context.Items.All(i => i.DurationSeconds is { } d && d > 0)
+            ? context.Items.Sum(i => i.DurationSeconds!.Value)
+            : 0;
+
+        SummaryText.Text = totalSeconds > 0
+            ? $"{context.Items.Count} recording(s), {Models.FormatMinutes(totalSeconds / 60.0)} of audio"
+            : $"{context.Items.Count} recording(s)";
+        WhisperEstimate.Text = "estimated: " + Estimate(WhisperModel(), context.Backend, totalSeconds);
+        LlamaEstimate.Text = "estimated: " + Estimate(LlamaModel(), context.Backend, totalSeconds);
+    }
+
+    private static string Estimate(ModelInfo model, string backend, double totalSeconds)
+    {
+        double? minutes = totalSeconds > 0 ? totalSeconds / 60.0 : null;
+        var estimate = Models.EstimateRun(model, minutes, backend) ?? model.Estimate(backend);
+        return minutes is null ? estimate : $"{estimate} for {Models.FormatMinutes(minutes.Value)} of audio";
+    }
+}

@@ -107,27 +107,45 @@ recordings, and the transcription and summarization still run locally.
 
 ## Recordings workbench
 
-After setup the app opens the recordings workbench. Recordings arrive from
-three sources; each lands in its own subdirectory, is transcribed with
-Whisper and summarized with the Llama model — everything local, everything
-next to the audio:
+When everything the app needs is already in place (whisper and llama built
+for the picked backend, a saved recordings directory, and the plaude CLI),
+the start skips the wizard and opens the recordings workbench directly. The
+workbench is a short wizard-like flow — source, recordings, models, run:
 
-* **The Plaud Note device** — list the recordings on the device (over BLE
-  only *unsynced* ones are reported; USB shows the complete list) and
-  download them over BLE or USB with the `plaude` CLI.
-* **Audio files from this machine** — "Import audio files ..." opens a file
-  picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF) and runs the full
-  pipeline on each file: anything that is not already FLAC is converted to
-  FLAC with a self-provisioned [ffmpeg](https://github.com/BtbN/FFmpeg-Builds)
-  (downloaded once, ~90 MB), then the recording is transcribed and
-  summarized — like the other sources.
-* **The Plaud cloud** — "Set up" installs the official Plaud cloud CLI
-  (a pinned Node.js distribution plus
-  [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli)); "Log in"
-  runs the one-time browser OAuth flow (the token is stored with the app,
-  telemetry is disabled); afterwards the cloud recordings can be listed and
-  downloaded — the CLI hands out a 24-hour presigned URL and this app
-  fetches the audio itself.
+1. **Source** — where do the recordings of this run come from: the Plaud
+   Note device, the Plaud cloud, or audio files on this machine.
+2. **The source step** — for the *device*: the connection (BLE or USB) and
+   the recordings on the device (over BLE only *unsynced* ones are
+   reported; USB shows the complete list), pulled with the `plaude` CLI.
+   For the *cloud*: "Set up" installs the official Plaud cloud CLI (a
+   pinned Node.js distribution plus
+   [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli)); "Log in"
+   runs the one-time browser OAuth flow (the token is stored with the app,
+   telemetry is disabled); afterwards the cloud recordings can be listed
+   and downloaded — the CLI hands out a 24-hour presigned URL and this app
+   fetches the audio itself. For *local files*: "Add audio files ..." opens
+   a file picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF); anything that
+   is not already FLAC is converted to FLAC with a self-provisioned
+   [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
+   before the pipeline runs. On all three pages you select the recordings
+   to process; ones that were already imported are marked and get
+   re-processed.
+3. **Output** — the Whisper and Llama models (the wizard's choice is the
+   default; the full catalog with estimated runtime and RAM is available,
+   and the change is saved for the next run), the estimated run time for
+   the selected recordings, the optional whisper hints (see below), the
+   recordings of this run, and the target directory. "Transcribe" starts
+   the run.
+4. **Processing** — the live run: a progress bar (the transcription reports
+   its real percentage, the steps that cannot measure themselves run
+   indeterminate), a timestamped milestone log (a model that is missing is
+   downloaded right there, with its own log line), and an "Open recordings
+   folder" button. When everything is done — or after an error — "Start
+   again" goes back to the source selection for the next run.
+
+Recordings from all three sources land in their own subdirectory and are
+transcribed with Whisper and summarized with the Llama model — everything
+local, everything next to the audio:
 
 ```
 <recordingsDir>/
@@ -142,22 +160,22 @@ next to the audio:
 │   └── summary.md
 ```
 
-The workbench also offers two optional whisper hints (per machine, saved in
-`plaud.json`): a **recording type** (doctor appointment, team meeting, ...)
-that tells Whisper what kind of talk it is hearing, and a **dictionary**
+The Output step also offers two optional whisper hints (per machine, saved
+in `plaud.json`): a **recording type** (doctor appointment, team meeting,
+...) that tells Whisper what kind of talk it is hearing, and a **dictionary**
 (comma-separated words or phrases, e.g. names or technical terms) that
 Whisper is nudged to prefer. Both are combined into Whisper's
 `--prompt` initial state; with neither set, Whisper runs exactly as before.
 
 Every step is idempotent — a step is skipped when its output file already
-exists — so "process all new" can be re-run after an interruption and picks
-up where it left off. BLE is slow (~500 B/s: an hour of audio needs roughly
-an hour); USB finishes in seconds.
+exists — so an interrupted run can be started again and picks up where it
+left off. BLE is slow (~500 B/s: an hour of audio needs roughly an hour);
+USB finishes in seconds.
 
-While a step runs, the log pane shows a progress bar: the transcription
-reports its real percentage (whisper's `--print-progress` lines), and the
-steps that cannot measure themselves (downloads, the ffmpeg conversion, the
-summarization) run with an indeterminate bar.
+While the workbench runs, "Check environment" (top right) stays available
+at any time: it shows the state of whisper, llama, the plaude CLI and the
+recordings directory, and can set up whatever is missing — or re-run the
+full setup wizard.
 
 ## Status
 

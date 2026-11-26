@@ -43,6 +43,36 @@ public class ModelsTests
         Assert.Equal("CPU: ≈ 20 tok/s", model.Estimate("metal"));
     }
 
+    [Theory]
+    [InlineData("whisper", "ggml-large-v3.bin", "cpu", 60.0, "≈ 24 min")]    // 60/10 * 4 min
+    [InlineData("whisper", "ggml-large-v3.bin", "vulkan", 60.0, "≈ 2 min")]  // 60/10 * 0.25 min
+    [InlineData("whisper", "ggml-large-v3.bin", "vulkan", 10.0, "≈ 15 s")]   // under a minute -> seconds
+    [InlineData("llama", "Qwen3-14B-Q4_K_M.gguf", "cpu", 60.0, "≈ 37 min")]  // (60*160+500) / 4.5 tok/s
+    [InlineData("llama", "Qwen3-14B-Q4_K_M.gguf", "cuda", 60.0, "≈ 4 min")]  // same at 40 tok/s
+    public void EstimateRun_ScalesWithTheAudioLength(string family, string file, string backend, double minutes, string expected)
+    {
+        Assert.Equal(expected, Models.EstimateRun(Models.Resolve(family, file), minutes, backend));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0.0)]
+    [InlineData(-5.0)]
+    public void EstimateRun_WithoutAKnownLengthIsNull(double? minutes)
+    {
+        Assert.Null(Models.EstimateRun(Models.Resolve("whisper", "ggml-large-v3.bin"), minutes, "cpu"));
+    }
+
+    [Theory]
+    [InlineData(0.001, "1 s")]
+    [InlineData(0.5, "30 s")]
+    [InlineData(8.4, "8 min")]
+    [InlineData(62.0, "1 h 2 min")]
+    public void FormatMinutes_HumanReadable(double minutes, string expected)
+    {
+        Assert.Equal(expected, Models.FormatMinutes(minutes));
+    }
+
     // The models run sequentially, so each only has to fit in the RAM on its
     // own (largest fitting model wins, 8 GiB headroom): a "32 GiB" machine
     // (which reports ~31.3 GiB to the OS) already gets whisper large-v3.

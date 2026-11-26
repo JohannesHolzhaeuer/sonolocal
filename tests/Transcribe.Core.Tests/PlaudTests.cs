@@ -305,6 +305,19 @@ public class PlaudTests
     }
 
     [Fact]
+    public void IsImported_RequiresTranscriptAndSummary()
+    {
+        using var dir = new TempDir();
+        Assert.False(Plaud.IsImported(dir.Path, "1730000000"));
+        dir.CreateFile("1730000000/1730000000.wav");
+        Assert.False(Plaud.IsImported(dir.Path, "1730000000")); // audio alone is not imported
+        dir.CreateFile("1730000000/transcript.txt");
+        Assert.False(Plaud.IsImported(dir.Path, "1730000000")); // transcript alone is not imported
+        dir.CreateFile("1730000000/summary.md");
+        Assert.True(Plaud.IsImported(dir.Path, "1730000000"));
+    }
+
+    [Fact]
     public void Layout_HelpersPointNextToTheAudio()
     {
         using var dir = new TempDir();
