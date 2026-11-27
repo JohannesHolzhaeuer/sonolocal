@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.11.0...v0.11.1) (2026-11-27)
+
+
+### Bug Fixes
+
+* derive the per-line timing from whisper's JSON output ([#51](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/51)) ([d7f7dad](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d7f7dad9ff2c392f7120035de9a3d9463099b33b))
+
 ## [0.11.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.2...v0.11.0) (2026-11-27)
 
 
