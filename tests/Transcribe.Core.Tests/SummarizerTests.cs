@@ -37,7 +37,9 @@ public class SummarizerTests
             {
                 "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
                 "--no-display-prompt", "--no-warmup",
-                "-c", "32768", "-n", "1024", "--temp", "0.3", "-t", "8",
+                "-c", "32768", "-n", "1024",
+                "-ctk", "q8_0", "-ctv", "q8_0",
+                "--temp", "0.3", "-t", "8",
             },
             command);
     }
