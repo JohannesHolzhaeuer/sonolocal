@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.12.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.11.1...v0.12.0) (2026-11-27)
+
+
+### Features
+
+* let the user pick the recording language ([#53](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/53)) ([0e2f71f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/0e2f71fd28234a96cb4784b9536cec6e7134ffca))
+
+
+### Bug Fixes
+
+* collapse repetition loops in the TSV derivation ([#55](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/55)) ([583aa5b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/583aa5b84338a70173a27256b97b68a3824239da))
+
 ## [0.11.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.11.0...v0.11.1) (2026-11-27)
 
 
