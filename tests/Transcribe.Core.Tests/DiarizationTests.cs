@@ -1,0 +1,317 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class DiarizationTests
+{
+    // -- command / environment / paths -------------------------------------------
+
+    [Fact]
+    public void BuildCommand_IsPlainDriverInvocation()
+    {
+        var command = Diarization.BuildCommand("python", "diarize.py", "a.flac", "out/speakers.rttm");
+        Assert.Equal(["python", "diarize.py", "a.flac", "out/speakers.rttm"], command);
+    }
+
+    [Fact]
+    public void BuildCommand_NeverCarriesTheToken()
+    {
+        // the token only travels through the environment, so a process list
+        // (or a crash dump) never exposes it
+        var command = Diarization.BuildCommand("python", "diarize.py", "a.flac", "out.rttm");
+        Assert.DoesNotContain("hf_secret", command);
+    }
+
+    [Fact]
+    public void Environment_CarriesTokenCacheDirAndDisabledTelemetry()
+    {
+        var env = Diarization.Environment("D:\\base", "hf_secret");
+        Assert.Equal("hf_secret", env["HF_TOKEN"]);
+        Assert.Equal("D:\\base\\tools\\pyannote\\hf-cache", env["HF_HOME"]);
+        Assert.Equal("0", env["PYANNOTE_METRICS_ENABLED"]);
+    }
+
+    [Fact]
+    public void RtFileFor_LivesNextToTheAudio()
+    {
+        Assert.Equal(
+            "D:\\recordings\\rec1\\speakers.rttm",
+            Diarization.RtFileFor("D:\\recordings", "rec1"));
+    }
+
+    [Fact]
+    public void DriverScript_UsesThePinnedModelAndTheEnvironmentToken()
+    {
+        Assert.Contains(Diarization.ModelId, Diarization.DriverScript);
+        Assert.Contains("os.environ[\"HF_TOKEN\"]", Diarization.DriverScript);
+        Assert.Contains("write_rttm", Diarization.DriverScript);
+    }
+
+    // -- RTTM parsing ---------------------------------------------------------------
+
+    [Fact]
+    public void ParseRttm_ParsesSegments()
+    {
+        var text =
+            "SPEAKER file 1 0.000 5.500 0.0 0.0 <NA> <NA>\n" +
+            "SPEAKER file 1 6.000 2.000 0.0 0.0 <NA> <NA>\n";
+        var segments = Diarization.ParseRttm(text);
+        Assert.Equal(2, segments.Count);
+        Assert.Equal(new SpeakerSegment("SPEAKER", 0, 5.5), segments[0]);
+        Assert.Equal(new SpeakerSegment("SPEAKER", 6, 8), segments[1]);
+    }
+
+    [Fact]
+    public void ParseRttm_SkipsCommentsBlankAndMalformedLines()
+    {
+        var text =
+            "# a comment\n" +
+            "\n" +
+            "SPEAKER_00 file 1 0.000 1.000 0.0 0.0 <NA> <NA>\n" +
+            "too few fields 1\n" +
+            "SPEAKER_00 file 1 not-a-number 1.000 0.0 0.0 <NA> <NA>\n" +
+            "SPEAKER_00 file 1 -1.000 1.000 0.0 0.0 <NA> <NA>\n" +
+            "SPEAKER_00 file 1 2.000 -1.000 0.0 0.0 <NA> <NA>\n" +
+            "SPEAKER_01 file 1 10.000 1.000 0.0 0.0 <NA> <NA>\n";
+        var segments = Diarization.ParseRttm(text);
+        Assert.Equal(2, segments.Count);
+        Assert.Equal("SPEAKER_00", segments[0].Speaker);
+        Assert.Equal("SPEAKER_01", segments[1].Speaker);
+    }
+
+    // -- TSV parsing -----------------------------------------------------------------
+
+    [Fact]
+    public void ParseTsv_ParsesLinesAndIgnoresTheHeader()
+    {
+        var text =
+            "start\tend\tspeaker\ttext\n" +
+            "0.000\t2.500\t\tGuten Tag.\n" +
+            "2.500\t5.000\t\tWie geht's?\n";
+        var lines = Diarization.ParseTsv(text);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal(new TranscriptLine(0, 2.5, "Guten Tag."), lines[0]);
+        Assert.Equal(new TranscriptLine(2.5, 5, "Wie geht's?"), lines[1]);
+    }
+
+    [Fact]
+    public void ParseTsv_KeepsTabsInsideTheText()
+    {
+        var text = "0.000\t2.000\t\ta\tb\tc\n";
+        var lines = Diarization.ParseTsv(text);
+        Assert.Equal("a\tb\tc", lines[0].Text);
+    }
+
+    [Fact]
+    public void ParseTsv_KeepsEmptyLinesAndSkipsMalformedOnes()
+    {
+        var text =
+            "start\tend\tspeaker\ttext\n" +
+            "0.000\t1.000\t\t\n" +
+            "oops\t2.000\t\tx\n" +
+            "5.000\t3.000\t\tend before start\n" +
+            "-1.000\t3.000\t\tnegative\n" +
+            "3.000\t4.000\t\tok\n";
+        var lines = Diarization.ParseTsv(text);
+        Assert.Equal(2, lines.Count);
+        Assert.Equal("", lines[0].Text);
+        Assert.Equal("ok", lines[1].Text);
+    }
+
+    // -- labels / ordering -------------------------------------------------------------
+
+    [Theory]
+    [InlineData("SPEAKER_00", "Speaker 1")]
+    [InlineData("SPEAKER_01", "Speaker 2")]
+    [InlineData("SPEAKER_10", "Speaker 11")]
+    [InlineData("speaker_2", "Speaker 3")]
+    public void LabelFor_MapsNumericIdsToChronologicalNumbers(string id, string label)
+    {
+        Assert.Equal(label, Diarization.LabelFor(id));
+    }
+
+    [Theory]
+    [InlineData("SPEAKER_")]
+    [InlineData("Alice")]
+    [InlineData("SPEAKER_x")]
+    [InlineData("SPEAKER_-1")] // negative suffixes are not chronological numbers
+    public void LabelFor_KeepsNonNumericIdsAsIs(string id)
+    {
+        Assert.Equal(id, Diarization.LabelFor(id));
+    }
+
+    [Fact]
+    public void OrderedSpeakers_SortsNumericallyNotLexicographically()
+    {
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_10", 0, 1),
+            new SpeakerSegment("SPEAKER_02", 0, 1),
+            new SpeakerSegment("SPEAKER_00", 0, 1),
+            new SpeakerSegment("SPEAKER_02", 1, 2),
+        ];
+        Assert.Equal(["SPEAKER_00", "SPEAKER_02", "SPEAKER_10"], Diarization.OrderedSpeakers(segments));
+    }
+
+    [Fact]
+    public void OrderedSpeakers_PutsNonSpeakerIdsAfterTheNumberedOnes()
+    {
+        // ids without a numeric suffix (3.x-style labels, custom names) sort
+        // after all SPEAKER_nn ids, by their name
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("Alice", 0, 1),
+            new SpeakerSegment("SPEAKER_00", 0, 1),
+            new SpeakerSegment("SPEAKER_x", 0, 1),
+        ];
+        Assert.Equal(["SPEAKER_00", "Alice", "SPEAKER_x"], Diarization.OrderedSpeakers(segments));
+    }
+
+    // -- line attribution -----------------------------------------------------------------
+
+    [Fact]
+    public void AttributeLines_PicksTheSpeakerWithTheMostOverlap()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 3, "Guten Tag."),
+            new TranscriptLine(3, 6, "Wie geht es Ihnen?"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 4),
+            new SpeakerSegment("SPEAKER_01", 3, 6),
+        ];
+        Assert.Equal(["Speaker 1: Guten Tag.", "Speaker 2: Wie geht es Ihnen?"], Diarization.AttributeLines(lines, segments));
+    }
+
+    [Fact]
+    public void AttributeLines_TieGoesToLowerSpeakerNumber()
+    {
+        TranscriptLine[] lines = [new TranscriptLine(0, 10, "hallo")];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_01", 0, 5),
+            new SpeakerSegment("SPEAKER_00", 5, 10),
+        ];
+        Assert.Equal(["Speaker 1: hallo"], Diarization.AttributeLines(lines, segments));
+    }
+
+    [Fact]
+    public void AttributeLines_NoOverlapInheritsThePreviousSpeaker()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "erstes"),
+            new TranscriptLine(5, 7, "zweites"),
+            new TranscriptLine(20, 22, "drittes"),
+        ];
+        SpeakerSegment[] segments = [new SpeakerSegment("SPEAKER_00", 0, 10)];
+        Assert.Equal(
+            ["Speaker 1: erstes", "Speaker 1: zweites", "Speaker 1: drittes"],
+            Diarization.AttributeLines(lines, segments));
+    }
+
+    [Fact]
+    public void AttributeLines_FirstLineWithoutOverlapGetsTheFirstSpeaker()
+    {
+        TranscriptLine[] lines = [new TranscriptLine(50, 52, "später")];
+        SpeakerSegment[] segments = [new SpeakerSegment("SPEAKER_00", 0, 1)];
+        Assert.Equal(["Speaker 1: später"], Diarization.AttributeLines(lines, segments));
+    }
+
+    [Fact]
+    public void AttributeLines_KeepsEmptyLinesEmpty()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "a"),
+            new TranscriptLine(2, 4, ""),
+            new TranscriptLine(4, 6, "b"),
+        ];
+        SpeakerSegment[] segments = [new SpeakerSegment("SPEAKER_00", 0, 6)];
+        Assert.Equal(["Speaker 1: a", "", "Speaker 1: b"], Diarization.AttributeLines(lines, segments));
+    }
+
+    [Fact]
+    public void AttributeLines_NoSegmentsLeavesTheTextUnlabeled()
+    {
+        TranscriptLine[] lines = [new TranscriptLine(0, 2, "a"), new TranscriptLine(2, 4, "b")];
+        Assert.Equal(["a", "b"], Diarization.AttributeLines(lines, []));
+    }
+
+    // -- loop collapsing over parsed lines ----------------------------------------------
+
+    [Fact]
+    public void CollapseLoopLines_CollapsesLongRunsKeepsShortOnes()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 1, "A"),
+            new TranscriptLine(1, 2, "B"),
+            new TranscriptLine(2, 3, "b"),
+            new TranscriptLine(3, 4, "B "),
+            new TranscriptLine(4, 5, "C"),
+            new TranscriptLine(5, 6, "x"),
+            new TranscriptLine(6, 7, "C"),
+            new TranscriptLine(7, 8, "C"),
+            new TranscriptLine(8, 9, "C"),
+        ];
+        var collapsed = Diarization.CollapseLoopLines(lines);
+        Assert.Equal(["A", "B", "C", "x", "C"], collapsed.Select(l => l.Text).ToArray());
+        // the kept line is the first of the run (its times are kept)
+        Assert.Equal(1.0, collapsed[1].Start);
+        Assert.Equal(4.0, collapsed[2].Start);
+    }
+
+    [Fact]
+    public void CollapseLoopLines_KeepsDistinctAndShortRepeats()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 1, "Genau."),
+            new TranscriptLine(1, 2, "Genau."),
+            new TranscriptLine(2, 3, "Weiter."),
+        ];
+        var collapsed = Diarization.CollapseLoopLines(lines);
+        Assert.Equal(3, collapsed.Count);
+    }
+
+    // -- end to end -----------------------------------------------------------------------
+
+    [Fact]
+    public void AttributeTranscript_LabelsEveryLine()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "Guten Tag."),
+            new TranscriptLine(2, 4, ""),
+            new TranscriptLine(4, 6, "Sagen Sie das noch einmal?"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 2),
+            new SpeakerSegment("SPEAKER_01", 4, 6),
+        ];
+        var text = Diarization.AttributeTranscript(lines, segments);
+        Assert.Equal("Speaker 1: Guten Tag.\n\nSpeaker 2: Sagen Sie das noch einmal?\n", text);
+    }
+
+    [Fact]
+    public void AttributeTranscript_CollapsesLoopsBeforeLabeling()
+    {
+        var loopText = "Also er hat ein Jahr lang wieder drei gehabt.";
+        var lines = new List<TranscriptLine> { new(0, 1, "Anfang.") };
+        for (var i = 1; i <= 500; i++)
+        {
+            lines.Add(new TranscriptLine(i, i + 1, loopText));
+        }
+
+        lines.Add(new TranscriptLine(501, 502, "Ende."));
+        SpeakerSegment[] segments = [new SpeakerSegment("SPEAKER_00", 0, 600)];
+        var text = Diarization.AttributeTranscript(lines, segments);
+        Assert.Equal(
+            "Speaker 1: Anfang.\nSpeaker 1: " + loopText + "\nSpeaker 1: Ende.\n",
+            text);
+    }
+}

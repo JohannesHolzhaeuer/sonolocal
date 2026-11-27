@@ -17,6 +17,7 @@
         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
             <Button x:Name="SetupToolsButton" Content="Set up missing tools" Click="OnSetupTools" IsEnabled="False" />
             <Button x:Name="SetupPlaudeButton" Content="Set up plaude CLI" Click="OnSetupPlaude" IsEnabled="False" />
+            <Button x:Name="SetupPyannoteButton" Content="Set up speaker attribution" Click="OnSetupPyannote" IsEnabled="False" />
             <Button Content="Run setup wizard" Click="OnWizard" />
         </StackPanel>
     </StackPanel>

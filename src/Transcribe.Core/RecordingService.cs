@@ -24,6 +24,8 @@ public sealed class RecordingService
     private readonly PlaudCloud.CloudCommand _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
     private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
+    private readonly Func<(string Python, string Script)?> _findPyannote;
+    private readonly Func<Task<ToolStatus>> _ensurePyannote;
     private readonly ProcessRunner.StreamingRunner? _lineStreaming;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
@@ -75,6 +77,8 @@ public sealed class RecordingService
         PlaudCloud.CloudCommand? cloudCommand = null,
         Func<string?>? findFfmpeg = null,
         Func<Task<ToolStatus>>? ensureFfmpeg = null,
+        Func<(string Python, string Script)?>? findPyannote = null,
+        Func<Task<ToolStatus>>? ensurePyannote = null,
         Action<double?>? progress = null,
         Transcriber.StreamingRunner? streaming = null,
         Action<string>? logLine = null,
@@ -100,6 +104,8 @@ public sealed class RecordingService
         _cloudCommand = cloudCommand ?? PlaudCloud.DefaultCloudCommand;
         _findFfmpeg = findFfmpeg ?? DefaultFindFfmpeg;
         _ensureFfmpeg = ensureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
+        _findPyannote = findPyannote ?? (() => PyannoteToolchain.FindInstalled(BaseDir));
+        _ensurePyannote = ensurePyannote ?? (() => new PyannoteToolchain(BaseDir, milestone: Milestone).EnsureAsync());
     }
 
     /// <summary>The plaude binary (self-provisioned first, then PATH), or <see langword="null"/>.</summary>
@@ -185,6 +191,108 @@ public sealed class RecordingService
     }
 
     /// <summary>
+    /// Attributes the speakers of one transcribed recording (the optional
+    /// step): runs the pyannote pipeline (self-provisioned on demand, the
+    /// Hugging Face token is required) and labels every transcript line with
+    /// the speaker who talked then - inline, "Speaker 1: ...". Idempotent: the
+    /// raw diarization (<c>speakers.rttm</c>) is computed once and the
+    /// re-labeling is cheap; a transcript that predates the TSV output (no
+    /// per-line times) is re-transcribed first. Returns the transcript path.
+    /// </summary>
+    public async Task<string> AttributeSpeakersAsync(
+        string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null)
+    {
+        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        if (!File.Exists(transcript))
+        {
+            throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
+        }
+
+        if (string.IsNullOrWhiteSpace(hfToken))
+        {
+            throw new ProcessingException(
+                "no Hugging Face token for the speaker attribution",
+                "set it in the workbench (speaker attribution - set up) or in the setup wizard");
+        }
+
+        var audio = Plaud.FindAudio(RecordingsDir, id);
+        if (audio is null)
+        {
+            throw new ProcessingException($"no audio for {id}", "download the recording first");
+        }
+
+        var baseName = Path.ChangeExtension(transcript, null);
+        var tsv = baseName + ".tsv";
+        if (!File.Exists(tsv))
+        {
+            // transcripts from before the TSV output lack the per-line times:
+            // re-run whisper (regenerates both the txt and the tsv)
+            Milestone($"{id}: the transcript predates the timing output - re-transcribing ...");
+            var whisperBin = _findTool(Tools.Whisper);
+            var modelPath = await _ensureModel(whisper).ConfigureAwait(false);
+            Action<string>? onLogLine = LogLine is not null ? line => LogTool("whisper", line) : null;
+            await Task.Run(
+                () => Transcriber.Transcribe(
+                    whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
+                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming))
+                .ConfigureAwait(false);
+        }
+
+        var rttm = Diarization.RtFileFor(RecordingsDir, id);
+        if (File.Exists(rttm) && new FileInfo(rttm).Length > 0)
+        {
+            Milestone($"{id}: diarization already present - relabeling the transcript ...");
+        }
+        else
+        {
+            Progress?.Invoke(null); // pyannote has no usable progress; indeterminate
+            var (python, script) = await RequirePyannoteAsync().ConfigureAwait(false);
+            Milestone($"{id}: attributing speakers ... on a CPU this can take a while");
+            (int rc, string output) = await Task.Run(
+                () => _runner(
+                    Diarization.BuildCommand(python, script, audio, rttm),
+                    Diarization.Environment(BaseDir, hfToken),
+                    Diarization.TimeoutMs)).ConfigureAwait(false);
+            if (rc != 0 || !File.Exists(rttm))
+            {
+                throw new ProcessingException(
+                    $"speaker attribution failed (exit code {rc}): {Transcriber.Tail(output)}",
+                    "check the Hugging Face token and accept the terms at hf.co/pyannote/speaker-diarization-community-1, then try again");
+            }
+        }
+
+        var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
+        var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
+        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments));
+        Milestone($"{id}: speakers attributed");
+        return transcript;
+    }
+
+    /// <summary>
+    /// The installed pyannote <c>(venv python, driver script)</c> pair,
+    /// self-provisioning it (Python + virtual environment, on the order of a
+    /// gigabyte) when it is missing.
+    /// </summary>
+    private async Task<(string Python, string Script)> RequirePyannoteAsync()
+    {
+        var installed = _findPyannote();
+        if (installed is not null)
+        {
+            return installed.Value;
+        }
+
+        Milestone("pyannote is not installed yet - setting it up (Python + pyannote, ~600 MB; this can take a while) ...");
+        await Task.Run(() => _ensurePyannote()).ConfigureAwait(false);
+        installed = _findPyannote();
+        if (installed is null)
+        {
+            throw new ProcessingException("pyannote could not be installed", "check the log above, then try again");
+        }
+
+        return installed.Value;
+    }
+
+    /// <summary>
     /// One unit of a processing run: a recording plus where its audio comes
     /// from. <c>"ble"</c>/<c>"usb"</c> pull from the Plaud Note device (the
     /// source is the connection), <c>"cloud"</c> downloads from the Plaud
@@ -200,13 +308,15 @@ public sealed class RecordingService
 
     /// <summary>
     /// Processes the given work items sequentially: fetch the audio (from the
-    /// device or the cloud, when needed), transcribe, summarize. Sequential,
-    /// one recording at a time (BLE is the bottleneck); steps are idempotent,
-    /// a failure stops the run and the remaining items can be selected again.
-    /// Returns the number of recordings processed.
+    /// device or the cloud, when needed), transcribe, attribute the speakers
+    /// (when enabled), summarize. Sequential, one recording at a time (BLE is
+    /// the bottleneck); steps are idempotent, a failure stops the run and the
+    /// remaining items can be selected again. Returns the number of
+    /// recordings processed.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
-        IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+        IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
     {
         if (items.Count == 0)
         {
@@ -237,6 +347,11 @@ public sealed class RecordingService
             }
 
             await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+            if (attributeSpeakers)
+            {
+                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+            }
+
             await SummarizeAsync(id, llama).ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
@@ -259,7 +374,8 @@ public sealed class RecordingService
     /// recordings processed.
     /// </summary>
     public async Task<int> ProcessAllNewAsync(
-        string backend, string? mount, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+        string backend, string? mount, ModelInfo whisper, ModelInfo llama,
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
     {
         var plaude = RequirePlaud();
         Milestone("listing recordings on the device ...");
@@ -277,7 +393,7 @@ public sealed class RecordingService
 
         return await ProcessItemsAsync(
             [.. pending.Select(r => new WorkItem(r.Id, backend, mount))],
-            whisper, llama, initialPrompt).ConfigureAwait(false);
+            whisper, llama, initialPrompt, attributeSpeakers, hfToken).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------
@@ -342,14 +458,22 @@ public sealed class RecordingService
     }
 
     /// <summary>
-    /// Downloads, transcribes and summarizes one cloud recording (the full
-    /// pipeline, same sequential/idempotent semantics as the device steps).
+    /// Downloads, transcribes, attributes the speakers (when enabled) and
+    /// summarizes one cloud recording (the full pipeline, same
+    /// sequential/idempotent semantics as the device steps).
     /// </summary>
-    public async Task ProcessCloudAsync(string id, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+    public async Task ProcessCloudAsync(
+        string id, ModelInfo whisper, ModelInfo llama,
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
     {
         Milestone($"processing {id} (Plaud cloud) ...");
         await DownloadCloudAsync(id).ConfigureAwait(false);
         await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+        if (attributeSpeakers)
+        {
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+        }
+
         await SummarizeAsync(id, llama).ConfigureAwait(false);
         Milestone($"{id}: done");
     }
@@ -407,11 +531,17 @@ public sealed class RecordingService
     /// summary are simply produced (or overwritten). Returns the recording id.
     /// </summary>
     public async Task<string> ImportAndProcessAsync(
-        string sourceFile, ModelInfo whisper, ModelInfo llama, string? initialPrompt = null)
+        string sourceFile, ModelInfo whisper, ModelInfo llama,
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
     {
         var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
         await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+        if (attributeSpeakers)
+        {
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+        }
+
         await SummarizeAsync(id, llama).ConfigureAwait(false);
         Milestone($"{id}: done");
         return id;

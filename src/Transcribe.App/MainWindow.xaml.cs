@@ -50,6 +50,7 @@ public sealed partial class MainWindow : Window
             new ToolsPage(),
             new ModelsPage(),
             new RecordingsPage(),
+            new SpeakersPage(),
             new DonePage(),
         ];
         _workbenchPages =
@@ -132,6 +133,8 @@ public sealed partial class MainWindow : Window
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
+        _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
+        _workbenchContext.HfToken = settings?.HfToken;
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";
         _workbenchContext.Mount = settings?.Mount;
         _workbenchContext.RecordingsDir = settings?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;

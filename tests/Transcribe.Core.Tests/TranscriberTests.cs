@@ -9,7 +9,7 @@ public class TranscriberTests
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8);
         Assert.Equal(
-            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript", "-t", "8" },
+            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript", "-t", "8" },
             command);
     }
 
@@ -21,7 +21,7 @@ public class TranscriberTests
         Assert.Equal(
             new[]
             {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript",
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript",
                 "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
             },
             command);
@@ -44,7 +44,7 @@ public class TranscriberTests
         Assert.Equal(
             new[]
             {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-of", "out/transcript",
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript",
                 "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
             },
             command);

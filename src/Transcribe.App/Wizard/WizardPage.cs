@@ -21,6 +21,12 @@ public sealed class SetupContext
     /// <summary>Llama model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
     public string? LlamaModel { get; set; }
 
+    /// <summary>The optional speaker attribution (pyannote), picked on the Speakers page.</summary>
+    public bool SpeakerAttribution { get; set; }
+
+    /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
+    public string? HfToken { get; set; }
+
     public IReadOnlyList<ToolStatus> ToolStatuses { get; set; } = [];
 }
 

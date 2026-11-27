@@ -43,7 +43,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy"), dir.Path);
+            "osteochondroma, pain therapy", true, "hf_abc123"), dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
@@ -52,7 +52,23 @@ public class PlaudStateTests
         Assert.Equal("Qwen3-8B-Q4_K_M.gguf", settings.LlamaModel);
         Assert.Equal("doctor", settings.WhisperRecordingType);
         Assert.Equal("osteochondroma, pain therapy", settings.WhisperDictionary);
-        Assert.Equal(3, PlaudState.SchemaVersion);
+        Assert.True(settings.SpeakerAttribution);
+        Assert.Equal("hf_abc123", settings.HfToken);
+        Assert.Equal(4, PlaudState.SchemaVersion);
+    }
+
+    [Fact]
+    public void Load_Schema3FillsSpeakerDefaults()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 3, "recordings_dir": "D:\\recordings", "backend": "usb"}""");
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        Assert.Equal("usb", settings.Backend);
+        Assert.False(settings.SpeakerAttribution);
+        Assert.Null(settings.HfToken);
     }
 
     [Fact]
@@ -85,6 +101,17 @@ public class PlaudStateTests
         Assert.Null(settings.WhisperDictionary);
     }
 
+    [Theory]
+    [InlineData("""{"recordings_dir": "D:\\recordings"}""")] // no schema
+    [InlineData("""{"schema": 99, "recordings_dir": "D:\\recordings"}""")] // unknown schema
+    [InlineData("""["not", "an", "object"]""")] // not an object
+    public void Load_InvalidSchemaStructureReturnsNull(string json)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(Path.Combine(dir.Path, PlaudState.FileName), json);
+        Assert.Null(PlaudState.Load(dir.Path));
+    }
+
     [Fact]
     public void Load_UnknownBackendFallsBackToBle()
     {
@@ -101,13 +128,15 @@ public class PlaudStateTests
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, PlaudState.FileName),
-            """{"schema": 3, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null, "whisper_recording_type": 7, "whisper_dictionary": ["a"]}""");
+            """{"schema": 3, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null, "whisper_recording_type": 7, "whisper_dictionary": ["a"], "speaker_attribution": 42, "hf_token": 7}""");
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Null(settings.Mount);
         Assert.Null(settings.LlamaModel);
         Assert.Null(settings.WhisperRecordingType);
         Assert.Null(settings.WhisperDictionary);
+        Assert.False(settings.SpeakerAttribution);
+        Assert.Null(settings.HfToken);
     }
 
     [Fact]

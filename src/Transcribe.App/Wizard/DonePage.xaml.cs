@@ -27,6 +27,8 @@ public sealed partial class DonePage : WizardPage
                 RecordingsDir = context.RecordingsDir,
                 WhisperModel = context.WhisperModel,
                 LlamaModel = context.LlamaModel,
+                SpeakerAttribution = context.SpeakerAttribution,
+                HfToken = context.HfToken,
             }, context.BaseDir);
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
@@ -47,6 +49,7 @@ public sealed partial class DonePage : WizardPage
             lines.Add($"backend:   {context.Backend}");
             lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
             lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
+            lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
         }
 
