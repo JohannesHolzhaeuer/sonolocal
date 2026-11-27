@@ -65,6 +65,11 @@ public static class ProcessRunner
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true,
+                    // the tools write UTF-8 (llama's banner, whisper's
+                    // transcript, the CLIs' JSON); the ANSI code page would
+                    // mangle every non-ASCII character
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    StandardErrorEncoding = System.Text.Encoding.UTF8,
                 },
             };
             foreach (var argument in command[1..])
