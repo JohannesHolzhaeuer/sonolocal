@@ -9,7 +9,7 @@ public class TranscriberTests
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8);
         Assert.Equal(
-            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript", "-t", "8" },
+            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8" },
             command);
     }
 
@@ -21,7 +21,7 @@ public class TranscriberTests
         Assert.Equal(
             new[]
             {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript",
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
                 "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
             },
             command);
@@ -44,7 +44,7 @@ public class TranscriberTests
         Assert.Equal(
             new[]
             {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-otsv", "-of", "out/transcript",
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
                 "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
             },
             command);
@@ -214,6 +214,60 @@ public class TranscriberTests
         Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
         Assert.Equal("hello", File.ReadAllText(transcript));
         Assert.Contains("transcribing a.wav ...", milestones);
+    }
+
+    [Fact]
+    public void Transcribe_DerivesTheTsvFromTheJsonOutput()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            File.WriteAllText(baseName + ".txt", "Hallo Welt");
+            File.WriteAllText(baseName + ".json",
+                "{\"transcription\":[" +
+                "{\"timestamps\":{\"from\":\"00:00:00,000\",\"to\":\"00:00:02,500\"},\"offsets\":{\"from\":0,\"to\":2500},\"text\":\" Hallo\"}," +
+                "{\"timestamps\":{\"from\":\"00:00:02,500\",\"to\":\"00:00:09,000\"},\"offsets\":{\"from\":2500,\"to\":9000},\"text\":\" Welt\"}" +
+                "]}");
+            return (0, "done");
+        });
+
+        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n0.000\t2.500\t\tHallo\n2.500\t9.000\t\tWelt\n",
+            File.ReadAllText(baseName + ".tsv"));
+    }
+
+    [Fact]
+    public void Transcribe_WithoutJsonOutputWritesNoTsv()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            File.WriteAllText(baseName + ".txt", "hello");
+            return (0, "done");
+        });
+
+        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        Assert.False(File.Exists(baseName + ".tsv"));
+    }
+
+    [Fact]
+    public void Transcribe_WithMalformedJsonWritesNoTsvAndStillSucceeds()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            File.WriteAllText(baseName + ".txt", "hello");
+            File.WriteAllText(baseName + ".json", "{ not json");
+            return (0, "done");
+        });
+
+        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        Assert.Equal("hello", File.ReadAllText(transcript));
+        Assert.False(File.Exists(baseName + ".tsv"));
     }
 
     [Fact]

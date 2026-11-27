@@ -223,10 +223,10 @@ public sealed class RecordingService
 
         var baseName = Path.ChangeExtension(transcript, null);
         var tsv = baseName + ".tsv";
-        if (!File.Exists(tsv))
+        if (!File.Exists(tsv) || Diarization.ParseTsv(File.ReadAllText(tsv)).Count == 0)
         {
-            // transcripts from before the TSV output lack the per-line times:
-            // re-run whisper (regenerates both the txt and the tsv)
+            // transcripts from before the per-line timing lack the times:
+            // re-run whisper (regenerates the txt and the derived tsv)
             Milestone($"{id}: the transcript predates the timing output - re-transcribing ...");
             var whisperBin = _findTool(Tools.Whisper);
             var modelPath = await _ensureModel(whisper).ConfigureAwait(false);

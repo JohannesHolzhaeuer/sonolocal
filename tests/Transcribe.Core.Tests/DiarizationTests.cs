@@ -118,6 +118,72 @@ public class DiarizationTests
         Assert.Equal("ok", lines[1].Text);
     }
 
+    // -- TSV derivation from whisper's JSON output --------------------------------------
+
+    [Fact]
+    public void TsvFromJson_WritesOneRowPerSegment()
+    {
+        // the shape of whisper.cpp's -oj output (offsets in milliseconds)
+        var json =
+            "{\"systeminfo\":\"...\",\"transcription\":[" +
+            "{\"timestamps\":{\"from\":\"00:00:00,000\",\"to\":\"00:00:03,000\"},\"offsets\":{\"from\":0,\"to\":3000},\"text\":\" Ja, sehr ernst.\"}," +
+            "{\"timestamps\":{\"from\":\"00:00:03,000\",\"to\":\"00:01:30,500\"},\"offsets\":{\"from\":3000,\"to\":90500},\"text\":\" Wenn man zu Hause sitzt.\"}" +
+            "]}";
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n0.000\t3.000\t\tJa, sehr ernst.\n3.000\t90.500\t\tWenn man zu Hause sitzt.\n",
+            Diarization.TsvFromJson(json));
+    }
+
+    [Fact]
+    public void TsvFromJson_RoundTripsThroughParseTsv()
+    {
+        var json =
+            "{\"transcription\":[" +
+            "{\"offsets\":{\"from\":0,\"to\":2500},\"text\":\" Hallo\"}," +
+            "{\"offsets\":{\"from\":2500,\"to\":9000},\"text\":\" Welt\"}" +
+            "]}";
+        var lines = Diarization.ParseTsv(Diarization.TsvFromJson(json));
+        Assert.Equal(new[]
+        {
+            new TranscriptLine(0, 2.5, "Hallo"),
+            new TranscriptLine(2.5, 9, "Welt"),
+        }, lines);
+    }
+
+    [Theory]
+    [InlineData("{\"transcription\":[]}", "")]                          // empty array: no rows
+    [InlineData("{}", "")]                                              // missing transcription
+    [InlineData("{\"transcription\":\"nope\"}", "")]                    // not an array
+    [InlineData("{\"transcription\":[\"nope\"]}", "")]                  // entry is not an object
+    [InlineData("{\"transcription\":[{\"text\":\"no offsets\"}]}", "")] // missing offsets
+    [InlineData("{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":\"9\"},\"text\":\"x\"}]}", "")] // non-numeric
+    public void TsvFromJson_SkipsEntriesWithoutNumericOffsets(string json, string expectedRows)
+    {
+        Assert.Equal("start\tend\tspeaker\ttext\n" + expectedRows, Diarization.TsvFromJson(json));
+    }
+
+    [Theory]
+    [InlineData("{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":1000}}]}")]            // missing text
+    [InlineData("{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":1000},\"text\":42}]}")] // non-string text
+    public void TsvFromJson_WritesAnEmptyRowForMissingOrNonStringText(string json)
+    {
+        Assert.Equal("start\tend\tspeaker\ttext\n0.000\t1.000\t\t\n", Diarization.TsvFromJson(json));
+    }
+
+    [Fact]
+    public void TsvFromJson_KeepsTabsInsideTheText()
+    {
+        // tabs arrive JSON-escaped and end up raw in the TSV (ParseTsv re-joins them)
+        var json = "{\"transcription\":[{\"offsets\":{\"from\":0,\"to\":1000},\"text\":\" a\\tb\"}]}";
+        Assert.Equal("start\tend\tspeaker\ttext\n0.000\t1.000\t\ta\tb\n", Diarization.TsvFromJson(json));
+    }
+
+    [Fact]
+    public void TsvFromJson_ThrowsOnMalformedJson()
+    {
+        Assert.ThrowsAny<System.Text.Json.JsonException>(() => Diarization.TsvFromJson("{ not json"));
+    }
+
     // -- labels / ordering -------------------------------------------------------------
 
     [Theory]
