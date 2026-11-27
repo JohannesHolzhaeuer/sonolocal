@@ -81,6 +81,12 @@ public abstract class WorkbenchPage : UserControl
     /// <summary>A milestone line of the step currently running on this page.</summary>
     public virtual void ShowMilestone(string line) { }
 
+    /// <summary>
+    /// A verbose tool output line (ffmpeg, whisper or llama) of the step
+    /// currently running on this page.
+    /// </summary>
+    public virtual void ShowLogLine(string line) { }
+
     /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
     public virtual void ShowProgress(double? percent) { }
 }

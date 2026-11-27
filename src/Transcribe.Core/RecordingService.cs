@@ -24,6 +24,7 @@ public sealed class RecordingService
     private readonly PlaudCloud.CloudCommand _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
     private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
+    private readonly ProcessRunner.StreamingRunner? _lineStreaming;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
@@ -48,7 +49,17 @@ public sealed class RecordingService
     /// </summary>
     public Action<double?>? Progress { get; }
 
+    /// <summary>
+    /// Verbose tool output lines (ffmpeg, whisper, llama) for the UI log,
+    /// prefixed with the tool name. <see langword="null"/> when no one listens.
+    /// </summary>
+    public Action<string>? LogLine { get; }
+
     private readonly Transcriber.StreamingRunner _streaming;
+
+    // Only the callers that created their log line callback (a non-null
+    // LogLine) ever invoke this, so the invocation itself cannot miss.
+    private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
 
     public RecordingService(
         string baseDir,
@@ -65,14 +76,18 @@ public sealed class RecordingService
         Func<string?>? findFfmpeg = null,
         Func<Task<ToolStatus>>? ensureFfmpeg = null,
         Action<double?>? progress = null,
-        Transcriber.StreamingRunner? streaming = null)
+        Transcriber.StreamingRunner? streaming = null,
+        Action<string>? logLine = null,
+        ProcessRunner.StreamingRunner? lineStreaming = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
         Threads = Environment.ProcessorCount;
         Milestone = milestone ?? (_ => { });
         Progress = progress;
+        LogLine = logLine;
         _streaming = streaming ?? Transcriber.DefaultStreamingRunner();
+        _lineStreaming = lineStreaming;
         _findPlaud = findPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
         _plaude = plaudeCommand ?? Plaud.DefaultPlaudCommand;
         _runner = runner ?? SystemDetector.DefaultRunner;
@@ -121,16 +136,25 @@ public sealed class RecordingService
             throw new ProcessingException($"no audio for {id}", "download the recording first");
         }
 
+        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        if (File.Exists(transcript) && new FileInfo(transcript).Length > 0)
+        {
+            Milestone($"{id}: transcript already exists");
+            return transcript;
+        }
+
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
         var whisper = _findTool(Tools.Whisper);
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
-        var baseName = Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null);
+        var baseName = Path.ChangeExtension(transcript, null);
         Action<int>? onProgress = Progress is { } progress
             ? percent => progress((double)percent)
             : null;
         return await Task.Run(
             () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
-                initialPrompt: initialPrompt, onProgress: onProgress, streaming: _streaming))
+                initialPrompt: initialPrompt, onProgress: onProgress,
+                onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
+                streaming: _streaming))
             .ConfigureAwait(false);
     }
 
@@ -143,12 +167,20 @@ public sealed class RecordingService
             throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
         }
 
+        var outPath = Plaud.SummaryPath(RecordingsDir, id);
+        if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
+        {
+            Milestone($"{id}: summary already exists");
+            return outPath;
+        }
+
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         var llama = _findTool(Tools.Llama);
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
-        var outPath = Plaud.SummaryPath(RecordingsDir, id);
         return await Task.Run(
-            () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads))
+            () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
+                onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                streaming: _lineStreaming))
             .ConfigureAwait(false);
     }
 
@@ -358,7 +390,9 @@ public sealed class RecordingService
         {
             var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
             await Task.Run(
-                () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone))
+                () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone,
+                    onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
+                    streaming: _lineStreaming))
                 .ConfigureAwait(false);
         }
 

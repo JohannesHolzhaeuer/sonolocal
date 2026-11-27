@@ -31,13 +31,13 @@ public class SummarizerTests
     [Fact]
     public void BuildCommand_UsesSingleTurnNonInteractiveFlags()
     {
-        var command = Summarizer.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8);
+        var command = Summarizer.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8, 32768);
         Assert.Equal(
             new[]
             {
                 "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
                 "--no-display-prompt", "--no-warmup",
-                "-c", "16384", "-n", "1024", "--temp", "0.3", "-t", "8",
+                "-c", "32768", "-n", "1024", "--temp", "0.3", "-t", "8",
             },
             command);
     }
@@ -49,6 +49,39 @@ public class SummarizerTests
         Assert.Contains("hello world", prompt);
         Assert.EndsWith(Summarizer.Marker + "\n", prompt);
         Assert.Contains("same language as the transcript", prompt);
+    }
+
+    [Fact]
+    public void BuildPrompt_DisablesTheQwen3ThinkingMode()
+    {
+        // the whole output budget must go to the summary, not a chain of thought
+        Assert.StartsWith("/no_think\n", Summarizer.BuildPrompt("hello world"));
+    }
+
+    [Fact]
+    public void ContextSizeFor_FloorsAtTheMinimumForShortPrompts()
+    {
+        Assert.Equal(Summarizer.MinContext, Summarizer.ContextSizeFor("a short prompt"));
+        // exactly the needed size stays put (7680/3 + 1024 + 512 = 4096)
+        Assert.Equal(4096, Summarizer.ContextSizeFor(new string('a', 7680)));
+    }
+
+    [Fact]
+    public void ContextSizeFor_GrowsToTheNextPowerOfTwo()
+    {
+        // 30000/3 + 1536 = 11536 -> 16384
+        Assert.Equal(16384, Summarizer.ContextSizeFor(new string('a', 30000)));
+        // 60000/3 + 1536 = 21536 -> 32768
+        Assert.Equal(32768, Summarizer.ContextSizeFor(new string('a', 60000)));
+    }
+
+    [Fact]
+    public void ContextSizeFor_CapsAtTheMaximum()
+    {
+        Assert.Equal(Summarizer.MaxContext, Summarizer.ContextSizeFor(new string('a', 500000)));
+        // a full-length prompt (MaxTranscriptChars + instructions) fits the maximum
+        var prompt = Summarizer.BuildPrompt(new string('a', Summarizer.MaxTranscriptChars));
+        Assert.Equal(Summarizer.MaxContext, Summarizer.ContextSizeFor(prompt));
     }
 
     [Fact]
@@ -83,6 +116,42 @@ public class SummarizerTests
     }
 
     [Fact]
+    public void ExtractSummary_TruncatedPromptEchoUsesTheTruncationLine()
+    {
+        // long prompts: llama-cli truncates the echoed prompt, so the marker is
+        // missing from the output and the generation follows the truncation line
+        var output = string.Join(
+            "\n",
+            new[]
+            {
+                "banner",
+                "> /no_think",
+                "Write a summary of the transcript below.",
+                "<<TRANSCRIPT",
+                "So, naja, gut. Dann sind wir ... (truncated)",
+                "Overview sentence.",
+                "- a key point",
+                "",
+                "[ Prompt: 297.0 t/s | Generation: 34.2 t/s ]",
+            });
+        Assert.Equal("Overview sentence.\n- a key point", Summarizer.ExtractSummary(output));
+    }
+
+    [Fact]
+    public void ExtractSummary_TruncatedPromptEchoWithoutTimingLine()
+    {
+        var output = "banner\n> prompt ... (truncated)\njust the summary";
+        Assert.Equal("just the summary", Summarizer.ExtractSummary(output));
+    }
+
+    [Fact]
+    public void ExtractSummary_MarkerWinsOverTruncationLine()
+    {
+        var output = "banner\n> prompt ... (truncated)\n" + Summarizer.Marker + "\nthe summary";
+        Assert.Equal("the summary", Summarizer.ExtractSummary(output));
+    }
+
+    [Fact]
     public async Task Summarize_WritesTheExtractedSummary()
     {
         using var dir = new TempDir();
@@ -107,6 +176,62 @@ public class SummarizerTests
         Assert.Contains("summarizing ...", milestones);
         // the scratch prompt file is cleaned up
         Assert.Empty(Directory.GetFiles(promptDir));
+    }
+
+    [Fact]
+    public void Summarize_WithLogLineStreamsBothStreams()
+    {
+        using var dir = new TempDir();
+        var transcriptPath = dir.CreateFile("transcript.txt", "hello world");
+        var outPath = Path.Combine(dir.Path, "summary.md");
+        var promptDir = Path.Combine(dir.Path, "prompts");
+        var logLines = new List<string>();
+        string[]? command = null;
+        var streaming = (ProcessRunner.StreamingRunner)((cmd, timeoutMs, onStdoutLine, onStderrLine) =>
+        {
+            command = cmd;
+            onStdoutLine("generated text line");
+            onStderrLine("llama banner line");
+            return (0, RealisticStdout, "llama banner line");
+        });
+
+        var path = Summarizer.Summarize(
+            "llama", "m.gguf", transcriptPath, outPath, (_, _, _) => (0, ""),
+            _ => { }, 4, promptDir: promptDir,
+            onLogLine: logLines.Add, streaming: streaming);
+
+        Assert.Equal(outPath, path);
+        Assert.Equal("Overview sentence.\n- a key point\n", File.ReadAllText(outPath));
+        Assert.Equal(new[] { "generated text line", "llama banner line" }, logLines);
+        // the context is computed from the prompt (a short one stays at the floor)
+        Assert.Equal(Summarizer.MinContext.ToString(), command![Array.IndexOf(command, "-c") + 1]);
+    }
+
+    [Fact]
+    public void Summarize_WithLogLineSurfacesFailures()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Summarizer.Summarize(
+                "llama", "m.gguf", dir.CreateFile("t.txt", "x"), Path.Combine(dir.Path, "s.md"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
+                onLogLine: _ => { },
+                streaming: (_, _, _, _) => (3, "model error", "")));
+        Assert.Contains("llama failed (exit code 3)", exc.Message);
+        Assert.Contains("model error", exc.Message);
+    }
+
+    [Fact]
+    public void Summarize_WithLogLineUsesTheDefaultStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Summarizer.Summarize(
+                "definitely-not-a-real-binary", "m.gguf", dir.CreateFile("t.txt", "x"),
+                Path.Combine(dir.Path, "s.md"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
+                onLogLine: _ => { }));
+        Assert.Contains("llama failed (exit code 1)", exc.Message);
     }
 
     [Fact]

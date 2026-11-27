@@ -76,7 +76,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context,
 │   │                                #   Source/Device/Cloud/Local/Output/Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (530 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (553 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

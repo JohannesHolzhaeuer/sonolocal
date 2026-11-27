@@ -13,9 +13,37 @@ namespace Transcribe.Core;
 public static class ProcessRunner
 {
     /// <summary>
+    /// A process seam that streams stdout and stderr lines while the process runs;
+    /// returns the exit code and both captured streams.
+    /// </summary>
+    public delegate (int ReturnCode, string Stdout, string Stderr) StreamingRunner(
+        string[] command, int timeoutMs, Action<string>? onStdoutLine, Action<string>? onStderrLine);
+
+    /// <summary>The default streaming seam: the shared process runner, line by line.</summary>
+    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
+    public static StreamingRunner DefaultStreamingRunner(string toolName) => (command, timeoutMs, onStdoutLine, onStderrLine) =>
+    {
+        var (returnCode, stdout, stderr) = Run(command, timeoutMs, null, toolName, onStderrLine, onStdoutLine);
+        return (returnCode, stdout, stderr);
+    };
+
+    /// <summary>
+    /// Runs one command through the streaming seam, forwarding the lines of both
+    /// streams to <paramref name="onLogLine"/> and returning the exit code and
+    /// the combined output (stdout, then stderr).
+    /// </summary>
+    public static (int ReturnCode, string Output) RunLogged(
+        StreamingRunner streaming, string[] command, int timeoutMs, Action<string> onLogLine)
+    {
+        var (returnCode, stdout, stderr) = streaming(command, timeoutMs, onLogLine, onLogLine);
+        return (returnCode, stdout + "\n" + stderr);
+    }
+
+    /// <summary>
     /// Runs one <paramref name="command"/> with a timeout, capturing both streams.
-    /// When <paramref name="onStderrLine"/> is given, stderr is delivered line by
-    /// line while the process runs (whisper's progress lines arrive this way).
+    /// When <paramref name="onStderrLine"/> or <paramref name="onStdoutLine"/> is
+    /// given, that stream is delivered line by line while the process runs
+    /// (whisper's progress lines and the model's generated text arrive this way).
     /// </summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
     public static (int ReturnCode, string Stdout, string Stderr) Run(
@@ -23,7 +51,8 @@ public static class ProcessRunner
         int timeoutMs,
         IDictionary<string, string>? environment = null,
         string toolName = "the process",
-        Action<string>? onStderrLine = null)
+        Action<string>? onStderrLine = null,
+        Action<string>? onStdoutLine = null)
     {
         try
         {
@@ -52,37 +81,51 @@ public static class ProcessRunner
             }
 
             process.Start();
-            // read stderr on a side thread: reading the two streams sequentially can
-            // deadlock once a pipe buffer fills up
-            var wholeStderr = string.Empty;
-            var lineStderr = new System.Text.StringBuilder();
-            var reader = new Thread(() =>
-            {
-                if (onStderrLine is null)
+            // read the streams on side threads: reading them sequentially can
+            // deadlock once a pipe buffer fills up. A stream is captured whole
+            // (byte for byte) or line by line (with the line callback), never
+            // both.
+            Thread Stream(
+                System.IO.StreamReader text, Action<string>? onLine,
+                System.Text.StringBuilder sinkWhole, System.Text.StringBuilder sinkLined) =>
+                new(() =>
                 {
-                    wholeStderr = process.StandardError.ReadToEnd();
-                    return;
-                }
+                    if (onLine is null)
+                    {
+                        sinkWhole.Append(text.ReadToEnd());
+                        return;
+                    }
 
-                while (process.StandardError.ReadLine() is { } line)
+                    while (text.ReadLine() is { } line)
+                    {
+                        onLine(line);
+                        sinkLined.AppendLine(line);
+                    }
+                })
                 {
-                    onStderrLine(line);
-                    lineStderr.AppendLine(line);
-                }
-            })
-            {
-                IsBackground = true, // ends once the process closes its streams
-            };
-            reader.Start();
-            var stdout = process.StandardOutput.ReadToEnd();
-            reader.Join();
+                    IsBackground = true, // ends once the process closes its streams
+                };
+
+            var stdoutWhole = new System.Text.StringBuilder();
+            var stdoutLined = new System.Text.StringBuilder();
+            var stderrWhole = new System.Text.StringBuilder();
+            var stderrLined = new System.Text.StringBuilder();
+            var stdoutReader = Stream(process.StandardOutput, onStdoutLine, stdoutWhole, stdoutLined);
+            var stderrReader = Stream(process.StandardError, onStderrLine, stderrWhole, stderrLined);
+            stdoutReader.Start();
+            stderrReader.Start();
+            stdoutReader.Join();
+            stderrReader.Join();
             if (!process.WaitForExit(timeoutMs))
             {
                 process.Kill(entireProcessTree: true);
                 return (1, "", $"{toolName} timed out");
             }
 
-            return (process.ExitCode, stdout, onStderrLine is null ? wholeStderr : lineStderr.ToString());
+            return (
+                process.ExitCode,
+                onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),
+                onStderrLine is null ? stderrWhole.ToString() : stderrLined.ToString());
         }
         catch (Exception)
         {

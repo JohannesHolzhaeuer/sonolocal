@@ -18,24 +18,34 @@ public static class Ffmpeg
     public static string[] BuildConvertCommand(string ffmpeg, string source, string dest) =>
     [
         ffmpeg,
-        "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-hide_banner", "-loglevel", "info", "-nostdin", "-y", // info: the stream info and the time= progress lines
         "-i", source,
         "-vn", // audio only (a video file yields its audio track)
         "-c:a", "flac",
         dest,
     ];
 
-    /// <summary>Converts <paramref name="source"/> to <paramref name="dest"/> (a <c>.flac</c> file).</summary>
+    /// <summary>
+    /// Converts <paramref name="source"/> to <paramref name="dest"/> (a <c>.flac</c> file).
+    /// When <paramref name="onLogLine"/> is given, the process goes through the
+    /// streaming seam and every line of ffmpeg's output (stream info, progress,
+    /// errors) is delivered to it.
+    /// </summary>
     public static string Convert(
         string ffmpeg,
         string source,
         string dest,
         SystemDetector.Runner runner,
         Action<string> milestone,
-        int timeoutMs = DefaultTimeoutMs)
+        int timeoutMs = DefaultTimeoutMs,
+        Action<string>? onLogLine = null,
+        ProcessRunner.StreamingRunner? streaming = null)
     {
         milestone($"converting {Path.GetFileName(source)} to FLAC ...");
-        var (rc, output) = runner(BuildConvertCommand(ffmpeg, source, dest), null, timeoutMs);
+        var (rc, output) = onLogLine is null
+            ? runner(BuildConvertCommand(ffmpeg, source, dest), null, timeoutMs)
+            : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
+                BuildConvertCommand(ffmpeg, source, dest), timeoutMs, onLogLine);
         if (rc != 0)
         {
             throw new ProcessingException($"ffmpeg failed (exit code {rc}): {Transcriber.Tail(output)}");

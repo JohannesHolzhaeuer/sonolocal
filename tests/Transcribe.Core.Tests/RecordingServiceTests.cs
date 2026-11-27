@@ -161,7 +161,9 @@ public class RecordingServiceTests : IDisposable
             Func<string?>? findPlaud,
             Func<ToolSpec, string>? findTool,
             Action<double?>? progress = null,
-            Transcriber.StreamingRunner? streaming = null)
+            Transcriber.StreamingRunner? streaming = null,
+            Action<string>? logLine = null,
+            ProcessRunner.StreamingRunner? lineStreaming = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -174,12 +176,13 @@ public class RecordingServiceTests : IDisposable
             RecordingsDir = _recordings.Path;
             WhisperModel = Models.WhisperModels[0].File;
             LlamaModel = Models.LlamaModels[0].File;
-            Service = CreateService(findPlaud, findTool, progress, streaming);
+            Service = CreateService(findPlaud, findTool, progress, streaming, logLine, lineStreaming);
         }
 
         private RecordingService CreateService(
             Func<string?>? findPlaud, Func<ToolSpec, string>? findTool,
-            Action<double?>? progress, Transcriber.StreamingRunner? streaming) =>
+            Action<double?>? progress, Transcriber.StreamingRunner? streaming,
+            Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -195,7 +198,9 @@ public class RecordingServiceTests : IDisposable
                 findFfmpeg: () => "C:\\tools\\ffmpeg.exe",
                 ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
                 progress: progress,
-                streaming: streaming);
+                streaming: streaming,
+                logLine: logLine,
+                lineStreaming: lineStreaming);
 
         public RecordingService Service { get; set; }
         public FakePlaude Plaude { get; }
@@ -1095,6 +1100,152 @@ public class RecordingServiceTests : IDisposable
         await s.Service.ImportAsync(source);
 
         Assert.Equal(new List<double?> { null }, seen);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_LogsWhisperLinesWithTheToolPrefix()
+    {
+        var logLines = new List<string>();
+        using var s = new Setup(
+            null, null,
+            streaming: (cmd, _, line) =>
+            {
+                line("read_audio_data: reading audio data ...");
+                line("whisper_print_progress_callback: progress =  42%");
+                var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+                File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
+                return (0, "");
+            },
+            logLine: logLines.Add);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+
+        await s.Service.TranscribeAsync("1730000001", s.Whisper);
+
+        Assert.Collection(
+            logLines,
+            line => Assert.Equal("[whisper] read_audio_data: reading audio data ...", line),
+            line => Assert.Equal("[whisper] whisper_print_progress_callback: progress =  42%", line));
+        Assert.Empty(s.ModelRunner.Commands); // whisper went through the streaming seam
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_LogsLlamaLinesWithTheToolPrefix()
+    {
+        var logLines = new List<string>();
+        using var s = new Setup(
+            null, null,
+            logLine: logLines.Add,
+            lineStreaming: (_, _, onStdoutLine, onStderrLine) =>
+            {
+                onStdoutLine("generated summary line");
+                onStderrLine("llama banner line");
+                return (0, LlamaStdout, "llama banner line");
+            });
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000001"), "TRANSCRIPT");
+
+        var summary = await s.Service.SummarizeAsync("1730000001", s.Llama);
+
+        Assert.Equal(Plaud.SummaryPath(s.RecordingsDir, "1730000001"), summary);
+        Assert.Collection(
+            logLines,
+            line => Assert.Equal("[llama] generated summary line", line),
+            line => Assert.Equal("[llama] llama banner line", line));
+    }
+
+    [Fact]
+    public async Task ImportAsync_LogsFfmpegLinesWithTheToolPrefix()
+    {
+        var logLines = new List<string>();
+        using var s = new Setup(
+            null, null,
+            logLine: logLines.Add,
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            {
+                onStderrLine("Stream #0:0 -> #0:0 (pcm_s16le (native) -> flac (native))");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "", "Stream #0:0 -> #0:0 (pcm_s16le (native) -> flac (native))");
+            });
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        await s.Service.ImportAsync(source);
+
+        Assert.Collection(
+            logLines,
+            line => Assert.Equal("[ffmpeg] Stream #0:0 -> #0:0 (pcm_s16le (native) -> flac (native))", line));
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_SkipsWhenTheTranscriptAlreadyExists()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        var transcript = await s.Service.TranscribeAsync("1730000000", s.Whisper);
+
+        Assert.Equal(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), transcript);
+        Assert.Empty(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: transcript already exists", s.Milestones);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_SkipsWhenTheSummaryAlreadyExists()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), "SUMMARY");
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama);
+
+        Assert.Equal(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), summary);
+        Assert.Empty(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: summary already exists", s.Milestones);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_AnEmptyTranscriptIsNotASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "");
+
+        var transcript = await s.Service.TranscribeAsync("1730000000", s.Whisper);
+
+        Assert.Equal(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), transcript);
+        Assert.Single(s.ModelRunner.Commands); // a leftover of an interrupted run is redone
+        Assert.Equal("TRANSCRIPT", File.ReadAllText(transcript));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_AnEmptySummaryIsNotASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), "");
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama);
+
+        Assert.Equal(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), summary);
+        Assert.Single(s.ModelRunner.Commands);
+        Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(summary));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_SkipsExistingTranscriptAndSummary()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), "SUMMARY");
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        Assert.Empty(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: transcript already exists", s.Milestones);
+        Assert.Contains("1730000000: summary already exists", s.Milestones);
     }
 
     // -- id / url / magic-byte helpers ---------------------------------------------------
