@@ -251,6 +251,65 @@ public class TranscriberTests
     }
 
     [Theory]
+    [InlineData("Erstes.\nZweites.\nDrittes.", "Erstes.\nZweites.\nDrittes.")]
+    [InlineData("", "")]
+    public void DeduplicateRepeatedLines_KeepsNormalText(string text, string expected)
+    {
+        Assert.Equal(expected, Transcriber.DeduplicateRepeatedLines(text));
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_KeepsShortRepeats()
+    {
+        // two identical lines in a row are plausible (backchannels), not a loop
+        Assert.Equal("Genau.\nGenau.\nWeiter.", Transcriber.DeduplicateRepeatedLines("Genau.\nGenau.\nWeiter."));
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_CollapsesLongRepeats()
+    {
+        var loop = string.Join("\n", Enumerable.Repeat("Also er hat ein Jahr lang wieder drei gehabt.", 500));
+        var result = Transcriber.DeduplicateRepeatedLines("Anfang.\n" + loop + "\nEnde.");
+        Assert.Equal("Anfang.\nAlso er hat ein Jahr lang wieder drei gehabt.\nEnde.", result);
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_CollapsesLoopsInTheMiddle()
+    {
+        var result = Transcriber.DeduplicateRepeatedLines(
+            "a\nb\nb\nb\nc\nd\nd\ne\nd\nd\nd\nd\nf");
+        Assert.Equal("a\nb\nc\nd\nd\ne\nd\nf", result);
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_IgnoresCaseAndWhitespace()
+    {
+        Assert.Equal("OK\nWeiter.", Transcriber.DeduplicateRepeatedLines("OK\n ok \nOK\nWeiter."));
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_KeepsCarriageReturns()
+    {
+        var result = Transcriber.DeduplicateRepeatedLines("a\r\nb\r\nb\r\nb\r\nc\r\n");
+        Assert.Equal("a\r\nb\r\nc\r\n", result);
+    }
+
+    [Fact]
+    public void Transcribe_CollapsesRepetitionLoopsInTheTranscript()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "t");
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            File.WriteAllText(baseName + ".txt", "Anfang.\n" + string.Join("\n", Enumerable.Repeat("Loop.", 40)) + "\nEnde.");
+            return (0, "done");
+        });
+
+        var transcript = Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1);
+        Assert.Equal("Anfang.\nLoop.\nEnde.", File.ReadAllText(transcript));
+    }
+
+    [Theory]
     [InlineData("short", "short")]
     [InlineData("", "")]
     public void Tail_KeepsShortOutput(string input, string expected)
