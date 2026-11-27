@@ -147,18 +147,21 @@ public static class Diarization
     /// the times from its <c>offsets</c> (milliseconds), the speaker column
     /// empty (whisper assigns no speakers). The text is left-aligned -
     /// whisper's text writer drops the leading space of each segment. Entries
-    /// without numeric offsets are skipped; malformed JSON throws.
+    /// without numeric offsets are skipped; malformed JSON throws. Repetition
+    /// loops (runs of <see cref="Transcriber.RepeatedLineThreshold"/> or more
+    /// identical lines) are collapsed the same way the transcript text is, so
+    /// a labeled transcript does not resurrect the loop.
     /// </summary>
     public static string TsvFromJson(string json)
     {
         using var doc = System.Text.Json.JsonDocument.Parse(json);
-        var builder = new StringBuilder("start\tend\tspeaker\ttext\n");
         if (doc.RootElement.TryGetProperty("transcription", out var transcription) is false
             || transcription.ValueKind != System.Text.Json.JsonValueKind.Array)
         {
-            return builder.ToString();
+            return "start\tend\tspeaker\ttext\n";
         }
 
+        var rows = new List<(string Start, string End, string Text)>();
         foreach (var entry in transcription.EnumerateArray())
         {
             if (entry.ValueKind != System.Text.Json.JsonValueKind.Object
@@ -176,17 +179,52 @@ public static class Diarization
             var text = entry.TryGetProperty("text", out var textElement) && textElement.ValueKind == System.Text.Json.JsonValueKind.String
                 ? textElement.GetString().TrimStart()
                 : "";
-            builder
-                .Append((from.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture))
-                .Append('\t')
-                .Append((to.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture))
-                .Append("\t\t")
-                .Append(text)
-                .Append('\n');
+            rows.Add((
+                (from.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture),
+                (to.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture),
+                text));
+        }
+
+        // collapse repetition loops (same semantics as the transcript text)
+        var builder = new StringBuilder("start\tend\tspeaker\ttext\n");
+        for (var start = 0; start < rows.Count;)
+        {
+            var end = start + 1;
+            while (end < rows.Count && SameText(rows[end].Text, rows[start].Text))
+            {
+                end++;
+            }
+
+            if (end - start < Transcriber.RepeatedLineThreshold)
+            {
+                for (var i = start; i < end; i++)
+                {
+                    AppendRow(builder, rows[i]);
+                }
+            }
+            else
+            {
+                AppendRow(builder, rows[start]);
+            }
+
+            start = end;
         }
 
         return builder.ToString();
     }
+
+    private static void AppendRow(StringBuilder builder, (string Start, string End, string Text) row) =>
+        builder
+            .Append(row.Start)
+            .Append('\t')
+            .Append(row.End)
+            .Append("\t\t")
+            .Append(row.Text)
+            .Append('\n');
+
+    /// <summary>Whether two transcript lines are the same line (ignoring case and surrounding whitespace).</summary>
+    private static bool SameText(string a, string b) =>
+        string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private const string SpeakerIdMarker = "SPEAKER_";
 
