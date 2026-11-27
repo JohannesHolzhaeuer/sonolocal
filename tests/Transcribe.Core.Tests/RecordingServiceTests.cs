@@ -1356,6 +1356,22 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AttributeSpeakersAsync_RerunsWhisperWhenTheTsvHasNoLines()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), "start\tend\tspeaker\ttext\n"); // header only
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Equal("C:\\tools\\whisper.exe", s.ModelRunner.Commands[0][0]); // the re-transcription
+        Assert.Contains(s.ModelRunner.Commands[1], c => c.EndsWith("diarize.py", StringComparison.Ordinal)); // then the driver
+    }
+
+    [Fact]
     public async Task AttributeSpeakersAsync_AReTranscriptionWithALogLineStreams()
     {
         var logLines = new List<string>();

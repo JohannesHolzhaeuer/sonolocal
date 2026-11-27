@@ -46,7 +46,9 @@ public static class Transcriber
             "-m", model,
             "-f", audio,
             "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
-            "-otxt", "-otsv", "-of", transcriptBase, // the TSV carries the per-line times the speaker attribution needs
+            // the JSON output carries the per-segment times the speaker attribution needs;
+            // it is available in every whisper.cpp build (the TSV flag is not)
+            "-otxt", "-oj", "-of", transcriptBase,
             "-t", threads.ToString(CultureInfo.InvariantCulture),
         };
         if (string.IsNullOrWhiteSpace(initialPrompt) is false)
@@ -203,8 +205,34 @@ public static class Transcriber
             throw new ProcessingException("whisper finished, but produced no transcript");
         }
 
+        WriteTsvFromJson(transcriptBase);
         CollapseRepetitionLoop(transcript);
         return transcript;
+    }
+
+    /// <summary>
+    /// Derives the per-line timing file (<c>&lt;base&gt;.tsv</c>, which the
+    /// speaker attribution merges) from whisper's JSON output
+    /// (<c>&lt;base&gt;.json</c>); nothing happens when whisper wrote no
+    /// usable JSON, in which case the attribution re-transcribes later.
+    /// </summary>
+    private static void WriteTsvFromJson(string transcriptBase)
+    {
+        var jsonPath = transcriptBase + ".json";
+        if (!File.Exists(jsonPath))
+        {
+            return;
+        }
+
+        try
+        {
+            File.WriteAllText(transcriptBase + ".tsv", Diarization.TsvFromJson(File.ReadAllText(jsonPath)));
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // a corrupt JSON must not fail the transcription; without the TSV
+            // the speaker attribution simply re-transcribes
+        }
     }
 
     /// <summary>

@@ -141,6 +141,53 @@ public static class Diarization
         return result;
     }
 
+    /// <summary>
+    /// Derives the per-line timing TSV (the format of <see cref="ParseTsv"/>)
+    /// from whisper's JSON output: one row per entry of <c>transcription</c>,
+    /// the times from its <c>offsets</c> (milliseconds), the speaker column
+    /// empty (whisper assigns no speakers). The text is left-aligned -
+    /// whisper's text writer drops the leading space of each segment. Entries
+    /// without numeric offsets are skipped; malformed JSON throws.
+    /// </summary>
+    public static string TsvFromJson(string json)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var builder = new StringBuilder("start\tend\tspeaker\ttext\n");
+        if (doc.RootElement.TryGetProperty("transcription", out var transcription) is false
+            || transcription.ValueKind != System.Text.Json.JsonValueKind.Array)
+        {
+            return builder.ToString();
+        }
+
+        foreach (var entry in transcription.EnumerateArray())
+        {
+            if (entry.ValueKind != System.Text.Json.JsonValueKind.Object
+                || entry.TryGetProperty("offsets", out var offsets) is false
+                || offsets.ValueKind != System.Text.Json.JsonValueKind.Object
+                || offsets.TryGetProperty("from", out var from) is false
+                || offsets.TryGetProperty("to", out var to) is false
+                || from.ValueKind != System.Text.Json.JsonValueKind.Number
+                || to.ValueKind != System.Text.Json.JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            // GetString() is never null once ValueKind is String
+            var text = entry.TryGetProperty("text", out var textElement) && textElement.ValueKind == System.Text.Json.JsonValueKind.String
+                ? textElement.GetString().TrimStart()
+                : "";
+            builder
+                .Append((from.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture))
+                .Append('\t')
+                .Append((to.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture))
+                .Append("\t\t")
+                .Append(text)
+                .Append('\n');
+        }
+
+        return builder.ToString();
+    }
+
     private const string SpeakerIdMarker = "SPEAKER_";
 
     /// <summary>
