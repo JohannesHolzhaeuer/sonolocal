@@ -16,6 +16,7 @@ public sealed partial class ModelsPage : WizardPage
 
     private SetupContext? _context;
     private Recommendation? _recommendation;
+    private bool _loading;
 
     public ModelsPage()
     {
@@ -32,8 +33,16 @@ public sealed partial class ModelsPage : WizardPage
         }
 
         _context = context;
-        _recommendation = Models.Recommend(context.System, context.Backend);
         var settings = PlaudState.Load(context.BaseDir);
+        context.Language = settings?.Language ?? "auto";
+
+        // the language box goes first: its selection drives the recommendation
+        _loading = true;
+        LanguageBox.ItemsSource = Models.Languages.Select(l => new ComboItem(l.Name, l.Code)).ToList();
+        Select(LanguageBox, context.Language);
+        _loading = false;
+
+        _recommendation = Models.Recommend(context.System, context.Backend, context.Language);
         WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
         LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
 
@@ -50,11 +59,30 @@ public sealed partial class ModelsPage : WizardPage
     private void OnModelChanged(object sender, SelectionChangedEventArgs e)
     {
         // assigning ItemsSource fires the event with an (incomplete) selection: ignore it
-        if (_context is null || WhisperBox.SelectedItem is not ComboItem || LlamaBox.SelectedItem is not ComboItem)
+        if (_loading || _context is null
+            || WhisperBox.SelectedItem is not ComboItem || LlamaBox.SelectedItem is not ComboItem)
         {
             return;
         }
 
+        ApplyToContext();
+        UpdateReasonText();
+    }
+
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || _context is not { } context || context.System is null
+            || LanguageBox.SelectedItem is not ComboItem language)
+        {
+            return;
+        }
+
+        // changing the language can change the llama recommendation
+        // (non-English recordings skip the English-centric models); reapply
+        // it - the user can override afterwards
+        context.Language = language.Value;
+        _recommendation = Models.Recommend(context.System, context.Backend, language.Value);
+        Select(LlamaBox, _recommendation.Llama.File);
         ApplyToContext();
         UpdateReasonText();
     }

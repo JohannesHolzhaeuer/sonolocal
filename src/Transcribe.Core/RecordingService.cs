@@ -134,7 +134,7 @@ public sealed class RecordingService
     }
 
     /// <summary>Transcribes one downloaded recording with whisper; returns the transcript path.</summary>
-    public async Task<string> TranscribeAsync(string id, ModelInfo model, string? initialPrompt = null)
+    public async Task<string> TranscribeAsync(string id, ModelInfo model, string? initialPrompt = null, string language = "auto")
     {
         var audio = Plaud.FindAudio(RecordingsDir, id);
         if (audio is null)
@@ -160,7 +160,7 @@ public sealed class RecordingService
             () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
                 initialPrompt: initialPrompt, onProgress: onProgress,
                 onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
-                streaming: _streaming))
+                streaming: _streaming, language: language))
             .ConfigureAwait(false);
     }
 
@@ -200,7 +200,7 @@ public sealed class RecordingService
     /// per-line times) is re-transcribed first. Returns the transcript path.
     /// </summary>
     public async Task<string> AttributeSpeakersAsync(
-        string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null)
+        string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null, string language = "auto")
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -234,7 +234,7 @@ public sealed class RecordingService
             await Task.Run(
                 () => Transcriber.Transcribe(
                     whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
-                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming))
+                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming, language: language))
                 .ConfigureAwait(false);
         }
 
@@ -316,7 +316,8 @@ public sealed class RecordingService
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
+        string language = "auto")
     {
         if (items.Count == 0)
         {
@@ -346,10 +347,10 @@ public sealed class RecordingService
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
-            await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+            await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
             if (attributeSpeakers)
             {
-                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
             }
 
             await SummarizeAsync(id, llama).ConfigureAwait(false);
@@ -375,7 +376,8 @@ public sealed class RecordingService
     /// </summary>
     public async Task<int> ProcessAllNewAsync(
         string backend, string? mount, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
+        string language = "auto")
     {
         var plaude = RequirePlaud();
         Milestone("listing recordings on the device ...");
@@ -393,7 +395,8 @@ public sealed class RecordingService
 
         return await ProcessItemsAsync(
             [.. pending.Select(r => new WorkItem(r.Id, backend, mount))],
-            whisper, llama, initialPrompt, attributeSpeakers, hfToken).ConfigureAwait(false);
+            whisper, llama, initialPrompt, attributeSpeakers, hfToken,
+            language).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------
@@ -464,14 +467,15 @@ public sealed class RecordingService
     /// </summary>
     public async Task ProcessCloudAsync(
         string id, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
+        string language = "auto")
     {
         Milestone($"processing {id} (Plaud cloud) ...");
         await DownloadCloudAsync(id).ConfigureAwait(false);
-        await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
         }
 
         await SummarizeAsync(id, llama).ConfigureAwait(false);
@@ -532,14 +536,15 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> ImportAndProcessAsync(
         string sourceFile, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null)
+        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
+        string language = "auto")
     {
         var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
-        await TranscribeAsync(id, whisper, initialPrompt).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken).ConfigureAwait(false);
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
         }
 
         await SummarizeAsync(id, llama).ConfigureAwait(false);

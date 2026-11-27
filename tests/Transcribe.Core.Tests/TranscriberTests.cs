@@ -28,6 +28,18 @@ public class TranscriberTests
     }
 
     [Theory]
+    [InlineData("auto", "auto")]
+    [InlineData("de", "de")]
+    [InlineData("ja", "ja")]
+    public void BuildCommand_UsesTheGivenLanguage(string language, string expectedFlag)
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8, language: language);
+        var index = Array.IndexOf(command, "-l");
+        Assert.True(index > 0);
+        Assert.Equal(expectedFlag, command[index + 1]);
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("   ")]
     public void BuildCommand_WithoutAUsablePromptOmitsTheFlag(string? prompt)

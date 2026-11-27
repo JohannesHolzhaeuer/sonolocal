@@ -26,7 +26,9 @@ public static class AppPaths
 /// (see <see cref="WhisperPrompt"/>) - <see langword="null"/> = no hint;
 /// <see cref="SpeakerAttribution"/> turns on the optional pyannote speaker
 /// labels, <see cref="HfToken"/> is the Hugging Face token they need
-/// (<see langword="null"/> = not set).
+/// (<see langword="null"/> = not set); <see cref="Language"/> is the recording's
+/// language (whisper's <c>-l</c> code, <c>auto</c> = auto-detect) - it is also
+/// what the model recommendation considers.
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -37,24 +39,27 @@ public sealed record PlaudSettings(
     string? WhisperRecordingType = null,
     string? WhisperDictionary = null,
     bool SpeakerAttribution = false,
-    string? HfToken = null);
+    string? HfToken = null,
+    string Language = "auto");
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
 /// where Plaud Note recordings are saved, how they are pulled (backend + USB
 /// mount point), which models the workbench should use, the optional whisper
-/// initial-prompt settings, and the optional speaker attribution (Hugging Face
-/// token), so later starts do not ask again. Schema 1 (recordings dir only),
-/// schema 2 (no prompt settings) and schema 3 (no speaker attribution) files
-/// load with the defaults filled in.
+/// initial-prompt settings, the optional speaker attribution (Hugging Face
+/// token), and the recording's language, so later starts do not ask again.
+/// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
+/// (no speaker attribution) and schema 4 (no language) files load with the
+/// defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 4;
+    public const int SchemaVersion = 5;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
+    private const int LegacySchemaVersion4 = 4;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -75,7 +80,8 @@ public static class PlaudState
             if (root.ValueKind != JsonValueKind.Object
                 || root.TryGetProperty("schema", out var schema) is false
                 || (schema.GetInt32() is not
-                    (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3)))
+                    (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
+                        or LegacySchemaVersion4)))
             {
                 return null;
             }
@@ -91,6 +97,12 @@ public static class PlaudState
                 backend = "ble";
             }
 
+            var language = GetString(root, "language");
+            if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
+            {
+                language = "auto"; // a code the catalog does not know must not break the run
+            }
+
             return new PlaudSettings(
                 dir.GetString()!,
                 backend ?? "ble",
@@ -100,7 +112,8 @@ public static class PlaudState
                 GetString(root, "whisper_recording_type"),
                 GetString(root, "whisper_dictionary"),
                 GetBool(root, "speaker_attribution"),
-                GetString(root, "hf_token"));
+                GetString(root, "hf_token"),
+                language ?? "auto");
         }
         catch (Exception)
         {
@@ -134,6 +147,7 @@ public static class PlaudState
             ["whisper_dictionary"] = settings.WhisperDictionary,
             ["speaker_attribution"] = settings.SpeakerAttribution,
             ["hf_token"] = settings.HfToken,
+            ["language"] = settings.Language,
         };
 
         AtomicWrite.Write(

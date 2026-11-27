@@ -1502,6 +1502,33 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_PassesTheLanguageToWhisper()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama,
+            language: "de");
+
+        var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("de", whisperCommand[Array.IndexOf(whisperCommand, "-l") + 1]);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_WithoutALanguageUsesAuto()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama);
+
+        var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("auto", whisperCommand[Array.IndexOf(whisperCommand, "-l") + 1]);
+    }
+
+    [Fact]
     public async Task ProcessCloudAsync_AttributesSpeakersWhenEnabled()
     {
         using var s = new Setup(null, null);
