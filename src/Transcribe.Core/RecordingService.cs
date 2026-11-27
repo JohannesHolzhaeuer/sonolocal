@@ -134,7 +134,8 @@ public sealed class RecordingService
     }
 
     /// <summary>Transcribes one downloaded recording with whisper; returns the transcript path.</summary>
-    public async Task<string> TranscribeAsync(string id, ModelInfo model, string? initialPrompt = null, string language = "auto")
+    public async Task<string> TranscribeAsync(
+        string id, ModelInfo model, string? initialPrompt = null, string language = "auto", VadSettings? vad = null)
     {
         var audio = Plaud.FindAudio(RecordingsDir, id);
         if (audio is null)
@@ -152,6 +153,13 @@ public sealed class RecordingService
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
         var whisper = _findTool(Tools.Whisper);
         var modelPath = await _ensureModel(model).ConfigureAwait(false);
+        string? vadModel = null;
+        if (vad is not null)
+        {
+            // the small Silero model (~864 KB), downloaded once like the other models
+            vadModel = await _ensureModel(Models.VadModel).ConfigureAwait(false);
+        }
+
         var baseName = Path.ChangeExtension(transcript, null);
         Action<int>? onProgress = Progress is { } progress
             ? percent => progress((double)percent)
@@ -160,7 +168,7 @@ public sealed class RecordingService
             () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
                 initialPrompt: initialPrompt, onProgress: onProgress,
                 onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
-                streaming: _streaming, language: language))
+                streaming: _streaming, language: language, vad: vad, vadModel: vadModel))
             .ConfigureAwait(false);
     }
 
@@ -200,7 +208,8 @@ public sealed class RecordingService
     /// per-line times) is re-transcribed first. Returns the transcript path.
     /// </summary>
     public async Task<string> AttributeSpeakersAsync(
-        string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null, string language = "auto")
+        string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null,
+        string language = "auto", VadSettings? vad = null)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -222,6 +231,12 @@ public sealed class RecordingService
         }
 
         var baseName = Path.ChangeExtension(transcript, null);
+        string? vadModel = null;
+        if (vad is not null)
+        {
+            vadModel = await _ensureModel(Models.VadModel).ConfigureAwait(false);
+        }
+
         var tsv = baseName + ".tsv";
         if (!File.Exists(tsv) || Diarization.ParseTsv(File.ReadAllText(tsv)).Count == 0)
         {
@@ -234,7 +249,8 @@ public sealed class RecordingService
             await Task.Run(
                 () => Transcriber.Transcribe(
                     whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
-                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming, language: language))
+                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming,
+                    language: language, vad: vad, vadModel: vadModel))
                 .ConfigureAwait(false);
         }
 
@@ -298,9 +314,14 @@ public sealed class RecordingService
     /// source is the connection), <c>"cloud"</c> downloads from the Plaud
     /// cloud, <c>"local"</c> audio already sits in the recordings directory -
     /// or, when <c>SourceFile</c> is set, is still on the machine and gets
-    /// imported (converted to FLAC) first.
+    /// imported (converted to FLAC) first. <paramref name="Language"/> is the
+    /// recording's language (whisper's <c>-l</c>, <c>auto</c> = detect);
+    /// <paramref name="Vad"/> is its Voice Activity Detection settings
+    /// (<see langword="null"/> = VAD off).
     /// </summary>
-    public sealed record WorkItem(string Id, string Source, string? Mount = null, string? SourceFile = null)
+    public sealed record WorkItem(
+        string Id, string Source, string? Mount = null, string? SourceFile = null,
+        string Language = "auto", VadSettings? Vad = null)
     {
         /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
         public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
@@ -309,15 +330,18 @@ public sealed class RecordingService
     /// <summary>
     /// Processes the given work items sequentially: fetch the audio (from the
     /// device or the cloud, when needed), transcribe, attribute the speakers
-    /// (when enabled), summarize. Sequential, one recording at a time (BLE is
-    /// the bottleneck); steps are idempotent, a failure stops the run and the
-    /// remaining items can be selected again. Returns the number of
-    /// recordings processed.
+    /// (when enabled), summarize. Each item carries its own language and VAD
+    /// settings; for an item in a concrete non-English language the summary
+    /// model follows the language (the multilingual Qwen3 recommendation for
+    /// <paramref name="system"/>) instead of the run-wide <paramref name="llama"/>.
+    /// Sequential, one recording at a time (BLE is the bottleneck); steps are
+    /// idempotent, a failure stops the run and the remaining items can be
+    /// selected again. Returns the number of recordings processed.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto")
+        SystemInfo? system = null, string backend = "cpu")
     {
         if (items.Count == 0)
         {
@@ -347,13 +371,14 @@ public sealed class RecordingService
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
-            await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
+            await TranscribeAsync(id, whisper, initialPrompt, item.Language, item.Vad).ConfigureAwait(false);
             if (attributeSpeakers)
             {
-                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
+                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, item.Language, item.Vad)
+                    .ConfigureAwait(false);
             }
 
-            await SummarizeAsync(id, llama).ConfigureAwait(false);
+            await SummarizeAsync(id, LlamaForItem(item, llama, system, backend)).ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
         }
@@ -370,6 +395,16 @@ public sealed class RecordingService
     };
 
     /// <summary>
+    /// The summarization model for one item: for a concrete non-English
+    /// language the multilingual Qwen3 recommendation (the English-centric
+    /// Llama 3.2 models are weak there), otherwise the run-wide choice.
+    /// </summary>
+    private static ModelInfo LlamaForItem(WorkItem item, ModelInfo fallback, SystemInfo? system, string backend) =>
+        system is not null && Models.LlamaForLanguage(system, backend, item.Language) is { } forLanguage
+            ? forLanguage
+            : fallback;
+
+    /// <summary>
     /// Downloads, transcribes and summarizes every recording on the device that
     /// is not in the recordings directory yet. Returns the number of
     /// recordings processed.
@@ -377,7 +412,8 @@ public sealed class RecordingService
     public async Task<int> ProcessAllNewAsync(
         string backend, string? mount, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto")
+        string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
+        string computeBackend = "cpu")
     {
         var plaude = RequirePlaud();
         Milestone("listing recordings on the device ...");
@@ -394,9 +430,9 @@ public sealed class RecordingService
         }
 
         return await ProcessItemsAsync(
-            [.. pending.Select(r => new WorkItem(r.Id, backend, mount))],
+            [.. pending.Select(r => new WorkItem(r.Id, backend, mount, Language: language, Vad: vad))],
             whisper, llama, initialPrompt, attributeSpeakers, hfToken,
-            language).ConfigureAwait(false);
+            system, computeBackend).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------
@@ -468,17 +504,20 @@ public sealed class RecordingService
     public async Task ProcessCloudAsync(
         string id, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto")
+        string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
+        string computeBackend = "cpu")
     {
         Milestone($"processing {id} (Plaud cloud) ...");
         await DownloadCloudAsync(id).ConfigureAwait(false);
-        await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper, initialPrompt, language, vad).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language, vad)
+                .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, llama).ConfigureAwait(false);
+        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend))
+            .ConfigureAwait(false);
         Milestone($"{id}: done");
     }
 
@@ -537,17 +576,20 @@ public sealed class RecordingService
     public async Task<string> ImportAndProcessAsync(
         string sourceFile, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto")
+        string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
+        string computeBackend = "cpu")
     {
         var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
-        await TranscribeAsync(id, whisper, initialPrompt, language).ConfigureAwait(false);
+        await TranscribeAsync(id, whisper, initialPrompt, language, vad).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language).ConfigureAwait(false);
+            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language, vad)
+                .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, llama).ConfigureAwait(false);
+        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend))
+            .ConfigureAwait(false);
         Milestone($"{id}: done");
         return id;
     }

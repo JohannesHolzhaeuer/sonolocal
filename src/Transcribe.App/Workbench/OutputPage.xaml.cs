@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Transcribe.Core;
 
 namespace Transcribe.App.Workbench;
@@ -15,11 +16,10 @@ public sealed partial class OutputPage : WorkbenchPage
         public override string ToString() => Name;
     }
 
-    private sealed record OutputRow(string Label, string Detail);
-
     private WorkbenchContext? _context;
     private bool _loaded;
     private bool _pyannoteBusy;
+    private bool _suppressFileEvents;
 
     public OutputPage()
     {
@@ -223,9 +223,40 @@ public sealed partial class OutputPage : WorkbenchPage
 
     private void ShowItems()
     {
-        ItemList.ItemsSource = _context?.Items
-            .Select(i => new OutputRow(i.Label, i.Detail + (i.Imported ? "   ✓ imported" : "")))
+        if (_context is null)
+        {
+            return;
+        }
+
+        // the per-file settings bind into the (mutable) items' Settings:
+        // suppress the events the initial bindings fire
+        _suppressFileEvents = true;
+        ItemList.ItemsSource = _context.Items
+            .Select(i => i with { Detail = i.Detail + (i.Imported ? "   ✓ imported" : "") })
             .ToList();
+        _suppressFileEvents = false;
+    }
+
+    // -- per-file settings (language + VAD) ------------------------------------
+
+    private void OnFileLanguageChanged(object sender, SelectionChangedEventArgs e) => PersistFileSettings(sender);
+
+    private void OnFileVadToggled(object sender, RoutedEventArgs e) => PersistFileSettings(sender);
+
+    private void OnFileVadValueChanged(object sender, NumberBoxValueChangedEventArgs e) => PersistFileSettings(sender);
+
+    private void PersistFileSettings(object sender)
+    {
+        if (_suppressFileEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: WorkbenchItem item })
+        {
+            // the bindings already wrote the new value into item.Settings
+            PlaudState.SaveFileSettings(item.Item.Id, item.Settings, context.BaseDir);
+        }
     }
 
     private void ShowEstimates()

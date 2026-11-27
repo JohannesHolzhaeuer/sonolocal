@@ -36,7 +36,10 @@ public sealed partial class CloudPage : WorkbenchPage
         context.Items = ItemList.SelectedItems.OfType<Row>()
             .Select(r => new WorkbenchItem(
                 new RecordingService.WorkItem(r.Id, "cloud"),
-                r.Label, r.Detail, r.Imported, r.DurationSeconds))
+                r.Label, r.Detail, r.Imported, r.DurationSeconds)
+            {
+                Settings = FileSettingsSeed.Seed(context, r.Id),
+            })
             .ToList();
     }
 

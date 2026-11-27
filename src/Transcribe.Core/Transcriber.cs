@@ -39,11 +39,14 @@ public static class Transcriber
     /// The whisper-cli command line for one transcription. <paramref name="language"/>
     /// is the recording's language (whisper's <c>-l</c> code); the default
     /// <c>auto</c> lets whisper detect it (the whisper default, <c>en</c>, would
-    /// mistranscribe other languages).
+    /// mistranscribe other languages). When <paramref name="vad"/> is set,
+    /// whisper runs with Voice Activity Detection (the Silero model at
+    /// <paramref name="vadModel"/>) and the given VAD settings.
     /// </summary>
     public static string[] BuildCommand(
         string whisper, string model, string audio, string transcriptBase, int threads,
-        string? initialPrompt = null, bool progress = false, string language = "auto")
+        string? initialPrompt = null, bool progress = false, string language = "auto",
+        VadSettings? vad = null, string? vadModel = null)
     {
         var command = new List<string>
         {
@@ -67,6 +70,22 @@ public static class Transcriber
         {
             // whisper prints "progress =  NN%" lines to stderr (at least every 5 %)
             command.Add("--print-progress");
+        }
+
+        if (vad is not null)
+        {
+            command.AddRange
+            (
+                [
+                    "--vad",
+                    "--vad-model", vadModel ?? "",
+                    "--vad-threshold", vad.Threshold.ToString(CultureInfo.InvariantCulture),
+                    "--vad-min-speech-duration-ms", vad.MinSpeechDurationMs.ToString(CultureInfo.InvariantCulture),
+                    "--vad-min-silence-duration-ms", vad.MinSilenceDurationMs.ToString(CultureInfo.InvariantCulture),
+                    "--vad-speech-pad-ms", vad.SpeechPadMs.ToString(CultureInfo.InvariantCulture),
+                    "--vad-samples-overlap", vad.SamplesOverlap.ToString(CultureInfo.InvariantCulture),
+                ]
+            );
         }
 
         return [.. command];
@@ -169,7 +188,9 @@ public static class Transcriber
     /// resulting transcript are collapsed (see
     /// <see cref="DeduplicateRepeatedLines"/>). The recording's language goes
     /// to whisper's <c>-l</c> flag (<paramref name="language"/>, default
-    /// <c>auto</c> = auto-detect).
+    /// <c>auto</c> = auto-detect); <paramref name="vad"/> (with the Silero
+    /// model path <paramref name="vadModel"/>) turns on Voice Activity
+    /// Detection.
     /// </summary>
     public static string Transcribe(
         string whisper,
@@ -184,15 +205,17 @@ public static class Transcriber
         Action<int>? onProgress = null,
         Action<string>? onLogLine = null,
         StreamingRunner? streaming = null,
-        string language = "auto")
+        string language = "auto",
+        VadSettings? vad = null,
+        string? vadModel = null)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
         (int rc, string output) = onProgress is null && onLogLine is null
             ? runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                language: language), null, timeoutMs)
+                language: language, vad: vad, vadModel: vadModel), null, timeoutMs)
             : (streaming ??= DefaultStreamingRunner())(
                 BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                    progress: onProgress is not null, language: language),
+                    progress: onProgress is not null, language: language, vad: vad, vadModel: vadModel),
                 timeoutMs,
                 line =>
                 {

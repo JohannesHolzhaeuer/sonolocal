@@ -69,6 +69,54 @@ public class TranscriberTests
         Assert.DoesNotContain("--print-progress", Transcriber.BuildCommand("w", "m", "a.wav", "t", 8, "prompt"));
     }
 
+    [Fact]
+    public void BuildCommand_WithVadAppendsTheVadFlags()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
+            vad: new VadSettings(0.75, 300, 700, 400, 0.35), vadModel: "m/vad.bin");
+        Assert.Equal(
+            new[]
+            {
+                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
+                "-t", "8",
+                "--vad", "--vad-model", "m/vad.bin",
+                "--vad-threshold", "0.75",
+                "--vad-min-speech-duration-ms", "300",
+                "--vad-min-silence-duration-ms", "700",
+                "--vad-speech-pad-ms", "400",
+                "--vad-samples-overlap", "0.35",
+            },
+            command);
+    }
+
+    [Fact]
+    public void BuildCommand_WithDefaultVadUsesTheDefaultSettings()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
+            vad: new VadSettings(), vadModel: "m/vad.bin");
+        Assert.Equal("0.5", command[Array.IndexOf(command, "--vad-threshold") + 1]);
+        Assert.Equal("200", command[Array.IndexOf(command, "--vad-min-speech-duration-ms") + 1]);
+        Assert.Equal("500", command[Array.IndexOf(command, "--vad-min-silence-duration-ms") + 1]);
+        Assert.Equal("200", command[Array.IndexOf(command, "--vad-speech-pad-ms") + 1]);
+        Assert.Equal("0.2", command[Array.IndexOf(command, "--vad-samples-overlap") + 1]);
+    }
+
+    [Fact]
+    public void BuildCommand_WithoutVadOmitsTheVadFlags()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8);
+        Assert.DoesNotContain("--vad", command);
+        Assert.DoesNotContain("--vad-model", command);
+    }
+
+    [Fact]
+    public void BuildCommand_WithVadButNoModelUsesAnEmptyModelPath()
+    {
+        var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
+            vad: new VadSettings());
+        Assert.Equal("", command[Array.IndexOf(command, "--vad-model") + 1]);
+    }
+
     [Theory]
     [InlineData("whisper_print_progress_callback: progress =  42%", true, 42)]
     [InlineData("whisper_print_progress_callback: progress = 100%", true, 100)]
