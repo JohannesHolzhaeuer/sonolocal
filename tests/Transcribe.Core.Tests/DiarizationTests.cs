@@ -184,6 +184,47 @@ public class DiarizationTests
         Assert.ThrowsAny<System.Text.Json.JsonException>(() => Diarization.TsvFromJson("{ not json"));
     }
 
+    [Fact]
+    public void TsvFromJson_CollapsesRepetitionLoops()
+    {
+        // whisper locks into a loop on quiet or noisy audio; the labeled
+        // transcript is built from this TSV, so the loop is collapsed here,
+        // too (case- and leading-whitespace-insensitive, like the text)
+        var json =
+            "{\"transcription\":[" +
+            "{\"offsets\":{\"from\":0,\"to\":1000},\"text\":\" Erste Zeile\"}," +
+            "{\"offsets\":{\"from\":1000,\"to\":2000},\"text\":\" Ja, ich habe das schon mal gesehen.\"}," +
+            "{\"offsets\":{\"from\":2000,\"to\":3000},\"text\":\"Ja, ich habe das schon mal gesehen.\"}," +
+            "{\"offsets\":{\"from\":3000,\"to\":4000},\"text\":\" ja, ich habe das schon mal gesehen.\"}," +
+            "{\"offsets\":{\"from\":4000,\"to\":5000},\"text\":\" ja, ich habe das schon mal gesehen.\"}," +
+            "{\"offsets\":{\"from\":5000,\"to\":6000},\"text\":\" Und das war es dann.\"}" +
+            "]}";
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n" +
+            "0.000\t1.000\t\tErste Zeile\n" +
+            "1.000\t2.000\t\tJa, ich habe das schon mal gesehen.\n" +
+            "5.000\t6.000\t\tUnd das war es dann.\n",
+            Diarization.TsvFromJson(json));
+    }
+
+    [Fact]
+    public void TsvFromJson_KeepsShortRunsOfIdenticalLines()
+    {
+        // two identical lines in a row is still plausible conversation
+        var json =
+            "{\"transcription\":[" +
+            "{\"offsets\":{\"from\":0,\"to\":1000},\"text\":\" Ja\"}," +
+            "{\"offsets\":{\"from\":1000,\"to\":2000},\"text\":\" Ja\"}," +
+            "{\"offsets\":{\"from\":2000,\"to\":3000},\"text\":\" Nein\"}" +
+            "]}";
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n" +
+            "0.000\t1.000\t\tJa\n" +
+            "1.000\t2.000\t\tJa\n" +
+            "2.000\t3.000\t\tNein\n",
+            Diarization.TsvFromJson(json));
+    }
+
     // -- labels / ordering -------------------------------------------------------------
 
     [Theory]
