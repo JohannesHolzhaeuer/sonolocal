@@ -122,13 +122,14 @@ public sealed partial class MainWindow : Window
     private async Task InitializeWorkbenchAsync()
     {
         var system = await Task.Run(() => _service.DetectSystem());
+        _workbenchContext.System = system;
         var envState = EnvironmentState.Load(_service.BaseDir);
         _workbenchContext.Backend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
             ? s
             : _service.PickBackend(system);
 
         var settings = PlaudState.Load(_service.BaseDir);
-        var recommendation = _service.RecommendModels(system, _workbenchContext.Backend);
+        var recommendation = _service.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";

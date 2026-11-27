@@ -123,6 +123,36 @@ public class ModelsTests
         }
     }
 
+    [Theory]
+    [InlineData("auto")]
+    [InlineData("en")]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void LlamaForLanguage_NoPreferenceForAutoEnglishOrNoLanguage(string? language)
+    {
+        Assert.Null(Models.LlamaForLanguage(System(16), backend: "cpu", language));
+    }
+
+    [Theory]
+    [InlineData(64, "de", "Qwen3 14B")]   // the biggest Qwen3 that fits on CPU (32B is CUDA-only)
+    [InlineData(24, "de", "Qwen3 14B")]
+    [InlineData(16, "fr", "Qwen3 8B")]    // 14B needs 11 + 8 GiB, too much for 16
+    [InlineData(14, "de", "Qwen3 8B")]    // nothing fits: the smallest Qwen3 is the floor
+    [InlineData(6, "ja", "Qwen3 8B")]
+    public void LlamaForLanguage_NonEnglishPicksTheLargestFittingQwen3(long ramGb, string language, string expected)
+    {
+        var model = Models.LlamaForLanguage(System(ramGb), backend: "cpu", language);
+        Assert.Equal(expected, model!.Name);
+        Assert.StartsWith("Qwen3", model.Name, StringComparison.Ordinal); // no English-centric model for non-English
+    }
+
+    [Fact]
+    public void LlamaForLanguage_CudaWithEnoughVramPicksQwen332B()
+    {
+        var model = Models.LlamaForLanguage(System(64, cuda: true, vramGb: 24), backend: "cuda", "de");
+        Assert.Equal("Qwen3 32B", model!.Name);
+    }
+
     [Fact]
     public void Recommend_AKnownNonEnglishLanguageKeepsCudaQwen332B()
     {

@@ -92,6 +92,7 @@ public sealed class SetupService
     public Dictionary<string, object> RecordEnvironment(string backend, IEnumerable<ToolStatus> statuses) =>
         new Provisioner(BaseDir).RecordEnvironment(backend, statuses);
 
-    /// <summary>Recommends whisper + llama models for this machine.</summary>
-    public Recommendation RecommendModels(SystemInfo system, string backend) => Models.Recommend(system, backend);
+    /// <summary>Recommends whisper + llama models for this machine (and the recording's language).</summary>
+    public Recommendation RecommendModels(SystemInfo system, string backend, string language = "auto") =>
+        Models.Recommend(system, backend, language);
 }

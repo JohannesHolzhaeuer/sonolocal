@@ -14,7 +14,25 @@ public sealed record WorkbenchItem(
     string Label,
     string Detail,
     bool Imported,
-    double? DurationSeconds);
+    double? DurationSeconds)
+{
+    /// <summary>
+    /// The per-file settings the user tunes on the Output page (language +
+    /// VAD); persisted in <c>plaud.json</c> keyed by the recording id.
+    /// </summary>
+    public FileSettings Settings { get; init; } = new();
+
+    /// <summary>The selectable languages (for the per-file language box).</summary>
+    public IReadOnlyList<Language> Languages { get; } = Models.Languages;
+}
+
+/// <summary>The per-file settings for a newly selected item: the saved ones, or the defaults (the global language, VAD on).</summary>
+public static class FileSettingsSeed
+{
+    public static FileSettings Seed(WorkbenchContext context, string id) =>
+        PlaudState.LoadFileSettings(id, context.BaseDir)
+        ?? new FileSettings(Language: context.Language);
+}
 
 /// <summary>
 /// Shared state the workbench pages read and update while the user walks
@@ -23,6 +41,9 @@ public sealed record WorkbenchItem(
 public sealed class WorkbenchContext
 {
     public string BaseDir { get; init; } = AppPaths.BaseDir;
+
+    /// <summary>The detected machine (for the per-language model recommendation); <see langword="null"/> when not detected.</summary>
+    public SystemInfo? System { get; set; }
 
     /// <summary>Compute backend the tools are installed for (for time estimates).</summary>
     public string Backend { get; set; } = "cpu";

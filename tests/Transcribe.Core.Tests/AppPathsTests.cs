@@ -55,7 +55,8 @@ public class PlaudStateTests
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
         Assert.Equal("de", settings.Language);
-        Assert.Equal(5, PlaudState.SchemaVersion);
+        Assert.Empty(settings.Files);
+        Assert.Equal(6, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -80,6 +81,96 @@ public class PlaudStateTests
             Path.Combine(dir.Path, PlaudState.FileName),
             $"{{\"schema\": 5, \"recordings_dir\": \"D:\\recordings\", \"language\": {languageJson}}}");
         Assert.Equal("auto", PlaudState.Load(dir.Path)!.Language);
+    }
+
+    [Fact]
+    public void Save_Load_FilesRoundTrip()
+    {
+        using var dir = new TempDir();
+        var settings = new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Files = new Dictionary<string, FileSettings>
+            {
+                ["rec1"] = new FileSettings("de", true, 0.75, 300, 700, 400, 0.35),
+                ["rec2"] = new FileSettings("auto", false),
+            },
+        };
+        PlaudState.Save(settings, dir.Path);
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal(2, loaded.Files.Count);
+        Assert.Equal(new FileSettings("de", true, 0.75, 300, 700, 400, 0.35), loaded.Files["rec1"]);
+        Assert.Equal(new FileSettings("auto", false), loaded.Files["rec2"]);
+    }
+
+    [Fact]
+    public void SaveFileSettings_UpdatesOnlyThatRecording()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        PlaudState.SaveFileSettings("rec1", new FileSettings("de"), dir.Path);
+        PlaudState.SaveFileSettings("rec2", new FileSettings("fr", false), dir.Path);
+        PlaudState.SaveFileSettings("rec1", new FileSettings("ja", true, 0.8), dir.Path);
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", loaded.RecordingsDir); // the other settings survive
+        Assert.Equal(2, loaded.Files.Count);
+        Assert.Equal("ja", loaded.Files["rec1"].Language);
+        Assert.Equal(0.8, loaded.Files["rec1"].VadThreshold);
+        Assert.Equal("fr", loaded.Files["rec2"].Language);
+        Assert.False(loaded.Files["rec2"].VadEnabled);
+    }
+
+    [Fact]
+    public void LoadFileSettings_ReturnsNullForUnknownId()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
+        Assert.Null(PlaudState.LoadFileSettings("other", dir.Path));
+        Assert.Equal("auto", PlaudState.LoadFileSettings("rec1", dir.Path)!.Language);
+    }
+
+    [Fact]
+    public void LoadFileSettings_MissingStateFileReturnsNull()
+    {
+        using var dir = new TempDir();
+        Assert.Null(PlaudState.LoadFileSettings("rec1", dir.Path));
+    }
+
+    [Fact]
+    public void Load_FileSettingsFallBackToTheirDefaults()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """
+            {"schema": 6, "recordings_dir": "D:\\recordings", "files": {
+                "known": {"language": "de"},
+                "badlang": {"language": "xx"},
+                "badnums": {"vad_threshold": "nope", "vad_min_speech_ms": 42.5, "vad_min_silence_ms": true},
+                "notanobject": "de",
+                "empty": {}
+            }}
+            """);
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal("de", loaded.Files["known"].Language);
+        Assert.True(loaded.Files["known"].VadEnabled); // VAD is on by default
+        Assert.Equal("auto", loaded.Files["badlang"].Language);
+        Assert.Equal(0.50, loaded.Files["badnums"].VadThreshold);
+        Assert.Equal(200, loaded.Files["badnums"].VadMinSpeechMs);
+        Assert.Equal(500, loaded.Files["badnums"].VadMinSilenceMs);
+        Assert.True(loaded.Files["empty"].VadEnabled);
+        Assert.False(loaded.Files.ContainsKey("notanobject"));
+    }
+
+    [Fact]
+    public void Load_Schema5HasNoFiles()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 5, "recordings_dir": "D:\\recordings", "language": "de"}""");
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal("de", loaded.Language);
+        Assert.Empty(loaded.Files);
     }
 
     [Fact]

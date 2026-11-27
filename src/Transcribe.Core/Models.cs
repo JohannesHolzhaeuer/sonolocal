@@ -87,6 +87,14 @@ public static class Models
     ];
 
     /// <summary>
+    /// The Silero voice activity detection model whisper.cpp runs with
+    /// <c>--vad</c> (family <c>vad</c>, cached under <c>models/vad/</c>; ~864 KB).
+    /// </summary>
+    public static readonly ModelInfo VadModel =
+        new("vad", "Silero VAD 6.2.0", "ggml-org/whisper-vad", "ggml-silero-v6.2.0.bin", 0f, 0f, 0f, 0f,
+            "voice activity detection for whisper");
+
+    /// <summary>
     /// The languages the user can pick for the recording (whisper supports far
     /// more; this is the curated common list). The first entry, <c>auto</c>,
     /// lets whisper detect the language.
@@ -155,23 +163,11 @@ public static class Models
     {
         const double headroomGb = 8; // OS + app + audio buffers
         var ram = system.RamGb;
-        var hasCuda = backend == "cuda" && system.HasGpu;
         var vram = system.Gpus.Select(g => g.VramBytes ?? 0).DefaultIfEmpty(0).Max() / 1024d / 1024 / 1024;
-        var nonEnglish = !string.IsNullOrWhiteSpace(language)
-            && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(language, "en", StringComparison.OrdinalIgnoreCase);
 
         var (whisper, whisperFits) = LargestFitting(WhisperModels, ram, headroomGb);
-
-        // Qwen3 32B only makes sense on a CUDA GPU with enough VRAM (too slow
-        // on CPU, and it does not fit into smaller VRAM either); for a
-        // non-English recording only the multilingual Qwen3 models are
-        // recommended (Llama 3.2 is English-centric).
-        var llamaModels = LlamaModels
-            .Where(m => m.Name != "Qwen3 32B" || (hasCuda && vram >= 24))
-            .Where(m => nonEnglish is false || m.Name.StartsWith("Qwen3", StringComparison.Ordinal))
-            .ToList();
-        var (llama, llamaFits) = LargestFitting(llamaModels, ram, headroomGb);
+        var (llama, llamaFits) = PickLlama(system, backend, language);
+        var nonEnglish = IsNonEnglish(language);
 
         var whisperReason = whisperFits
             ? $"~{whisper.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
@@ -190,6 +186,40 @@ public static class Models
             whisper, llama,
             $"{whisperReason}; {llamaReason}; the models run one after the other, never in parallel");
     }
+
+    /// <summary>
+    /// The llama model to summarize a recording in <paramref name="language"/>:
+    /// for a concrete non-English language the English-centric Llama 3.2 models
+    /// are skipped and the multilingual Qwen3 model that fits is recommended.
+    /// <see langword="null"/> for <c>auto</c>/<c>en</c> (no preference - the
+    /// caller's own choice or the plain recommendation then applies).
+    /// </summary>
+    public static ModelInfo? LlamaForLanguage(SystemInfo system, string backend, string? language) =>
+        IsNonEnglish(language) ? PickLlama(system, backend, language).Model : null;
+
+    private static (ModelInfo Model, bool Fits) PickLlama(SystemInfo system, string backend, string? language)
+    {
+        const double headroomGb = 8; // OS + app + audio buffers
+        var ram = system.RamGb;
+        var hasCuda = backend == "cuda" && system.HasGpu;
+        var nonEnglish = IsNonEnglish(language);
+
+        // Qwen3 32B only makes sense on a CUDA GPU with enough VRAM (too slow
+        // on CPU, and it does not fit into smaller VRAM either); for a
+        // non-English recording only the multilingual Qwen3 models are
+        // recommended (Llama 3.2 is English-centric).
+        var llamaModels = LlamaModels
+            .Where(m => m.Name != "Qwen3 32B" || (hasCuda && system.Gpus.Any(g => (g.VramBytes ?? 0) / 1024d / 1024 / 1024 >= 24)))
+            .Where(m => nonEnglish is false || m.Name.StartsWith("Qwen3", StringComparison.Ordinal))
+            .ToList();
+        return LargestFitting(llamaModels, ram, headroomGb);
+    }
+
+    /// <summary>True for a concrete language that is not English.</summary>
+    public static bool IsNonEnglish(string? language) =>
+        !string.IsNullOrWhiteSpace(language)
+        && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(language, "en", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The largest model (by working set) that fits in <paramref name="ramGb"/>

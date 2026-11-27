@@ -42,10 +42,16 @@ public sealed partial class LocalPage : WorkbenchPage
     public override void CommitSelection(WorkbenchContext context)
     {
         context.Items = ItemList.SelectedItems.OfType<Row>()
-            .Select(r => new WorkbenchItem(
-                new RecordingService.WorkItem(
-                    RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(r.Path)), "local", SourceFile: r.Path),
-                r.Label, r.Detail, r.Imported, null))
+            .Select(r =>
+            {
+                var id = RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(r.Path));
+                return new WorkbenchItem(
+                    new RecordingService.WorkItem(id, "local", SourceFile: r.Path),
+                    r.Label, r.Detail, r.Imported, null)
+                {
+                    Settings = FileSettingsSeed.Seed(context, id),
+                };
+            })
             .ToList();
     }
 

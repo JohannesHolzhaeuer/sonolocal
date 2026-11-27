@@ -23,7 +23,7 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="16">
                     <StackPanel Spacing="2" Width="300">
-                        <TextBlock Text="Language of the recordings" FontSize="12" Opacity="0.7" />
+                        <TextBlock Text="Language (default for new recordings)" FontSize="12" Opacity="0.7" />
                         <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" SelectionChanged="OnLanguageChanged" />
                     </StackPanel>
                     <StackPanel Spacing="2" Width="300">
@@ -65,16 +65,64 @@
         </Border>
         <StackPanel Spacing="6">
             <TextBlock Text="Recordings in this run" FontWeight="SemiBold" />
-            <ScrollViewer Height="180" VerticalScrollBarVisibility="Auto">
+            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                       Text="Per recording: the language (passed to whisper's -l flag; a concrete non-English language also summarizes with a multilingual model) and the voice activity detection (VAD) settings. The VAD model (~864 KB) is downloaded on first use." />
+            <ScrollViewer Height="260" VerticalScrollBarVisibility="Auto">
                 <ItemsControl x:Name="ItemList">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,2,0,2"
-                                        AutomationProperties.Name="{Binding Label}">
-                                <TextBlock Text="{Binding Label}" Width="360" FontFamily="Cascadia Mono" FontSize="13"
-                                           TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
-                            </StackPanel>
+                            <Border Margin="0,4" Padding="12" CornerRadius="8"
+                                    Background="{ThemeResource SubtleFillColorSecondary}">
+                                <StackPanel Spacing="8" AutomationProperties.Name="{Binding Label}">
+                                    <StackPanel Orientation="Horizontal" Spacing="12">
+                                        <TextBlock Text="{Binding Label}" MaxWidth="420" FontFamily="Cascadia Mono" FontSize="13"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="24">
+                                        <StackPanel Spacing="2" Width="220">
+                                            <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
+                                            <ComboBox ItemsSource="{Binding Languages}" DisplayMemberPath="Name"
+                                                      SelectedValuePath="Code"
+                                                      SelectedValue="{Binding Settings.Language, Mode=TwoWay}"
+                                                      SelectionChanged="OnFileLanguageChanged" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Voice activity detection (VAD)" FontSize="12" Opacity="0.7" />
+                                            <ToggleSwitch IsOn="{Binding Settings.VadEnabled, Mode=TwoWay}"
+                                                          OnContent="On" OffContent="Off"
+                                                          Toggled="OnFileVadToggled" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Spacing="16">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="threshold (0-1)" FontSize="11" Opacity="0.7" />
+                                            <NumberBox Value="{Binding Settings.VadThreshold, Mode=TwoWay}" Minimum="0" Maximum="1"
+                                                       Width="100" FontSize="12" ValueChanged="OnFileVadValueChanged" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="min. speech (ms)" FontSize="11" Opacity="0.7" />
+                                            <NumberBox Value="{Binding Settings.VadMinSpeechMs, Mode=TwoWay}" Minimum="0" Maximum="60000"
+                                                       Width="100" FontSize="12" ValueChanged="OnFileVadValueChanged" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="min. silence (ms)" FontSize="11" Opacity="0.7" />
+                                            <NumberBox Value="{Binding Settings.VadMinSilenceMs, Mode=TwoWay}" Minimum="0" Maximum="60000"
+                                                       Width="100" FontSize="12" ValueChanged="OnFileVadValueChanged" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="speech pad (ms)" FontSize="11" Opacity="0.7" />
+                                            <NumberBox Value="{Binding Settings.VadSpeechPadMs, Mode=TwoWay}" Minimum="0" Maximum="10000"
+                                                       Width="100" FontSize="12" ValueChanged="OnFileVadValueChanged" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="overlap (0-1)" FontSize="11" Opacity="0.7" />
+                                            <NumberBox Value="{Binding Settings.VadOverlap, Mode=TwoWay}" Minimum="0" Maximum="1"
+                                                       Width="100" FontSize="12" ValueChanged="OnFileVadValueChanged" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

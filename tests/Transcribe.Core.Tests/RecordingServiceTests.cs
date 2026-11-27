@@ -1410,6 +1410,22 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AttributeSpeakersAsync_WithVadEnsuresTheVadModel()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        var transcript = await s.Service.AttributeSpeakersAsync(
+            "1730000000", s.Whisper, null, "hf_1", vad: new VadSettings());
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Single(s.ModelRunner.Commands); // the TSV is present: the driver only, no whisper
+    }
+
+    [Fact]
     public async Task AttributeSpeakersAsync_UsesTheExistingDiarization()
     {
         using var s = new Setup(null, null);
@@ -1502,14 +1518,13 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessItemsAsync_PassesTheLanguageToWhisper()
+    public async Task ProcessItemsAsync_UsesThePerItemLanguage()
     {
         using var s = new Setup(null, null);
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
 
         await s.Service.ProcessItemsAsync(
-            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama,
-            language: "de");
+            [new RecordingService.WorkItem("1730000000", "local", Language: "de")], s.Whisper, s.Llama);
 
         var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
         Assert.Equal("de", whisperCommand[Array.IndexOf(whisperCommand, "-l") + 1]);
@@ -1526,6 +1541,80 @@ public class RecordingServiceTests : IDisposable
 
         var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
         Assert.Equal("auto", whisperCommand[Array.IndexOf(whisperCommand, "-l") + 1]);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_PassesThePerItemVadSettings()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem(
+                "1730000000", "local",
+                Vad: new VadSettings(0.75, 300, 700, 400, 0.35))],
+            s.Whisper, s.Llama);
+
+        var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Contains("--vad", whisperCommand);
+        Assert.Equal("0.75", whisperCommand[Array.IndexOf(whisperCommand, "--vad-threshold") + 1]);
+        Assert.Equal("300", whisperCommand[Array.IndexOf(whisperCommand, "--vad-min-speech-duration-ms") + 1]);
+        Assert.Equal("700", whisperCommand[Array.IndexOf(whisperCommand, "--vad-min-silence-duration-ms") + 1]);
+        Assert.Equal("400", whisperCommand[Array.IndexOf(whisperCommand, "--vad-speech-pad-ms") + 1]);
+        Assert.Equal("0.35", whisperCommand[Array.IndexOf(whisperCommand, "--vad-samples-overlap") + 1]);
+        // the VAD model goes through the model store (the fake ensureModel returns model.File)
+        Assert.Equal("ggml-silero-v6.2.0.bin", whisperCommand[Array.IndexOf(whisperCommand, "--vad-model") + 1]);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_WithoutVadLeavesTheFlagsOut()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama);
+
+        var whisperCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.DoesNotContain("--vad", whisperCommand);
+        Assert.DoesNotContain("--vad-model", whisperCommand);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_NonEnglishItemSummarizesWithTheMultilingualModel()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var system = new SystemInfo("windows", "x86_64", 8, 16L * 1024 * 1024 * 1024, []);
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Language: "de")],
+            s.Whisper, s.Llama, system: system);
+
+        // 16 GiB RAM -> the biggest Qwen3 that fits (8B); s.Llama is the English-centric default
+        var llamaCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Contains("Qwen3-8B-Q4_K_M.gguf", llamaCommand);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_EnglishAndAutoItemsKeepTheRunWideLlama()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+        var system = new SystemInfo("windows", "x86_64", 8, 16L * 1024 * 1024 * 1024, []);
+
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("1730000001", "local", Language: "en"),
+                new RecordingService.WorkItem("1730000002", "local"),
+            ],
+            s.Whisper, s.Llama, system: system);
+
+        foreach (var llamaCommand in s.ModelRunner.Commands.Where(c => Path.GetFileNameWithoutExtension(c[0]) == "llama"))
+        {
+            Assert.Contains(s.Llama.File, llamaCommand);
+        }
     }
 
     [Fact]

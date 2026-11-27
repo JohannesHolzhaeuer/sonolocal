@@ -149,12 +149,13 @@ workbench is a short wizard-like flow — source, recordings, models, run:
    before the pipeline runs. On all three pages you select the recordings
    to process; ones that were already imported are marked, and re-processing
     skips the steps that already completed (import, transcript, summary).
-3. **Output** — the language of the recordings, the Whisper and Llama models
-   (the wizard's choice is the default; the full catalog with estimated
-   runtime and RAM is available, and the change is saved for the next run),
-   the estimated run time for the selected recordings, the optional whisper
-   hints (see below), the optional speaker attribution (see below), the
-   recordings of this run, and the target directory. "Transcribe" starts the
+3. **Output** — the Whisper and Llama models (the wizard's choice is the
+   default; the full catalog with estimated runtime and RAM is available, and
+   the change is saved for the next run), the default language for new
+   recordings, the estimated run time for the selected recordings, the
+   optional whisper hints (see below), the optional speaker attribution (see
+   below), the recordings of this run with their per-file language and VAD
+   settings (see below), and the target directory. "Transcribe" starts the
    run.
 4. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
@@ -182,10 +183,24 @@ local, everything next to the audio:
 │   └── summary.md
 ```
 
-The Output step also offers the **language** of the recordings (saved in
-`plaud.json`, default: auto-detect). A concrete language is passed to
-Whisper's `-l` flag instead of auto-detection and steers the Llama
-recommendation for non-English recordings (see the wizard's Models step).
+On the Output step, every recording of the run gets its own **language**
+(auto-detect by default; the global choice above is the default for newly
+added recordings, saved in `plaud.json`). A concrete language is passed to
+Whisper's `-l` flag instead of auto-detection and steers the summarization of
+that recording: a concrete non-English language is summarized with a
+multilingual model (the English-centric Llama 3.2 models are skipped - see
+the wizard's Models step). The choice is saved per recording, so the same
+recording keeps its language (and VAD) settings on the next run.
+
+Every recording also gets its own **voice activity detection (VAD)**
+setting, on by default: whisper runs with the small (~864 KB, downloaded
+once) Silero VAD model, which splits the audio into speech segments before
+the transcription. VAD makes long recordings with pauses or noise more
+reliable - without it, whisper can lock into a repetition loop on quiet
+stretches - and keeps the silent parts out of the decoder. The five settings
+(threshold, minimum speech duration, minimum silence duration, speech
+padding, overlap) default to the values whisper.cpp ships for Silero and can
+be tuned per file.
 
 The Output step also offers two optional whisper hints (per machine, saved
 in `plaud.json`): a **recording type** (doctor appointment, team meeting,
