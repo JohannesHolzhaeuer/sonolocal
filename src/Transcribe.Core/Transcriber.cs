@@ -101,6 +101,56 @@ public static class Transcriber
     }
 
     /// <summary>
+    /// How many identical lines in a row count as whisper's repetition loop:
+    /// on hard-to-decode audio (quiet or noisy stretches) the decoder can get
+    /// stuck and emit the same line hundreds of times. A real conversation
+    /// never says the same line three times in a row, so runs of
+    /// <see cref="RepeatedLineThreshold"/> or more identical lines are
+    /// collapsed to one.
+    /// </summary>
+    public const int RepeatedLineThreshold = 3;
+
+    /// <summary>
+    /// Collapses whisper's repetition loops in a transcript: a run of
+    /// <see cref="RepeatedLineThreshold"/> or more identical lines (case- and
+    /// whitespace-insensitive) is reduced to its first line. Lines that are
+    /// not part of such a run - and all line endings - are kept as they are.
+    /// </summary>
+    public static string DeduplicateRepeatedLines(string text)
+    {
+        var lines = text.Split('\n');
+        var result = new List<string>(lines.Length);
+        for (var start = 0; start < lines.Length;)
+        {
+            var end = start + 1;
+            while (end < lines.Length && SameLine(lines[end], lines[start]))
+            {
+                end++;
+            }
+
+            result.Add(lines[start]);
+            if (end - start < RepeatedLineThreshold)
+            {
+                // a short run (at most two identical lines) stays as-is
+                for (var i = start + 1; i < end; i++)
+                {
+                    result.Add(lines[i]);
+                }
+            }
+            // a run of three or more identical lines is a repetition loop:
+            // only the first line is kept
+
+            start = end;
+        }
+
+        return string.Join("\n", result);
+    }
+
+    /// <summary>Whether two transcript lines are the same line (ignoring case and surrounding whitespace).</summary>
+    private static bool SameLine(string a, string b) =>
+        string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Runs whisper on <paramref name="audio"/> and returns the path of the
     /// resulting <c>&lt;transcriptBase&gt;.txt</c>. When <paramref name="onProgress"/>
     /// is given, whisper runs with <c>--print-progress</c> and the percentage
@@ -108,7 +158,9 @@ public static class Transcriber
     /// <paramref name="onProgress"/> or <paramref name="onLogLine"/> is given,
     /// the process goes through the streaming seam (not <paramref name="runner"/>)
     /// and every stderr line - whisper's verbose output - is delivered to
-    /// <paramref name="onLogLine"/> when it is set.
+    /// <paramref name="onLogLine"/> when it is set. Repetition loops in the
+    /// resulting transcript are collapsed (see
+    /// <see cref="DeduplicateRepeatedLines"/>).
     /// </summary>
     public static string Transcribe(
         string whisper,
@@ -151,7 +203,23 @@ public static class Transcriber
             throw new ProcessingException("whisper finished, but produced no transcript");
         }
 
+        CollapseRepetitionLoop(transcript);
         return transcript;
+    }
+
+    /// <summary>
+    /// Collapses repetition loops in a finished transcript file in place (see
+    /// <see cref="DeduplicateRepeatedLines"/>); nothing happens when the
+    /// transcript has no loop.
+    /// </summary>
+    private static void CollapseRepetitionLoop(string transcript)
+    {
+        var text = File.ReadAllText(transcript);
+        var cleaned = DeduplicateRepeatedLines(text);
+        if (!string.Equals(cleaned, text, StringComparison.Ordinal))
+        {
+            File.WriteAllText(transcript, cleaned);
+        }
     }
 
     /// <summary>Up to the last <paramref name="maxChars"/> characters of a process output (for error messages).</summary>
