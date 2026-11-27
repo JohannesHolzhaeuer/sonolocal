@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.9.0...v0.10.0) (2026-11-27)
+
+
+### Features
+
+* wizard-like workbench with per-source pages ([7a9d151](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/7a9d1516ec7607d7590c581e94e6e2ca93a78790))
+
 ## [0.9.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.2...v0.9.0) (2026-11-26)
 
 
