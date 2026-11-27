@@ -109,6 +109,66 @@ public class TranscriberTests
     }
 
     [Fact]
+    public void Transcribe_WithLogLineOnlyUsesTheStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var wav = dir.CreateFile("a.wav");
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var plainRunnerCalled = false;
+        var logLines = new List<string>();
+        string[]? command = null;
+
+        Transcriber.Transcribe(
+            "whisper-cli", "m.bin", wav, baseName,
+            runner: (_, _, _) =>
+            {
+                plainRunnerCalled = true;
+                throw new InvalidOperationException("plain runner must not run");
+            },
+            _ => { }, 4,
+            onLogLine: logLines.Add,
+            streaming: (cmd, _, line) =>
+            {
+                command = cmd;
+                line("read_audio_data: reading audio data ...");
+                line("whisper_print_progress_callback: progress =  42%");
+                File.WriteAllText(baseName + ".txt", "hello");
+                return (0, "ok");
+            });
+
+        Assert.False(plainRunnerCalled);
+        Assert.Equal(new[] { "read_audio_data: reading audio data ...", "whisper_print_progress_callback: progress =  42%" }, logLines);
+        // no progress callback: the verbose lines are logged, no progress flag
+        Assert.DoesNotContain("--print-progress", command!);
+    }
+
+    [Fact]
+    public void Transcribe_WithProgressAndLogLineStreamsBoth()
+    {
+        using var dir = new TempDir();
+        var wav = dir.CreateFile("a.wav");
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var seen = new List<int>();
+        var logLines = new List<string>();
+
+        Transcriber.Transcribe(
+            "whisper-cli", "m.bin", wav, baseName,
+            runner: (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4,
+            onProgress: seen.Add,
+            onLogLine: logLines.Add,
+            streaming: (_, _, line) =>
+            {
+                line("whisper_print_progress_callback: progress =  42%");
+                File.WriteAllText(baseName + ".txt", "hello");
+                return (0, "ok");
+            });
+
+        Assert.Equal(new[] { 42 }, seen);
+        Assert.Equal(new[] { "whisper_print_progress_callback: progress =  42%" }, logLines);
+    }
+
+    [Fact]
     public void Transcribe_WithProgressSurfacesWhisperFailures()
     {
         using var dir = new TempDir();

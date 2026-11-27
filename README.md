@@ -128,8 +128,8 @@ workbench is a short wizard-like flow — source, recordings, models, run:
    is not already FLAC is converted to FLAC with a self-provisioned
    [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
    before the pipeline runs. On all three pages you select the recordings
-   to process; ones that were already imported are marked and get
-   re-processed.
+   to process; ones that were already imported are marked, and re-processing
+    skips the steps that already completed (import, transcript, summary).
 3. **Output** — the Whisper and Llama models (the wizard's choice is the
    default; the full catalog with estimated runtime and RAM is available,
    and the change is saved for the next run), the estimated run time for
@@ -138,9 +138,10 @@ workbench is a short wizard-like flow — source, recordings, models, run:
    the run.
 4. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
-   indeterminate), a timestamped milestone log (a model that is missing is
-   downloaded right there, with its own log line), and an "Open recordings
-   folder" button. When everything is done — or after an error — "Start
+   indeterminate), a timestamped log whose text can be selected and copied — milestones
+   plus the verbose output of ffmpeg, whisper and llama (a model that is
+   missing is downloaded right there, with its own log line) — and an "Open
+   recordings folder" button. When everything is done — or after an error — "Start
    again" goes back to the source selection for the next run.
 
 Recordings from all three sources land in their own subdirectory and are

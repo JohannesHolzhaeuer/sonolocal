@@ -40,7 +40,8 @@ public sealed partial class MainWindow : Window
             _service.BaseDir,
             AppPaths.DefaultRecordingsDir,
             milestone: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowMilestone(line)),
-            progress: percent => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowProgress(percent)));
+            progress: percent => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowProgress(percent)),
+            logLine: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowLogLine(line)));
 
         _wizardPages =
         [

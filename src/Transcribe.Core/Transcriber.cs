@@ -104,8 +104,11 @@ public static class Transcriber
     /// Runs whisper on <paramref name="audio"/> and returns the path of the
     /// resulting <c>&lt;transcriptBase&gt;.txt</c>. When <paramref name="onProgress"/>
     /// is given, whisper runs with <c>--print-progress</c> and the percentage
-    /// from its stderr lines is reported through the callback (the process goes
-    /// through the streaming seam, not <paramref name="runner"/>).
+    /// from its stderr lines is reported through the callback. When
+    /// <paramref name="onProgress"/> or <paramref name="onLogLine"/> is given,
+    /// the process goes through the streaming seam (not <paramref name="runner"/>)
+    /// and every stderr line - whisper's verbose output - is delivered to
+    /// <paramref name="onLogLine"/> when it is set.
     /// </summary>
     public static string Transcribe(
         string whisper,
@@ -118,20 +121,24 @@ public static class Transcriber
         int timeoutMs = DefaultTimeoutMs,
         string? initialPrompt = null,
         Action<int>? onProgress = null,
+        Action<string>? onLogLine = null,
         StreamingRunner? streaming = null)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
-        (int rc, string output) = onProgress is null
+        (int rc, string output) = onProgress is null && onLogLine is null
             ? runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt), null, timeoutMs)
             : (streaming ??= DefaultStreamingRunner())(
-                BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt, progress: true),
+                BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
+                    progress: onProgress is not null),
                 timeoutMs,
                 line =>
                 {
-                    if (TryParseProgress(line, out var percent))
+                    if (onProgress is not null && TryParseProgress(line, out var percent))
                     {
                         onProgress(percent);
                     }
+
+                    onLogLine?.Invoke(line);
                 });
         if (rc != 0)
         {

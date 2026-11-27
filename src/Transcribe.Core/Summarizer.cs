@@ -17,22 +17,35 @@ public static class Summarizer
     /// <summary>How long one summarization may take (safety net, not an estimate).</summary>
     public const int DefaultTimeoutMs = 2 * 60 * 60 * 1000;
 
-    /// <summary>Prompt context. Holds roughly 90 minutes of transcript plus the summary.</summary>
-    public const int ContextSize = 16384;
+    /// <summary>Smallest context allocated (short prompts still need template + output room).</summary>
+    public const int MinContext = 4096;
+
+    /// <summary>
+    /// Largest context allocated. The Qwen3 models in the catalog support it
+    /// natively; the transcript cap (<see cref="MaxTranscriptChars"/>) is chosen
+    /// so that no prompt ever needs more.
+    /// </summary>
+    public const int MaxContext = 32768;
 
     /// <summary>Maximum number of summary tokens to generate.</summary>
     public const int MaxTokens = 1024;
 
     /// <summary>
-    /// Longest transcript embedded in the prompt. At ~3.5 chars/token this keeps
-    /// prompt + instructions + output budget inside <see cref="ContextSize"/>.
+    /// Longest transcript embedded in the prompt. At ~3 chars/token (a
+    /// conservative estimate; measured German transcripts tokenize at ~4) this
+    /// keeps prompt + instructions + output budget inside <see cref="MaxContext"/>.
     /// </summary>
-    public const int MaxTranscriptChars = 48000;
+    public const int MaxTranscriptChars = 90000;
 
     /// <summary>End-of-transcript marker; the model output is extracted after the last occurrence.</summary>
     public const string Marker = "TRANSCRIPT>>>";
 
-    /// <summary>Builds the summarization prompt around the transcript.</summary>
+    /// <summary>
+    /// Builds the summarization prompt around the transcript. The leading
+    /// <c>/no_think</c> line switches the Qwen3 models off their chain-of-thought
+    /// mode (other models treat it as an inert instruction line), so the whole
+    /// output budget goes to the summary itself.
+    /// </summary>
     public static string BuildPrompt(string transcript)
     {
         var text = transcript.Trim();
@@ -42,6 +55,7 @@ public static class Summarizer
         }
 
         return
+            "/no_think\n" +
             "Write a summary of the transcript below.\n" +
             "- Write the summary in the same language as the transcript.\n" +
             "- Start with a short overview of 2 to 4 sentences.\n" +
@@ -56,8 +70,27 @@ public static class Summarizer
             Marker + "\n";
     }
 
+    /// <summary>
+    /// The prompt context for one summarization: the smallest power of two that
+    /// holds the prompt (estimated at a conservative 3 chars/token) plus the
+    /// output budget and headroom, clamped to
+    /// <c>[<see cref="MinContext"/>, <see cref="MaxContext"/>]</c>.
+    /// </summary>
+    public static int ContextSizeFor(string prompt)
+    {
+        var estimatedPromptTokens = (long)prompt.Length / 3;
+        var needed = estimatedPromptTokens + MaxTokens + 512;
+        var context = MinContext;
+        while (context < needed && context < MaxContext)
+        {
+            context *= 2;
+        }
+
+        return Math.Min(context, MaxContext);
+    }
+
     /// <summary>The llama-cli command line for one summarization.</summary>
-    public static string[] BuildCommand(string llama, string model, string promptFile, int threads) =>
+    public static string[] BuildCommand(string llama, string model, string promptFile, int threads, int contextSize) =>
     [
         llama,
         "-m", model,
@@ -65,7 +98,7 @@ public static class Summarizer
         "-st", // single turn; with a predefined prompt this is non-interactive
         "--no-display-prompt",
         "--no-warmup",
-        "-c", ContextSize.ToString(CultureInfo.InvariantCulture),
+        "-c", contextSize.ToString(CultureInfo.InvariantCulture),
         "-n", MaxTokens.ToString(CultureInfo.InvariantCulture),
         "--temp", "0.3",
         "-t", threads.ToString(CultureInfo.InvariantCulture),
@@ -89,7 +122,9 @@ public static class Summarizer
         Action<string> milestone,
         int threads,
         int timeoutMs = DefaultTimeoutMs,
-        string? promptDir = null)
+        string? promptDir = null,
+        Action<string>? onLogLine = null,
+        ProcessRunner.StreamingRunner? streaming = null)
     {
         var transcript = File.ReadAllText(transcriptPath);
         if (string.IsNullOrWhiteSpace(transcript))
@@ -100,11 +135,16 @@ public static class Summarizer
         promptDir ??= Path.Combine(Provisioner.DefaultBuildArea(), "prompts");
         Directory.CreateDirectory(promptDir);
         var promptFile = Path.Combine(promptDir, $"summary-{Path.GetFileNameWithoutExtension(transcriptPath)}.txt");
-        File.WriteAllText(promptFile, BuildPrompt(transcript), Encoding.UTF8);
+        var prompt = BuildPrompt(transcript);
+        var contextSize = ContextSizeFor(prompt);
+        File.WriteAllText(promptFile, prompt, Encoding.UTF8);
         try
         {
             milestone("summarizing ...");
-            var (rc, output) = runner(BuildCommand(llama, model, promptFile, threads), null, timeoutMs);
+            var (rc, output) = onLogLine is null
+                ? runner(BuildCommand(llama, model, promptFile, threads, contextSize), null, timeoutMs)
+                : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
+                    BuildCommand(llama, model, promptFile, threads, contextSize), timeoutMs, onLogLine);
             if (rc != 0)
             {
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -130,6 +170,9 @@ public static class Summarizer
     /// everything after the last <see cref="Marker"/> line and before the
     /// trailing <c>[ Prompt: ... | Generation: ... ]</c> timing line. The
     /// banner, the echoed prompt and the trailing blank lines are dropped.
+    /// For long prompts llama-cli truncates the echoed prompt ("... (truncated)"),
+    /// so the marker is missing from the output; then the generation follows the
+    /// truncation line instead.
     /// </summary>
     public static string ExtractSummary(string output)
     {
@@ -146,11 +189,21 @@ public static class Summarizer
 
         var body = string.Join('\n', lines[..end]);
         var index = body.LastIndexOf(Marker, StringComparison.Ordinal);
-        if (index < 0)
+        if (index >= 0)
         {
-            throw new ProcessingException("could not locate the model output in llama's stdout");
+            return body[(index + Marker.Length)..].Trim();
         }
 
-        return body[(index + Marker.Length)..].Trim();
+        // the echoed prompt was truncated by llama-cli: the generation starts
+        // after the truncation line
+        for (var i = end - 1; i >= 0; i--)
+        {
+            if (lines[i].Contains("(truncated)", StringComparison.Ordinal))
+            {
+                return string.Join('\n', lines[(i + 1)..end]).Trim();
+            }
+        }
+
+        throw new ProcessingException("could not locate the model output in llama's stdout");
     }
 }

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
@@ -7,12 +10,16 @@ namespace Transcribe.App.Workbench;
 
 /// <summary>
 /// Step 4: the run itself. Shows the per-model estimates, the live progress
-/// and the milestone log; when everything is done, "Start again" goes back to
-/// the source selection.
+/// and the milestone log (selectable, so the tool output can be copied); when
+/// everything is done, "Start again" goes back to the source selection.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage
 {
     private readonly RecordingService _recordings;
+    private readonly object _logLock = new();
+    private readonly StringBuilder _logPending = new();
+    private int _logFlushScheduled;
+
     private WorkbenchContext? _context;
     private bool _started;
     private bool _running;
@@ -49,6 +56,12 @@ public sealed partial class ProcessingPage : WorkbenchPage
         _running = false;
         StatusText.Text = "";
         LogText.Text = "";
+        lock (_logLock)
+        {
+            _logPending.Clear();
+        }
+
+        Interlocked.Exchange(ref _logFlushScheduled, 0);
         StartAgainButton.IsEnabled = false;
     }
 
@@ -125,6 +138,8 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
     public override void ShowMilestone(string line) => Log(line);
 
+    public override void ShowLogLine(string line) => Log(line);
+
     public override void ShowProgress(double? percent)
     {
         if (percent is null)
@@ -141,10 +156,55 @@ public sealed partial class ProcessingPage : WorkbenchPage
         }
     }
 
+    // Milestones are few, but the verbose tool lines (ffmpeg, whisper, llama)
+    // arrive from background threads at token rate; buffer them and flush as
+    // one batch on the UI thread instead of re-laying-out per line.
     private void Log(string line)
     {
-        LogText.Text += $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}";
-        LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+        lock (_logLock)
+        {
+            _logPending
+                .Append('[')
+                .Append(DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture))
+                .Append("] ")
+                .Append(line)
+                .Append(Environment.NewLine);
+        }
+
+        if (Interlocked.CompareExchange(ref _logFlushScheduled, 1, 0) != 0)
+        {
+            return; // a flush is already scheduled; it drains the whole buffer
+        }
+
+        DispatcherQueue.TryEnqueue(FlushLog);
+    }
+
+    private void FlushLog()
+    {
+        string batch;
+        lock (_logLock)
+        {
+            batch = _logPending.ToString();
+            _logPending.Clear();
+        }
+
+        if (batch.Length > 0)
+        {
+            LogText.Text += batch;
+            LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+        }
+
+        Interlocked.Exchange(ref _logFlushScheduled, 0);
+        bool more;
+        lock (_logLock)
+        {
+            more = _logPending.Length > 0;
+        }
+
+        if (more)
+        {
+            DispatcherQueue.TryEnqueue(FlushLog); // lines arrived during the flush
+        }
     }
 
     // -- actions --------------------------------------------------------------------
