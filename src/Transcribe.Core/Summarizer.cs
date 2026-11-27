@@ -100,6 +100,11 @@ public static class Summarizer
         "--no-warmup",
         "-c", contextSize.ToString(CultureInfo.InvariantCulture),
         "-n", MaxTokens.ToString(CultureInfo.InvariantCulture),
+        // q8_0 KV cache: at the 32768 context the f16 cache alone is ~10 GB;
+        // quantized it is ~5 GB, which fits on integrated GPUs (shared memory)
+        // and costs a negligible quality drop for summarization
+        "-ctk", "q8_0",
+        "-ctv", "q8_0",
         "--temp", "0.3",
         "-t", threads.ToString(CultureInfo.InvariantCulture),
     ];
