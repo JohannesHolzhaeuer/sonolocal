@@ -95,6 +95,44 @@ public class ModelsTests
     }
 
     [Fact]
+    public void Languages_AutoIsFirstAndTheCodesAreUnique()
+    {
+        Assert.Equal("auto", Models.Languages[0].Code);
+        Assert.Contains(Models.Languages, l => l.Code == "de");
+        Assert.Contains(Models.Languages, l => l.Code == "en");
+        Assert.Equal(Models.Languages.Count, Models.Languages.Select(l => l.Code).Distinct().Count());
+    }
+
+    [Theory]
+    [InlineData(14, "de", "Qwen3 8B")]    // without a language: Llama 3.2 3B (2.5 + 8 fits in 14)
+    [InlineData(8, "de", "Qwen3 8B")]     // without a language: the Llama 3.2 1B floor
+    [InlineData(24, "ja", "Qwen3 14B")]   // the same Qwen3 that auto picks when it already wins
+    [InlineData(64, "fr", "Qwen3 14B")]   // Qwen3 32B stays excluded on CPU
+    [InlineData(14, "en", "Llama 3.2 3B")]  // English: English-centric models are fine
+    [InlineData(14, "auto", "Llama 3.2 3B")] // auto-detect: no preference
+    public void Recommend_ANonEnglishLanguagePrefersTheMultilingualLlamaModels(
+        long ramGb, string language, string expectedLlama)
+    {
+        var recommendation = Models.Recommend(System(ramGb), backend: "cpu", language: language);
+        Assert.Equal(expectedLlama, recommendation.Llama.Name);
+        // the whisper choice does not depend on the language
+        Assert.Equal(Models.Recommend(System(ramGb), backend: "cpu").Whisper, recommendation.Whisper);
+        if (language is not ("auto" or "en"))
+        {
+            Assert.Contains("English-centric", recommendation.Reason);
+        }
+    }
+
+    [Fact]
+    public void Recommend_AKnownNonEnglishLanguageKeepsCudaQwen332B()
+    {
+        // Qwen3 32B is multilingual: it is still recommended on a big CUDA GPU
+        var recommendation = Models.Recommend(System(64, cuda: true, vramGb: 24), backend: "cuda", language: "de");
+        Assert.Equal("Qwen3 32B", recommendation.Llama.Name);
+        Assert.Contains("English-centric", recommendation.Reason);
+    }
+
+    [Fact]
     public void Recommend_CudaBackendWithoutGpuStaysOnCpuTier()
     {
         var recommendation = Models.Recommend(System(64, cuda: false), backend: "cuda");

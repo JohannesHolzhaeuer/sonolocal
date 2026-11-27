@@ -35,6 +35,9 @@ public sealed partial class OutputPage : WorkbenchPage
         LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new Choice(m, m.Name)).ToList();
         Select(WhisperBox, context.WhisperModel);
         Select(LlamaBox, context.LlamaModel);
+        LanguageBox.ItemsSource = Models.Languages;
+        LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == context.Language)
+            ?? Models.Languages[0];
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == context.RecordingType)
             ?? WhisperPrompt.Types[0];
@@ -64,6 +67,14 @@ public sealed partial class OutputPage : WorkbenchPage
 
         SaveSettings();
         ShowEstimates();
+    }
+
+    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loaded)
+        {
+            SaveSettings();
+        }
     }
 
     private void OnHintChanged(object sender, SelectionChangedEventArgs e)
@@ -108,6 +119,7 @@ public sealed partial class OutputPage : WorkbenchPage
 
         context.WhisperModel = (WhisperBox.SelectedItem as Choice)?.Model.File ?? context.WhisperModel;
         context.LlamaModel = (LlamaBox.SelectedItem as Choice)?.Model.File ?? context.LlamaModel;
+        context.Language = (LanguageBox.SelectedItem as Language)?.Code ?? "auto";
         context.RecordingType = (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general";
         var dictionary = DictionaryBox.Text.Trim();
         context.Dictionary = dictionary.Length == 0 ? null : dictionary;
@@ -125,6 +137,7 @@ public sealed partial class OutputPage : WorkbenchPage
             WhisperDictionary = context.Dictionary,
             SpeakerAttribution = context.SpeakerAttribution,
             HfToken = context.HfToken,
+            Language = context.Language,
         }, context.BaseDir);
     }
 

@@ -55,6 +55,13 @@ public sealed record ModelInfo(
 /// <summary>The setup's default model choice plus a short rationale.</summary>
 public sealed record Recommendation(ModelInfo Whisper, ModelInfo Llama, string Reason);
 
+/// <summary>
+/// One selectable recording language: <see cref="Code"/> is whisper's
+/// <c>-l</c> value, <see cref="Name"/> the display name. <c>auto</c> means
+/// whisper detects the language itself.
+/// </summary>
+public sealed record Language(string Code, string Name);
+
 /// <summary>Model catalog and per-system model recommendations.</summary>
 public static class Models
 {
@@ -80,6 +87,43 @@ public static class Models
     ];
 
     /// <summary>
+    /// The languages the user can pick for the recording (whisper supports far
+    /// more; this is the curated common list). The first entry, <c>auto</c>,
+    /// lets whisper detect the language.
+    /// </summary>
+    public static readonly IReadOnlyList<Language> Languages =
+    [
+        new("auto", "Auto (detect)"),
+        new("de", "German (Deutsch)"),
+        new("en", "English"),
+        new("fr", "French (Français)"),
+        new("es", "Spanish (Español)"),
+        new("it", "Italian (Italiano)"),
+        new("pt", "Portuguese (Português)"),
+        new("nl", "Dutch (Nederlands)"),
+        new("pl", "Polish (Polski)"),
+        new("cs", "Czech (Čeština)"),
+        new("da", "Danish (Dansk)"),
+        new("sv", "Swedish (Svenska)"),
+        new("no", "Norwegian (Norsk)"),
+        new("fi", "Finnish (Suomi)"),
+        new("hu", "Hungarian (Magyar)"),
+        new("ro", "Romanian (Română)"),
+        new("el", "Greek (Ελληνικά)"),
+        new("tr", "Turkish (Türkçe)"),
+        new("ru", "Russian (Русский)"),
+        new("uk", "Ukrainian (Українська)"),
+        new("ar", "Arabic (العربية)"),
+        new("hi", "Hindi (हिन्दी)"),
+        new("ja", "Japanese (日本語)"),
+        new("ko", "Korean (한국어)"),
+        new("zh", "Chinese (中文)"),
+        new("vi", "Vietnamese (Tiếng Việt)"),
+        new("th", "Thai (ไทย)"),
+        new("id", "Indonesian (Bahasa Indonesia)"),
+    ];
+
+    /// <summary>
     /// Resolves a saved model file name to its catalog entry. A file that is not
     /// in the catalog (e.g. a <c>.gguf</c> the user dropped into the models
     /// directory) becomes a minimal entry; its download URL is never used because
@@ -100,22 +144,32 @@ public static class Models
     /// audio buffers. The largest model that fits wins; when nothing fits (very
     /// small or unknown RAM), the smallest model of the family is the floor.
     /// Qwen3 32B is impractical on CPU (~1.5 tok/s), so it is only recommended
-    /// with a CUDA GPU that has at least 24 GiB of VRAM. The user can always
-    /// pick any other model (wizard Models step or workbench).
+    /// with a CUDA GPU that has at least 24 GiB of VRAM. For a recording in a
+    /// concrete non-English language the English-centric Llama 3.2 models are
+    /// skipped and the multilingual Qwen3 models are recommended instead (all
+    /// whisper models in the catalog are multilingual, so the whisper choice
+    /// does not depend on the language). The user can always pick any other
+    /// model (wizard Models step or workbench).
     /// </summary>
-    public static Recommendation Recommend(SystemInfo system, string backend = "cpu")
+    public static Recommendation Recommend(SystemInfo system, string backend = "cpu", string? language = "auto")
     {
         const double headroomGb = 8; // OS + app + audio buffers
         var ram = system.RamGb;
         var hasCuda = backend == "cuda" && system.HasGpu;
         var vram = system.Gpus.Select(g => g.VramBytes ?? 0).DefaultIfEmpty(0).Max() / 1024d / 1024 / 1024;
+        var nonEnglish = !string.IsNullOrWhiteSpace(language)
+            && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(language, "en", StringComparison.OrdinalIgnoreCase);
 
         var (whisper, whisperFits) = LargestFitting(WhisperModels, ram, headroomGb);
 
         // Qwen3 32B only makes sense on a CUDA GPU with enough VRAM (too slow
-        // on CPU, and it does not fit into smaller VRAM either).
+        // on CPU, and it does not fit into smaller VRAM either); for a
+        // non-English recording only the multilingual Qwen3 models are
+        // recommended (Llama 3.2 is English-centric).
         var llamaModels = LlamaModels
             .Where(m => m.Name != "Qwen3 32B" || (hasCuda && vram >= 24))
+            .Where(m => nonEnglish is false || m.Name.StartsWith("Qwen3", StringComparison.Ordinal))
             .ToList();
         var (llama, llamaFits) = LargestFitting(llamaModels, ram, headroomGb);
 
@@ -127,6 +181,10 @@ public static class Models
             : llamaFits
                 ? $"~{llama.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
                 : "RAM too tight: smallest llama model";
+        if (nonEnglish)
+        {
+            llamaReason = $"non-English recording: English-centric models skipped; {llamaReason}";
+        }
 
         return new Recommendation(
             whisper, llama,

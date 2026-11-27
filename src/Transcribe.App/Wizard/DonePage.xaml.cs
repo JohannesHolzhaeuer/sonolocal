@@ -29,6 +29,7 @@ public sealed partial class DonePage : WizardPage
                 LlamaModel = context.LlamaModel,
                 SpeakerAttribution = context.SpeakerAttribution,
                 HfToken = context.HfToken,
+                Language = context.Language,
             }, context.BaseDir);
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
@@ -50,6 +51,7 @@ public sealed partial class DonePage : WizardPage
             lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
             lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
+            lines.Add($"language:  {LanguageName(context.Language)}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
         }
 
@@ -68,4 +70,7 @@ public sealed partial class DonePage : WizardPage
 
     private static string ModelName(string family, string? file) =>
         file is null ? "recommendation" : Models.Resolve(family, file).Name;
+
+    private static string LanguageName(string code) =>
+        Models.Languages.FirstOrDefault(l => l.Code == code)?.Name ?? code;
 }

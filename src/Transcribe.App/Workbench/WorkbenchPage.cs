@@ -51,6 +51,9 @@ public sealed class WorkbenchContext
 
     public string? Dictionary { get; set; }
 
+    /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect).</summary>
+    public string Language { get; set; } = "auto";
+
     /// <summary>The optional speaker attribution (pyannote) for this run.</summary>
     public bool SpeakerAttribution { get; set; }
 

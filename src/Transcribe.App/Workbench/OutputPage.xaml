@@ -23,6 +23,10 @@
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="16">
                     <StackPanel Spacing="2" Width="300">
+                        <TextBlock Text="Language of the recordings" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" SelectionChanged="OnLanguageChanged" />
+                    </StackPanel>
+                    <StackPanel Spacing="2" Width="300">
                         <TextBlock Text="Recording type (whisper hint, optional)" FontSize="12" Opacity="0.7" />
                         <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" SelectionChanged="OnHintChanged" />
                     </StackPanel>

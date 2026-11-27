@@ -10,6 +10,10 @@
                 <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                            Text="The recommendation for this machine is preselected - pick any model you like. The models run one after the other, never in parallel, so each only needs to fit in your RAM on its own." />
                 <StackPanel Spacing="4">
+                    <TextBlock Text="language of the recordings" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="LanguageBox" Width="260" HorizontalAlignment="Left" SelectionChanged="OnLanguageChanged" />
+                </StackPanel>
+                <StackPanel Spacing="4">
                     <TextBlock Text="whisper (transcription)" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="WhisperBox" Width="260" HorizontalAlignment="Left" SelectionChanged="OnModelChanged" />
                 </StackPanel>

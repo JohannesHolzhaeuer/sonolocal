@@ -133,6 +133,7 @@ public sealed partial class MainWindow : Window
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
+        _workbenchContext.Language = settings?.Language ?? "auto";
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
         _workbenchContext.HfToken = settings?.HfToken;
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";

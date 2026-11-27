@@ -35,17 +35,22 @@ public static class Transcriber
         return (rc, stdout + "\n" + stderr);
     };
 
-    /// <summary>The whisper-cli command line for one transcription.</summary>
+    /// <summary>
+    /// The whisper-cli command line for one transcription. <paramref name="language"/>
+    /// is the recording's language (whisper's <c>-l</c> code); the default
+    /// <c>auto</c> lets whisper detect it (the whisper default, <c>en</c>, would
+    /// mistranscribe other languages).
+    /// </summary>
     public static string[] BuildCommand(
         string whisper, string model, string audio, string transcriptBase, int threads,
-        string? initialPrompt = null, bool progress = false)
+        string? initialPrompt = null, bool progress = false, string language = "auto")
     {
         var command = new List<string>
         {
             whisper,
             "-m", model,
             "-f", audio,
-            "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
+            "-l", language,
             // the JSON output carries the per-segment times the speaker attribution needs;
             // it is available in every whisper.cpp build (the TSV flag is not)
             "-otxt", "-oj", "-of", transcriptBase,
@@ -162,7 +167,9 @@ public static class Transcriber
     /// and every stderr line - whisper's verbose output - is delivered to
     /// <paramref name="onLogLine"/> when it is set. Repetition loops in the
     /// resulting transcript are collapsed (see
-    /// <see cref="DeduplicateRepeatedLines"/>).
+    /// <see cref="DeduplicateRepeatedLines"/>). The recording's language goes
+    /// to whisper's <c>-l</c> flag (<paramref name="language"/>, default
+    /// <c>auto</c> = auto-detect).
     /// </summary>
     public static string Transcribe(
         string whisper,
@@ -176,14 +183,16 @@ public static class Transcriber
         string? initialPrompt = null,
         Action<int>? onProgress = null,
         Action<string>? onLogLine = null,
-        StreamingRunner? streaming = null)
+        StreamingRunner? streaming = null,
+        string language = "auto")
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
         (int rc, string output) = onProgress is null && onLogLine is null
-            ? runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt), null, timeoutMs)
+            ? runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
+                language: language), null, timeoutMs)
             : (streaming ??= DefaultStreamingRunner())(
                 BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                    progress: onProgress is not null),
+                    progress: onProgress is not null, language: language),
                 timeoutMs,
                 line =>
                 {

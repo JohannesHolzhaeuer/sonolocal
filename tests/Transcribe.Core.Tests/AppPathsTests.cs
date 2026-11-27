@@ -43,7 +43,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123"), dir.Path);
+            "osteochondroma, pain therapy", true, "hf_abc123", "de"), dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
@@ -54,7 +54,32 @@ public class PlaudStateTests
         Assert.Equal("osteochondroma, pain therapy", settings.WhisperDictionary);
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
-        Assert.Equal(4, PlaudState.SchemaVersion);
+        Assert.Equal("de", settings.Language);
+        Assert.Equal(5, PlaudState.SchemaVersion);
+    }
+
+    [Fact]
+    public void Load_Schema4FillsTheLanguageDefault()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 4, "recordings_dir": "D:\\recordings", "speaker_attribution": true}""");
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.True(settings.SpeakerAttribution);
+        Assert.Equal("auto", settings.Language);
+    }
+
+    [Theory]
+    [InlineData("\"xx\"")]  // a string not in the catalog: must not break the run
+    [InlineData("42")]      // not a string
+    public void Load_UnknownLanguageFallsBackToAuto(string languageJson)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            $"{{\"schema\": 5, \"recordings_dir\": \"D:\\recordings\", \"language\": {languageJson}}}");
+        Assert.Equal("auto", PlaudState.Load(dir.Path)!.Language);
     }
 
     [Fact]
