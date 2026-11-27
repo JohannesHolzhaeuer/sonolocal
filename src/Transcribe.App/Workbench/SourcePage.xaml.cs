@@ -33,8 +33,14 @@ public sealed partial class SourcePage : WorkbenchPage
 
     private void ShowSelected()
     {
-        var selected = (Brush)Application.Current.Resources["SubtleFillColorSecondaryBrush"];
-        var unselected = new SolidColorBrush((Color)Application.Current.Resources["Transparent"]);
+        // The WinUI resource indexer throws (unlike WPF) when a key is missing,
+        // and system themes can define different resources, so resolve the
+        // highlight brush defensively instead of hard-coding a lookup.
+        var selected = Application.Current.Resources
+            .TryGetValue("SubtleFillColorSecondaryBrush", out var value) && value is Brush brush
+            ? brush
+            : new SolidColorBrush(new Color { R = 0x80, G = 0x80, B = 0x80 });
+        var unselected = new SolidColorBrush(new Color()); // fully transparent
         Highlight(DeviceButton, _context?.Source == "device");
         Highlight(CloudButton, _context?.Source == "cloud");
         Highlight(LocalButton, _context?.Source == "local");
