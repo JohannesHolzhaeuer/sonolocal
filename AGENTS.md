@@ -71,10 +71,12 @@ polishing (progress reporting, interruption handling, model re-download UX).
 ├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── App.xaml(.cs)                # app entry
-│   ├── MainWindow.xaml(.cs)         # hosts the wizard or MainView
-│   ├── MainView.xaml(.cs)           # already-configured state
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode)
+│   ├── CheckEnvironmentDialog.xaml(.cs)  # always-available env check + setup (ContentDialog)
+│   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context,
+│   │                                #   Source/Device/Cloud/Local/Output/Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (331 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (530 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

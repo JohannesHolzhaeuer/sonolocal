@@ -329,6 +329,11 @@ public static class Plaud
         File.Exists(AsrPath(recordingsDir, recordingId))
         || FindAudio(recordingsDir, recordingId) is not null;
 
+    /// <summary>True when the recording was fully processed already (transcript + summary exist).</summary>
+    public static bool IsImported(string recordingsDir, string recordingId) =>
+        File.Exists(TranscriptPath(recordingsDir, recordingId))
+        && File.Exists(SummaryPath(recordingsDir, recordingId));
+
     /// <summary>The recording's subdirectory (<c>&lt;recordingsDir&gt;/&lt;id&gt;</c>).</summary>
     public static string RecordingDir(string recordingsDir, string recordingId) =>
         Path.Combine(recordingsDir, recordingId);

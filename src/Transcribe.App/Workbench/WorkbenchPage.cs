@@ -1,0 +1,86 @@
+using Microsoft.UI.Xaml.Controls;
+using Transcribe.Core;
+
+namespace Transcribe.App.Workbench;
+
+/// <summary>One selectable input item of a processing run.</summary>
+/// <param name="Item">The unit the processing run is built from.</param>
+/// <param name="Label">Primary list line (id or file name + date).</param>
+/// <param name="Detail">Secondary list line (duration, download/import state).</param>
+/// <param name="Imported">Whether transcript + summary already exist for it.</param>
+/// <param name="DurationSeconds">Audio length when known (device/cloud), else <see langword="null"/>.</param>
+public sealed record WorkbenchItem(
+    RecordingService.WorkItem Item,
+    string Label,
+    string Detail,
+    bool Imported,
+    double? DurationSeconds);
+
+/// <summary>
+/// Shared state the workbench pages read and update while the user walks
+/// through a processing run: source, selected items, models, and hints.
+/// </summary>
+public sealed class WorkbenchContext
+{
+    public string BaseDir { get; init; } = AppPaths.BaseDir;
+
+    /// <summary>Compute backend the tools are installed for (for time estimates).</summary>
+    public string Backend { get; set; } = "cpu";
+
+    public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
+
+    /// <summary>The selected input source: "device" | "cloud" | "local".</summary>
+    public string Source { get; set; } = "device";
+
+    /// <summary>Device connection: "ble" | "usb".</summary>
+    public string DeviceBackend { get; set; } = "ble";
+
+    /// <summary>USB mount path (usb only).</summary>
+    public string? Mount { get; set; }
+
+    /// <summary>The items selected for processing (written by the source page).</summary>
+    public List<WorkbenchItem> Items { get; set; } = [];
+
+    /// <summary>Whisper model file (<see langword="null"/> = saved default / recommendation).</summary>
+    public string? WhisperModel { get; set; }
+
+    /// <summary>Llama model file (<see langword="null"/> = saved default / recommendation).</summary>
+    public string? LlamaModel { get; set; }
+
+    public string RecordingType { get; set; } = "general";
+
+    public string? Dictionary { get; set; }
+}
+
+/// <summary>
+/// Base class for the workbench pages (source, device, cloud, local, output,
+/// processing). Pages are UserControls; the host calls <see cref="LoadAsync"/>
+/// when the page becomes current, asks <see cref="CanGoForward"/> for the Next
+/// button, and calls <see cref="CommitSelection"/> before leaving a source
+/// page. Long-running steps report through <see cref="ShowMilestone"/> and
+/// <see cref="ShowProgress"/>.
+/// </summary>
+public abstract class WorkbenchPage : UserControl
+{
+    public abstract string Title { get; }
+
+    /// <summary>Raised when the page's readiness may have changed (async work finished).</summary>
+    public event EventHandler? StateChanged;
+
+    protected void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Called when the page becomes current.</summary>
+    public virtual Task LoadAsync(WorkbenchContext context) => Task.CompletedTask;
+
+    /// <summary>Whether the Next button should be enabled right now.</summary>
+    public virtual bool CanGoForward(WorkbenchContext context) => true;
+
+    /// <summary>Writes the items the user selected on this page into the context.</summary>
+    public virtual void CommitSelection(WorkbenchContext context) { }
+
+    /// <summary>A milestone line of the step currently running on this page.</summary>
+    public virtual void ShowMilestone(string line) { }
+
+    /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
+    public virtual void ShowProgress(double? percent) { }
+}

@@ -1,0 +1,150 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Transcribe.Core;
+
+namespace Transcribe.App;
+
+/// <summary>
+/// The always-available environment check: shows the state of the tools
+/// (whisper, llama, plaude CLI) for the current backend and can set up
+/// whatever is missing - or fall back to the full setup wizard.
+/// </summary>
+public sealed partial class CheckEnvironmentDialog : ContentDialog
+{
+    private readonly SetupService _service;
+    private SystemInfo? _system;
+    private string _backend = "cpu";
+    private string _lastLine = "";
+    private bool _busy;
+
+    /// <summary>Raised when the user wants the full setup wizard instead.</summary>
+    public event EventHandler? WizardRequested;
+
+    public CheckEnvironmentDialog(SetupService service)
+    {
+        InitializeComponent();
+        _service = service;
+        _ = UpdateAsync();
+    }
+
+    private async Task UpdateAsync()
+    {
+        var baseDir = _service.BaseDir;
+        _system = await Task.Run(() => _service.DetectSystem());
+        var envState = EnvironmentState.Load(baseDir);
+        _backend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
+            ? s
+            : _service.PickBackend(_system);
+
+        var statuses = await Task.Run(() => new Provisioner(baseDir).CheckAll(Tools.All, _backend));
+        var plaudeOk = _service.PlaudeAvailable();
+        var recordingsDir = PlaudState.LoadRecordingsDir(baseDir);
+
+        SystemText.Text = $"{_system.Describe()}   (compute backend: {_backend})";
+        StatusPanel.Children.Clear();
+        foreach (var status in statuses)
+        {
+            StatusPanel.Children.Add(StatusLine(
+                status.Ok,
+                status.Spec.Name,
+                status.Ok ? $"installed ({(status.Version ?? status.Path ?? "?")})" : status.Detail));
+        }
+
+        StatusPanel.Children.Add(StatusLine(plaudeOk, "plaude CLI (device source)",
+            plaudeOk ? "available" : "not set up"));
+        StatusPanel.Children.Add(StatusLine(
+            recordingsDir is not null, "recordings directory",
+            recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
+
+        SetupToolsButton.IsEnabled = !statuses.All(s => s.Ok);
+        SetupPlaudeButton.IsEnabled = !plaudeOk;
+    }
+
+    private static TextBlock StatusLine(bool ok, string name, string detail) => new()
+    {
+        Text = $"{(ok ? "✓" : "✗")}  {name} - {detail}",
+        FontSize = 13,
+        TextWrapping = TextWrapping.Wrap,
+    };
+
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        SetupToolsButton.IsEnabled = !busy;
+        SetupPlaudeButton.IsEnabled = !busy;
+    }
+
+    private void LogLine(string line)
+    {
+        _lastLine = line;
+        LogText.Text += line + Environment.NewLine;
+    }
+
+    private async void OnSetupTools(object sender, RoutedEventArgs e)
+    {
+        if (_system is null || _busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        LogText.Text = "";
+        try
+        {
+            var statuses = await _service.EnsureToolsAsync(
+                _backend,
+                _system,
+                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
+                downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
+                    BusyText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"));
+            if (statuses.All(s => s.Ok))
+            {
+                _service.RecordEnvironment(_backend, statuses);
+            }
+
+            BusyText.Text = statuses.All(s => s.Ok)
+                ? "All tools are ready."
+                : "Some tools could not be set up; see the ERROR lines in the log.";
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+
+        await UpdateAsync();
+    }
+
+    private async void OnSetupPlaude(object sender, RoutedEventArgs e)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        LogText.Text = "";
+        try
+        {
+            var toolchain = new PlaudToolchain(
+                _service.BaseDir,
+                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)));
+            var status = await toolchain.EnsureAsync();
+            BusyText.Text = status.Ok
+                ? "plaude CLI ready."
+                : $"plaude CLI setup failed: {status.Detail}";
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+
+        await UpdateAsync();
+    }
+
+    private void OnWizard(object sender, RoutedEventArgs e)
+    {
+        WizardRequested?.Invoke(this, EventArgs.Empty);
+        Hide();
+    }
+}

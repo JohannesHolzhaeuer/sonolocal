@@ -1,0 +1,26 @@
+<wb:WorkbenchPage
+    x:Class="Transcribe.App.Workbench.CloudPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Transcribe.App.Workbench">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Plaud cloud" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock x:Name="StatusText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="SetupButton" Content="Set up (Node.js + CLI, ~90 MB, once)" Click="OnSetup" Visibility="Collapsed" />
+            <Button x:Name="LoginButton" Content="Log in" Click="OnLogin" IsEnabled="False" />
+            <Button x:Name="ListButton" Content="List files" Click="OnList" IsEnabled="False" />
+        </StackPanel>
+        <ListBox x:Name="ItemList" Height="220" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <TextBlock Text="{Binding Label}" Width="260" FontFamily="Cascadia Mono" FontSize="13" />
+                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="SelectionText" FontSize="13" Opacity="0.75" />
+    </StackPanel>
+</wb:WorkbenchPage>

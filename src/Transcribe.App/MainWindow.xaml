@@ -5,12 +5,19 @@
     Title="transcribe">
     <Grid Padding="24">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <Grid Grid.Row="0" Margin="0,0,0,16">
+            <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="CheckEnvironmentButton" Content="Check environment"
+                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCheckEnvironment" />
+        </Grid>
+
         <Border
-            Grid.Row="0"
+            Grid.Row="1"
             Padding="24"
             CornerRadius="8"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
@@ -19,7 +26,7 @@
 
         <StackPanel
             x:Name="NavBar"
-            Grid.Row="1"
+            Grid.Row="2"
             Orientation="Horizontal"
             HorizontalAlignment="Right"
             Margin="0,16,0,0">

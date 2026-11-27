@@ -373,6 +373,35 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SummarizeAsync_MissingModelDownloadsItWithAMilestone()
+    {
+        // the default ensureModel (no injection) downloads the missing model through
+        // the injected downloadFile and reports the download as a milestone line
+        _spareBase = new TempDir();
+        var recordings = Path.Combine(_spareBase.Path, "recordings");
+        var download = new FakeDownload();
+        var milestones = new List<string>();
+        var service = new RecordingService(
+            _spareBase.Path,
+            recordings,
+            milestone: milestones.Add,
+            findPlaud: () => "C:\\plaude.exe",
+            plaudeCommand: (_, _) => (Plaud.ExitOk, "[]", ""),
+            runner: new FakeModels().Run,
+            findTool: spec => "C:\\tools\\llama.exe",
+            downloadFile: download.Run);
+        WriteRecordingFile(Plaud.TranscriptPath(recordings, "1730000000"), "TRANSCRIPT");
+        var llama = Models.LlamaModels[0];
+
+        var summary = await service.SummarizeAsync("1730000000", llama);
+
+        Assert.Equal(Plaud.SummaryPath(recordings, "1730000000"), summary);
+        Assert.True(File.Exists(Path.Combine(_spareBase.Path, "models", "llama", llama.File)));
+        Assert.Equal(llama.DownloadUrl, download.Urls.Single());
+        Assert.Contains($"downloading model {llama.Name} ({llama.File}) ...", milestones);
+    }
+
+    [Fact]
     public async Task TranscribeAsync_MissingWhisperToolUsesTheDefaultLookup()
     {
         // no injected findTool and no whisper tool installed: the default lookup must fail clearly
@@ -411,7 +440,8 @@ public class RecordingServiceTests : IDisposable
         Assert.True(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, "1730000001")));
         Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "1730000001")));
         var log = string.Join('\n', s.Milestones);
-        Assert.Contains("1 new recording(s) to process", log);
+        Assert.Contains("processing 1 recording(s) ...", log);
+        Assert.Contains("processing 1730000001 (Plaud Note, BLE) ...", log);
         Assert.Contains("1730000001: done", log);
     }
 
@@ -448,6 +478,157 @@ public class RecordingServiceTests : IDisposable
         {
             Assert.Equal("This is a team meeting.", whisper[Array.IndexOf(whisper, "--prompt") + 1]);
         }
+    }
+
+    // -- ProcessItemsAsync ---------------------------------------------------------
+
+    [Theory]
+    [InlineData("ble", true)]
+    [InlineData("usb", true)]
+    [InlineData("cloud", true)]
+    [InlineData("local", false)]
+    public void WorkItem_NeedsDownloadOnlyForFetchedSources(string source, bool expected)
+    {
+        Assert.Equal(expected, new RecordingService.WorkItem("x", source).NeedsDownload);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_MixedSourcesRunTheFullPipeline()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "local-1"), "flac");
+        var items = new[]
+        {
+            new RecordingService.WorkItem("1730000001", "ble"),
+            new RecordingService.WorkItem("7f3a9c2e1b4d5f608192", "cloud"),
+            new RecordingService.WorkItem("local-1", "local"),
+        };
+
+        var done = await s.Service.ProcessItemsAsync(items, s.Whisper, s.Llama);
+
+        Assert.Equal(3, done);
+        // device pull + cloud fetch happened, whisper + llama ran for every item
+        var pulls = s.Plaude.Calls.Where(c => c.Command.Any(x => x == "pull-one")).ToList();
+        Assert.Single(pulls);
+        Assert.Contains("1730000001", pulls[0].Command);
+        Assert.Single(s.Cloud.Calls, c => c.Command.Contains("audio"));
+        Assert.Equal(3, s.ModelRunner.Commands.Count(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper"));
+        Assert.Equal(3, s.ModelRunner.Commands.Count(c => Path.GetFileNameWithoutExtension(c[0]) == "llama"));
+        foreach (var id in new[] { "1730000001", "7f3a9c2e1b4d5f608192", "local-1" })
+        {
+            Assert.True(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, id)));
+            Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, id)));
+        }
+
+        var log = string.Join('\n', s.Milestones);
+        Assert.Contains("processing 3 recording(s) ...", log);
+        Assert.Contains("processing 1730000001 (Plaud Note, BLE) ...", log);
+        Assert.Contains("processing 7f3a9c2e1b4d5f608192 (Plaud cloud) ...", log);
+        Assert.Contains("processing local-1 (this machine) ...", log);
+        Assert.Contains("local-1: done", log);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_UsbSourcePullsOverUsbWithTheMount()
+    {
+        using var s = new Setup(null, null);
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000001", "usb", "M:")], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        var pulls = s.Plaude.Calls.Where(c => c.Command.Any(x => x == "pull-one")).ToList();
+        Assert.Single(pulls);
+        var cmd = pulls[0].Command;
+        Assert.Equal("usb", cmd[Array.IndexOf(cmd, "--backend") + 1]);
+        Assert.Equal("M:", cmd[Array.IndexOf(cmd, "--mount") + 1]);
+        Assert.Contains("1730000001", cmd);
+        Assert.Contains("processing 1730000001 (Plaud Note, USB) ...", string.Join('\n', s.Milestones));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_LocalSkipsTheDownload()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "local-1"), "flac");
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("local-1", "local")], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        Assert.Empty(s.Plaude.Calls);
+        Assert.Empty(s.Cloud.Calls);
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "local-1")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_LocalSourceFileIsImportedBeforeProcessing()
+    {
+        using var s = new Setup(null, null);
+        var source = Path.Combine(s.BaseDir, "My Talk (2026).mp3");
+        File.WriteAllText(source, "MP3");
+        var id = RecordingService.SanitizeId("My Talk (2026)");
+        var item = new RecordingService.WorkItem(id, "local", SourceFile: source);
+
+        var done = await s.Service.ProcessItemsAsync([item], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        // imported (converted to FLAC next to the other recordings) and processed
+        var flac = Path.Combine(s.RecordingsDir, id, id + ".flac");
+        Assert.True(File.Exists(flac));
+        var ffmpeg = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Equal(source, ffmpeg[Array.IndexOf(ffmpeg, "-i") + 1]);
+        Assert.True(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, id)));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, id)));
+        Assert.Contains($"{id}: done", string.Join('\n', s.Milestones));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_LocalSourceFileReusesAnExistingImport()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), "flac");
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+        var item = new RecordingService.WorkItem(RecordingService.SanitizeId("talk"), "local", SourceFile: source);
+
+        var done = await s.Service.ProcessItemsAsync([item], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        // no conversion needed: the existing import is reused
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "talk")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_EmptyListProcessesNothing()
+    {
+        using var s = new Setup(null, null);
+        var done = await s.Service.ProcessItemsAsync([], s.Whisper, s.Llama);
+        Assert.Equal(0, done);
+        Assert.Contains("nothing to process", string.Join('\n', s.Milestones));
+        Assert.Empty(s.ModelRunner.Commands);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_FailureStopsTheRun()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "local-1"), "flac");
+        // local-2 has no audio: its transcription fails and the run stops there
+        var items = new[]
+        {
+            new RecordingService.WorkItem("local-1", "local"),
+            new RecordingService.WorkItem("local-2", "local"),
+        };
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.ProcessItemsAsync(items, s.Whisper, s.Llama));
+
+        Assert.Contains("no audio for local-2", exc.Message);
+        Assert.Single(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Contains("local-1: done", string.Join('\n', s.Milestones));
+        Assert.DoesNotContain("local-2: done", string.Join('\n', s.Milestones));
     }
 
     [Theory]
