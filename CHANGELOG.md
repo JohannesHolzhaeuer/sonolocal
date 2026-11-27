@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.1...v0.10.2) (2026-11-27)
+
+
+### Bug Fixes
+
+* collapse whisper repetition loops in transcripts ([#47](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/47)) ([06825bb](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/06825bbfac759093025bea07118902eeb6cbb316))
+* don't crash when picking a recording source ([#46](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/46)) ([2c8a0ce](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/2c8a0ce15d8dc3ea985eb52e5590926d2353dceb))
+
 ## [0.10.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.0...v0.10.1) (2026-11-27)
 
 
