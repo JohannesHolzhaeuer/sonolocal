@@ -39,6 +39,7 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         var statuses = await Task.Run(() => new Provisioner(baseDir).CheckAll(Tools.All, _backend));
         var plaudeOk = _service.PlaudeAvailable();
         var recordingsDir = PlaudState.LoadRecordingsDir(baseDir);
+        var pyannote = await Task.Run(() => new PyannoteToolchain(baseDir).Check());
 
         SystemText.Text = $"{_system.Describe()}   (compute backend: {_backend})";
         StatusPanel.Children.Clear();
@@ -55,9 +56,12 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         StatusPanel.Children.Add(StatusLine(
             recordingsDir is not null, "recordings directory",
             recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
+        StatusPanel.Children.Add(StatusLine(pyannote.Ok, "speaker attribution (optional)",
+            pyannote.Ok ? $"pyannote {pyannote.Version} installed" : "not set up"));
 
         SetupToolsButton.IsEnabled = !statuses.All(s => s.Ok);
         SetupPlaudeButton.IsEnabled = !plaudeOk;
+        SetupPyannoteButton.IsEnabled = !pyannote.Ok;
     }
 
     private static TextBlock StatusLine(bool ok, string name, string detail) => new()
@@ -73,6 +77,7 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         SetupToolsButton.IsEnabled = !busy;
         SetupPlaudeButton.IsEnabled = !busy;
+        SetupPyannoteButton.IsEnabled = !busy;
     }
 
     private void LogLine(string line)
@@ -133,6 +138,33 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
             BusyText.Text = status.Ok
                 ? "plaude CLI ready."
                 : $"plaude CLI setup failed: {status.Detail}";
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+
+        await UpdateAsync();
+    }
+
+    private async void OnSetupPyannote(object sender, RoutedEventArgs e)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        SetBusy(true);
+        LogText.Text = "";
+        try
+        {
+            var toolchain = new PyannoteToolchain(
+                _service.BaseDir,
+                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)));
+            var status = await toolchain.EnsureAsync();
+            BusyText.Text = status.Ok
+                ? "pyannote ready (speaker attribution can be turned on in the workbench or the wizard)."
+                : $"pyannote setup failed: {status.Detail}";
         }
         finally
         {

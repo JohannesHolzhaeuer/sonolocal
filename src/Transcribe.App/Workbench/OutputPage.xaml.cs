@@ -19,6 +19,7 @@ public sealed partial class OutputPage : WorkbenchPage
 
     private WorkbenchContext? _context;
     private bool _loaded;
+    private bool _pyannoteBusy;
 
     public OutputPage()
     {
@@ -38,7 +39,11 @@ public sealed partial class OutputPage : WorkbenchPage
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == context.RecordingType)
             ?? WhisperPrompt.Types[0];
         DictionaryBox.Text = context.Dictionary ?? "";
+        SpeakerSwitch.IsOn = context.SpeakerAttribution;
+        HfTokenBox.Text = context.HfToken ?? "";
         _loaded = true;
+        UpdateSpeakerVisibility();
+        _ = UpdatePyannoteStatusAsync();
         ShowItems();
         ShowEstimates();
         DestinationText.Text = $"Transcript and summary are written into {context.RecordingsDir} (one subdirectory per recording).";
@@ -77,6 +82,23 @@ public sealed partial class OutputPage : WorkbenchPage
         }
     }
 
+    private void OnSpeakerToggled(object sender, RoutedEventArgs e)
+    {
+        UpdateSpeakerVisibility();
+        if (_loaded)
+        {
+            SaveSettings();
+        }
+    }
+
+    private void OnHfTokenChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_loaded)
+        {
+            SaveSettings();
+        }
+    }
+
     private void SaveSettings()
     {
         if (_context is not { } context)
@@ -89,6 +111,9 @@ public sealed partial class OutputPage : WorkbenchPage
         context.RecordingType = (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general";
         var dictionary = DictionaryBox.Text.Trim();
         context.Dictionary = dictionary.Length == 0 ? null : dictionary;
+        context.SpeakerAttribution = SpeakerSwitch.IsOn;
+        var token = HfTokenBox.Text.Trim();
+        context.HfToken = token.Length == 0 ? null : token;
 
         var settings = PlaudState.Load(context.BaseDir)
             ?? new PlaudSettings(context.RecordingsDir, context.DeviceBackend, context.Mount, null, null);
@@ -98,7 +123,72 @@ public sealed partial class OutputPage : WorkbenchPage
             LlamaModel = context.LlamaModel,
             WhisperRecordingType = context.RecordingType,
             WhisperDictionary = context.Dictionary,
+            SpeakerAttribution = context.SpeakerAttribution,
+            HfToken = context.HfToken,
         }, context.BaseDir);
+    }
+
+    private void UpdateSpeakerVisibility()
+    {
+        SpeakerPanel.Visibility = SpeakerSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task UpdatePyannoteStatusAsync()
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var status = await Task.Run(() => new PyannoteToolchain(context.BaseDir).Check());
+        if (status.Ok)
+        {
+            PyannoteStatus.Text = $"pyannote {status.Version} installed.";
+            PyannoteSetupButton.Visibility = Visibility.Collapsed;
+            PyannoteLogScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PyannoteStatus.Text = "pyannote is not installed yet - it is downloaded on first use "
+            + "(about 600 MB, a few minutes), or you can set it up now.";
+        PyannoteSetupButton.Visibility = Visibility.Visible;
+    }
+
+    private async void OnPyannoteSetup(object sender, RoutedEventArgs e)
+    {
+        if (_context is null || _pyannoteBusy)
+        {
+            return;
+        }
+
+        _pyannoteBusy = true;
+        PyannoteSetupButton.IsEnabled = false;
+        PyannoteSetupButton.Content = "Setting up pyannote ...";
+        PyannoteLogText.Text = "";
+        PyannoteLogScroll.Visibility = Visibility.Visible;
+        var baseDir = _context.BaseDir;
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                var toolchain = new PyannoteToolchain(
+                    baseDir,
+                    milestone: line => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        PyannoteLogText.Text += line + Environment.NewLine;
+                        PyannoteLogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    }));
+                return toolchain.EnsureAsync();
+            });
+            await UpdatePyannoteStatusAsync();
+        }
+        finally
+        {
+            _pyannoteBusy = false;
+            PyannoteSetupButton.IsEnabled = true;
+            PyannoteSetupButton.Content = "Set up pyannote (Python + models, about 600 MB)";
+        }
     }
 
     private static void Select(ComboBox box, string? file)

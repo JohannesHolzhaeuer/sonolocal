@@ -33,6 +33,32 @@
                 </StackPanel>
             </StackPanel>
         </Border>
+        <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="10">
+                <TextBlock Text="Speaker attribution (optional)" FontWeight="SemiBold" />
+                <ToggleSwitch x:Name="SpeakerSwitch"
+                              Header="Label the transcript lines with the speaker (Speaker 1: ...)"
+                              OnContent="On" OffContent="Off"
+                              Toggled="OnSpeakerToggled" />
+                <StackPanel x:Name="SpeakerPanel" Spacing="8" Visibility="Collapsed">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Hugging Face token (free, huggingface.co/settings/tokens; the model terms must be accepted at hf.co/pyannote/speaker-diarization-community-1)"
+                                   FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                        <TextBox x:Name="HfTokenBox" Height="32" FontSize="12"
+                                 FontFamily="Cascadia Mono" TextChanged="OnHfTokenChanged" />
+                    </StackPanel>
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="PyannoteStatus" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                        <Button x:Name="PyannoteSetupButton" Content="Set up pyannote (Python + models, about 600 MB)"
+                                HorizontalAlignment="Left" Visibility="Collapsed" Click="OnPyannoteSetup" />
+                        <ScrollViewer x:Name="PyannoteLogScroll" MaxHeight="100" VerticalScrollBarVisibility="Auto"
+                                      Visibility="Collapsed">
+                            <TextBlock x:Name="PyannoteLogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+                        </ScrollViewer>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Border>
         <StackPanel Spacing="6">
             <TextBlock Text="Recordings in this run" FontWeight="SemiBold" />
             <ScrollViewer Height="180" VerticalScrollBarVisibility="Auto">

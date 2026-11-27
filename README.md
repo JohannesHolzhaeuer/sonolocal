@@ -82,6 +82,19 @@ The first start opens a guided wizard that mirrors what the old
    [@plaud-ai/cli](https://www.npmjs.com/package/@plaud-ai/cli), about 90 MB)
    for the cloud recordings source.
 
+5. **Speakers** — optional *speaker attribution*: when enabled, every
+   transcript line is labeled with the speaker who talked then
+   (`Speaker 1: ...`), using the pyannote speaker-diarization pipeline
+   ([pyannote.audio](https://github.com/pyannote/pyannote-audio), the
+   `speaker-diarization-community-1` model), which runs fully locally. The
+   pipeline is self-provisioned on demand (a pinned Python plus a virtual
+   environment with CPU torch and pyannote.audio, about 600 MB) and can be
+   set up here or on first use. The model is gated on Hugging Face, so a
+   free Hugging Face token is needed (stored in `plaud.json`, only ever sent
+   to Hugging Face to download the models; the model's terms of use must be
+   accepted there). On a CPU the step takes roughly as long as the
+   recording itself.
+
 The base-directory layout after setup:
 
 ```
@@ -96,7 +109,8 @@ The base-directory layout after setup:
     ├── llama/             # llama.cpp binaries (+ DLLs) + manifest.json
     ├── plaud/             # self-provisioned plaude CLI (optional)
     ├── plaud-cloud/       # Node.js + official Plaud cloud CLI (optional)
-    └── ffmpeg/            # pinned ffmpeg build, for local file imports (optional)
+    ├── ffmpeg/            # pinned ffmpeg build, for local file imports (optional)
+    └── pyannote/          # pinned Python + venv with pyannote.audio (optional)
 ```
 
 The Plaud Note device is reached through the external `plaude` CLI — over
@@ -134,8 +148,8 @@ workbench is a short wizard-like flow — source, recordings, models, run:
    default; the full catalog with estimated runtime and RAM is available,
    and the change is saved for the next run), the estimated run time for
    the selected recordings, the optional whisper hints (see below), the
-   recordings of this run, and the target directory. "Transcribe" starts
-   the run.
+   optional speaker attribution (see below), the recordings of this run, and
+   the target directory. "Transcribe" starts the run.
 4. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
    indeterminate), a timestamped log whose text can be selected and copied — milestones
@@ -157,7 +171,8 @@ local, everything next to the audio:
 │   └── summary.md         # Llama output
 ├── Q3 planning/           # an imported file or a cloud recording
 │   ├── Q3 planning.flac   # audio (imports are converted to FLAC)
-│   ├── transcript.txt
+│   ├── transcript.txt     # with "Speaker N: " prefixes when attribution is on
+│   ├── speakers.rttm      # raw diarization, when speaker attribution ran
 │   └── summary.md
 ```
 
@@ -168,15 +183,25 @@ in `plaud.json`): a **recording type** (doctor appointment, team meeting,
 Whisper is nudged to prefer. Both are combined into Whisper's
 `--prompt` initial state; with neither set, Whisper runs exactly as before.
 
+The Output step also offers the optional **speaker attribution**: when
+enabled, the pyannote pipeline (see the wizard's Speakers step) runs on each
+recording and every transcript line gets the speaker who talked then as a
+prefix (`Speaker 1: ...`), language-agnostic. It needs the Hugging Face token
+(the model is gated) and is self-provisioned on first use; on a CPU it takes
+roughly as long as the recording. The raw diarization is stored once per
+recording as `speakers.rttm`, next to the audio, so re-running the step
+re-labels the transcript instantly without re-running the model; transcripts
+that predate the per-line timing output are re-transcribed once first.
+
 Every step is idempotent — a step is skipped when its output file already
 exists — so an interrupted run can be started again and picks up where it
 left off. BLE is slow (~500 B/s: an hour of audio needs roughly an hour);
 USB finishes in seconds.
 
 While the workbench runs, "Check environment" (top right) stays available
-at any time: it shows the state of whisper, llama, the plaude CLI and the
-recordings directory, and can set up whatever is missing — or re-run the
-full setup wizard.
+at any time: it shows the state of whisper, llama, the plaude CLI, the
+recordings directory and the optional pyannote speaker attribution, and can
+set up whatever is missing — or re-run the full setup wizard.
 
 ## Status
 

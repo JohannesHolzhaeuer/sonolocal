@@ -1,0 +1,128 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Transcribe.Core;
+
+namespace Transcribe.App.Wizard;
+
+/// <summary>
+/// The optional speaker-attribution step: the toggle and the Hugging Face
+/// token, plus the on-demand setup of the pyannote pipeline (like the plaude
+/// and Plaud cloud cards on the Recordings page).
+/// </summary>
+public sealed partial class SpeakersPage : WizardPage
+{
+    private SetupContext? _context;
+    private bool _busy;
+
+    public SpeakersPage()
+    {
+        InitializeComponent();
+    }
+
+    public override string Title => "Speakers";
+
+    public override async Task LoadAsync(SetupContext context)
+    {
+        _context = context;
+        var saved = PlaudState.Load(context.BaseDir);
+        if (saved is not null)
+        {
+            context.SpeakerAttribution = saved.SpeakerAttribution;
+            context.HfToken = saved.HfToken;
+        }
+
+        EnableSwitch.IsOn = context.SpeakerAttribution;
+        TokenBox.Text = context.HfToken ?? "";
+        UpdateTokenVisibility();
+        await UpdateStatusAsync();
+    }
+
+    public override bool CanGoForward(SetupContext context) => true;
+
+    private void OnToggled(object sender, RoutedEventArgs e)
+    {
+        UpdateTokenVisibility();
+        SaveIfLoaded();
+    }
+
+    private void OnTokenChanged(object sender, TextChangedEventArgs e) => SaveIfLoaded();
+
+    private void UpdateTokenVisibility()
+    {
+        TokenPanel.Visibility = EnableSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SaveIfLoaded()
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        context.SpeakerAttribution = EnableSwitch.IsOn;
+        var token = TokenBox.Text.Trim();
+        context.HfToken = token.Length == 0 ? null : token;
+        var settings = PlaudState.Load(context.BaseDir)
+            ?? new PlaudSettings(context.RecordingsDir, "ble", null, null, null);
+        PlaudState.Save(settings with
+        {
+            SpeakerAttribution = context.SpeakerAttribution,
+            HfToken = context.HfToken,
+        }, context.BaseDir);
+        RaiseStateChanged();
+    }
+
+    private async Task UpdateStatusAsync()
+    {
+        var status = await Task.Run(() => new PyannoteToolchain(_context!.BaseDir).Check());
+        if (status.Ok)
+        {
+            StatusText.Text = $"Installed: pyannote {status.Version} (under {Path.Combine(_context!.BaseDir, "tools", "pyannote")}).";
+            SetupButton.Visibility = Visibility.Collapsed;
+            LogScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        StatusText.Text = "Not installed yet. It is downloaded on first use, or you can set it up here: "
+            + "a pinned Python plus pyannote.audio with CPU torch (about 600 MB, a few minutes). "
+            + "Everything else works without it.";
+        SetupButton.Visibility = Visibility.Visible;
+    }
+
+    private async void OnSetup(object sender, RoutedEventArgs e)
+    {
+        if (_context is null || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        SetupButton.IsEnabled = false;
+        SetupButton.Content = "Setting up pyannote ...";
+        LogText.Text = "";
+        LogScroll.Visibility = Visibility.Visible;
+        var context = _context;
+
+        try
+        {
+            await Task.Run(() =>
+            {
+                var toolchain = new PyannoteToolchain(
+                    context.BaseDir,
+                    milestone: line => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        LogText.Text += line + Environment.NewLine;
+                        LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    }));
+                return toolchain.EnsureAsync();
+            });
+            await UpdateStatusAsync();
+        }
+        finally
+        {
+            _busy = false;
+            SetupButton.IsEnabled = true;
+            SetupButton.Content = "Set up now (Python + pyannote, about 600 MB, a few minutes)";
+        }
+    }
+}

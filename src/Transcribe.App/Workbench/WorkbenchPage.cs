@@ -50,6 +50,12 @@ public sealed class WorkbenchContext
     public string RecordingType { get; set; } = "general";
 
     public string? Dictionary { get; set; }
+
+    /// <summary>The optional speaker attribution (pyannote) for this run.</summary>
+    public bool SpeakerAttribution { get; set; }
+
+    /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
+    public string? HfToken { get; set; }
 }
 
 /// <summary>

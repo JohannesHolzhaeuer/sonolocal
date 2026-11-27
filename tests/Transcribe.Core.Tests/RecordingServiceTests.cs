@@ -37,13 +37,26 @@ public class RecordingServiceTests : IDisposable
         }
     }
 
-    /// <summary>Fakes whisper-cli, llama-cli and ffmpeg: writes the transcript / prints the summary / converts.</summary>
+    /// <summary>Fakes whisper-cli, llama-cli, ffmpeg and the pyannote driver: writes the transcript / prints the summary / converts / writes the RTTM.</summary>
     private sealed class FakeModels
     {
         public List<string[]> Commands { get; } = [];
 
+        /// <summary>What the faked whisper writes as TSV (the per-line times).</summary>
+        public const string DefaultTsv =
+            "start\tend\tspeaker\ttext\n0.000\t2.000\t\tHallo\n2.000\t4.000\t\tWelt\n";
+
+        public string WhisperTsv { get; set; } = DefaultTsv;
+
         /// <summary>When set, ffmpeg exits with code 1 and this output.</summary>
         public string? FfmpegError { get; set; }
+
+        /// <summary>When set, the pyannote driver exits with code 1 and this output.</summary>
+        public string? PyannoteError { get; set; }
+
+        /// <summary>What the faked pyannote driver writes as RTTM.</summary>
+        public string PyannoteRttm { get; set; } =
+            "SPEAKER_00 rec 1 0.000 2.000 0.0 0.0 <NA> <NA>\nSPEAKER_01 rec 1 2.000 2.000 0.0 0.0 <NA> <NA>\n";
 
         public (int, string) Run(string[] command, IDictionary<string, string>? environment, int timeoutMs)
         {
@@ -53,6 +66,18 @@ public class RecordingServiceTests : IDisposable
             {
                 var baseName = command[Array.IndexOf(command, "-of") + 1];
                 File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
+                File.WriteAllText(baseName + ".tsv", WhisperTsv);
+                return (0, "");
+            }
+
+            if (name == "python" && command.Any(c => c.EndsWith("diarize.py", StringComparison.Ordinal)))
+            {
+                if (PyannoteError is not null)
+                {
+                    return (1, PyannoteError);
+                }
+
+                File.WriteAllText(command[^1], PyannoteRttm);
                 return (0, "");
             }
 
@@ -197,6 +222,19 @@ public class RecordingServiceTests : IDisposable
                 cloudCommand: Cloud.Run,
                 findFfmpeg: () => "C:\\tools\\ffmpeg.exe",
                 ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
+                findPyannote: () => PyannoteInstalled
+                    ? ("C:\\pyannote\\python.exe", "C:\\pyannote\\diarize.py")
+                    : null,
+                ensurePyannote: () =>
+                {
+                    if (PyannoteEnsureFails)
+                    {
+                        return Task.FromResult(new ToolStatus(Tools.Pyannote, false, Detail: "boom"));
+                    }
+
+                    PyannoteInstalled = true; // the (faked) provisioning succeeds
+                    return Task.FromResult(new ToolStatus(Tools.Pyannote, true));
+                },
                 progress: progress,
                 streaming: streaming,
                 logLine: logLine,
@@ -215,6 +253,12 @@ public class RecordingServiceTests : IDisposable
 
         public ModelInfo Whisper => Models.Resolve("whisper", WhisperModel);
         public ModelInfo Llama => Models.Resolve("llama", LlamaModel);
+
+        /// <summary>When set, the pyannote pipeline is reported as already installed.</summary>
+        public bool PyannoteInstalled { get; set; }
+
+        /// <summary>When set, the pyannote self-provisioning fails (the tool stays missing).</summary>
+        public bool PyannoteEnsureFails { get; set; }
 
         public void Dispose()
         {
@@ -1246,6 +1290,228 @@ public class RecordingServiceTests : IDisposable
         Assert.Empty(s.ModelRunner.Commands);
         Assert.Contains("1730000000: transcript already exists", s.Milestones);
         Assert.Contains("1730000000: summary already exists", s.Milestones);
+    }
+
+    // -- speaker attribution --------------------------------------------------------------
+
+    private const string AttributedTranscript = "Speaker 1: Hallo\nSpeaker 2: Welt\n";
+
+    /// <summary>The whisper TSV next to a transcript (the per-line times).</summary>
+    private static string TsvPath(string recordingsDir, string id) =>
+        Path.ChangeExtension(Plaud.TranscriptPath(recordingsDir, id), null) + ".tsv";
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_WithoutATranscriptThrows()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1"));
+
+        Assert.Equal("transcribe the recording first", exc.Hint);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_WithoutATokenThrows()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper));
+
+        Assert.Equal("no Hugging Face token for the speaker attribution", exc.Message);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_WithoutAudioThrows()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1"));
+
+        Assert.Equal("download the recording first", exc.Hint);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_RerunsWhisperWhenTheTsvIsMissing()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, "a prompt", "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Equal("C:\\tools\\whisper.exe", s.ModelRunner.Commands[0][0]); // the re-transcription
+        Assert.Contains(s.ModelRunner.Commands[1], c => c.EndsWith("diarize.py", StringComparison.Ordinal)); // then the driver
+        Assert.Equal("--prompt", s.ModelRunner.Commands[0][^2]); // the prompt carries over
+        Assert.Contains("1730000000: the transcript predates the timing output - re-transcribing ...", s.Milestones);
+        Assert.Contains("1730000000: speakers attributed", s.Milestones);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_AReTranscriptionWithALogLineStreams()
+    {
+        var logLines = new List<string>();
+        using var s = new Setup(null, null, streaming: (cmd, _, line) =>
+        {
+            line("whisper_print_progress_callback: progress = 100%");
+            var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+            File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
+            File.WriteAllText(baseName + ".tsv", FakeModels.DefaultTsv);
+            return (0, "");
+        }, logLine: logLines.Add);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Contains("[whisper] whisper_print_progress_callback: progress = 100%", logLines);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_UsesTheExistingTsv()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Single(s.ModelRunner.Commands); // the driver only, no whisper
+        Assert.Equal("C:\\pyannote\\python.exe", s.ModelRunner.Commands[0][0]);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_UsesTheExistingDiarization()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Empty(s.ModelRunner.Commands); // the relabeling needs no model at all
+        Assert.Contains("1730000000: diarization already present - relabeling the transcript ...", s.Milestones);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_AFailedDriverRunThrowsWithTheTokenHint()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        s.ModelRunner.PyannoteError = "401 Unauthorized: token rejected";
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1"));
+
+        Assert.Contains("401 Unauthorized", exc.Message);
+        Assert.Contains("speaker-diarization-community-1", exc.Hint);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_ProvisionsTheToolchainWhenMissing()
+    {
+        using var s = new Setup(null, null, progress: _ => { });
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Contains(s.Milestones, m => m.StartsWith("pyannote is not installed yet - setting it up", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_AFailedProvisioningThrows()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteEnsureFails = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1"));
+
+        Assert.Equal("pyannote could not be installed", exc.Message);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_AttributesSpeakersWhenEnabled()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama,
+            attributeSpeakers: true, hfToken: "hf_1");
+
+        Assert.Equal(1, done);
+        Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_DoesNotAttributeByDefault()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama);
+
+        Assert.Equal(1, done);
+        Assert.Equal("TRANSCRIPT", File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => c.Contains("diarize.py"));
+    }
+
+    [Fact]
+    public async Task ProcessCloudAsync_AttributesSpeakersWhenEnabled()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        var id = "7f3a9c2e1b4d5f608192";
+
+        await s.Service.ProcessCloudAsync(id, s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, id)));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, id)));
+    }
+
+    [Fact]
+    public async Task ImportAndProcessAsync_AttributesSpeakersWhenEnabled()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var id = await s.Service.ImportAndProcessAsync(source, s.Whisper, s.Llama,
+            attributeSpeakers: true, hfToken: "hf_1");
+
+        Assert.Equal("talk", id);
+        Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, id)));
+        Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, id)));
     }
 
     // -- id / url / magic-byte helpers ---------------------------------------------------

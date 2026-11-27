@@ -23,7 +23,10 @@ public static class AppPaths
 /// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
 /// = use the recommendation for this machine; <see cref="WhisperRecordingType"/>
 /// / <see cref="WhisperDictionary"/> feed the optional whisper initial prompt
-/// (see <see cref="WhisperPrompt"/>) - <see langword="null"/> = no hint.
+/// (see <see cref="WhisperPrompt"/>) - <see langword="null"/> = no hint;
+/// <see cref="SpeakerAttribution"/> turns on the optional pyannote speaker
+/// labels, <see cref="HfToken"/> is the Hugging Face token they need
+/// (<see langword="null"/> = not set).
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -32,22 +35,26 @@ public sealed record PlaudSettings(
     string? WhisperModel,
     string? LlamaModel,
     string? WhisperRecordingType = null,
-    string? WhisperDictionary = null);
+    string? WhisperDictionary = null,
+    bool SpeakerAttribution = false,
+    string? HfToken = null);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
 /// where Plaud Note recordings are saved, how they are pulled (backend + USB
-/// mount point), which models the workbench should use, and the optional
-/// whisper initial-prompt settings, so later starts do not ask again. Schema 1
-/// (recordings dir only) and schema 2 (no prompt settings) files load with the
-/// defaults filled in.
+/// mount point), which models the workbench should use, the optional whisper
+/// initial-prompt settings, and the optional speaker attribution (Hugging Face
+/// token), so later starts do not ask again. Schema 1 (recordings dir only),
+/// schema 2 (no prompt settings) and schema 3 (no speaker attribution) files
+/// load with the defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 3;
+    public const int SchemaVersion = 4;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
+    private const int LegacySchemaVersion3 = 3;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -67,7 +74,8 @@ public static class PlaudState
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || root.TryGetProperty("schema", out var schema) is false
-                || (schema.GetInt32() is not (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2)))
+                || (schema.GetInt32() is not
+                    (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3)))
             {
                 return null;
             }
@@ -90,7 +98,9 @@ public static class PlaudState
                 GetString(root, "whisper_model"),
                 GetString(root, "llama_model"),
                 GetString(root, "whisper_recording_type"),
-                GetString(root, "whisper_dictionary"));
+                GetString(root, "whisper_dictionary"),
+                GetBool(root, "speaker_attribution"),
+                GetString(root, "hf_token"));
         }
         catch (Exception)
         {
@@ -102,6 +112,9 @@ public static class PlaudState
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
+
+    private static bool GetBool(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     /// <summary>Writes the settings (atomic write); a <paramref name="baseDir"/> of <see langword="null"/> uses the app base.</summary>
     public static void Save(PlaudSettings settings, string? baseDir = null)
@@ -119,6 +132,8 @@ public static class PlaudState
             ["llama_model"] = settings.LlamaModel,
             ["whisper_recording_type"] = settings.WhisperRecordingType,
             ["whisper_dictionary"] = settings.WhisperDictionary,
+            ["speaker_attribution"] = settings.SpeakerAttribution,
+            ["hf_token"] = settings.HfToken,
         };
 
         AtomicWrite.Write(

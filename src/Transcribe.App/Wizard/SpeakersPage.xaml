@@ -1,0 +1,45 @@
+<wz:WizardPage
+    x:Class="Transcribe.App.Wizard.SpeakersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wz="using:Transcribe.App.Wizard">
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Speakers" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.85">
+            Optionally, every transcript line is labeled with the speaker who talked then
+            ("Speaker 1: ..."). This runs the pyannote speaker-diarization pipeline
+            locally; on a CPU it takes roughly as long as the recording itself.
+        </TextBlock>
+
+        <ToggleSwitch x:Name="EnableSwitch"
+                      Header="Attribute speakers for new recordings"
+                      OnContent="On" OffContent="Off"
+                      Toggled="OnToggled" />
+
+        <StackPanel x:Name="TokenPanel" Spacing="8" Visibility="Collapsed">
+            <TextBlock Text="Hugging Face token" />
+            <TextBox x:Name="TokenBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnTokenChanged" />
+            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap">
+                A free token from huggingface.co/settings/tokens. It is only used to download
+                the gated models from Hugging Face and is stored in plaud.json. The model terms
+                must be accepted at hf.co/pyannote/speaker-diarization-community-1.
+            </TextBlock>
+        </StackPanel>
+
+        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="pyannote pipeline (self-provisioned)" FontWeight="SemiBold" />
+                <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="13" />
+                <Button x:Name="SetupButton"
+                        Content="Set up now (Python + pyannote, about 600 MB, a few minutes)"
+                        HorizontalAlignment="Left"
+                        Visibility="Collapsed"
+                        Click="OnSetup" />
+                <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
+                              Visibility="Collapsed">
+                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</wz:WizardPage>

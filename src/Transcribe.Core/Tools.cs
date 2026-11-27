@@ -50,6 +50,15 @@ public static class Tools
     public static readonly ToolSpec PlaudCloud =
         new("plaud-cloud", "plaud-ai/cli", ["node"], "plaud-cloud");
 
+    /// <summary>
+    /// The speaker-attribution pipeline (a pinned Python plus a virtual
+    /// environment with pyannote.audio and CPU-only torch). Not part of
+    /// <see cref="All"/>: it is optional (speaker labels are opt-in) and is
+    /// provisioned on demand by <see cref="PyannoteToolchain"/>.
+    /// </summary>
+    public static readonly ToolSpec Pyannote =
+        new("pyannote", "pyannote/pyannote-audio", ["python"], "pyannote");
+
     /// <summary>All tools the setup provisions, in display order.</summary>
     public static readonly IReadOnlyList<ToolSpec> All = [Whisper, Llama];
 

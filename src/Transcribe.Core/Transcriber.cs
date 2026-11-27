@@ -46,7 +46,7 @@ public static class Transcriber
             "-m", model,
             "-f", audio,
             "-l", "auto", // language auto-detect; the default ("en") mistranscribes other languages
-            "-otxt", "-of", transcriptBase,
+            "-otxt", "-otsv", "-of", transcriptBase, // the TSV carries the per-line times the speaker attribution needs
             "-t", threads.ToString(CultureInfo.InvariantCulture),
         };
         if (string.IsNullOrWhiteSpace(initialPrompt) is false)

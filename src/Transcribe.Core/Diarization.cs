@@ -1,0 +1,283 @@
+using System.Globalization;
+using System.Text;
+
+namespace Transcribe.Core;
+
+/// <summary>One speaker segment of a diarization (times in seconds).</summary>
+public sealed record SpeakerSegment(string Speaker, double Start, double End);
+
+/// <summary>One whisper transcript line with its time range (from the TSV output).</summary>
+public sealed record TranscriptLine(double Start, double End, string Text);
+
+/// <summary>
+/// Speaker attribution: runs the pyannote speaker-diarization pipeline
+/// (see <see cref="PyannoteToolchain"/>) on a recording and merges its RTTM
+/// output with the whisper transcript (TSV, with per-line times) so every
+/// line is labeled with the speaker that talked then. The merge is pure data
+/// (unit-testable); the HF token is passed through the environment, never the
+/// command line.
+/// </summary>
+public static class Diarization
+{
+    /// <summary>The pinned pyannote pipeline (language-agnostic; models are HF-gated).</summary>
+    public const string ModelId = "pyannote/speaker-diarization-community-1";
+
+    /// <summary>Per-recording sidecar file with the raw diarization (RTTM).</summary>
+    public const string RtFile = "speakers.rttm";
+
+    /// <summary>
+    /// How long one diarization may take: on a CPU the pipeline is roughly a
+    /// few times real time, so a long recording can need an hour.
+    /// </summary>
+    public const int TimeoutMs = 4 * 60 * 60 * 1000;
+
+    /// <summary>The per-recording RTTM sidecar path, next to the audio.</summary>
+    public static string RtFileFor(string recordingsDir, string recordingId) =>
+        Path.Combine(Plaud.RecordingDir(recordingsDir, recordingId), RtFile);
+
+    /// <summary>
+    /// The Python driver that loads the pipeline and writes the RTTM; written
+    /// into the tool directory at provisioning time. <c>argv</c> carries only
+    /// the audio and the RTTM path; the HF token and the model cache location
+    /// come from the environment (see <see cref="Environment"/>).
+    /// </summary>
+    public const string DriverScript =
+        "import os\n" +
+        "import sys\n" +
+        "\n" +
+        "audio, rttm = sys.argv[1], sys.argv[2]\n" +
+        "\n" +
+        "from pyannote.audio import Pipeline\n" +
+        "\n" +
+        "pipeline = Pipeline.from_pretrained(\n" +
+        $"    \"{ModelId}\",\n" +
+        "    token=os.environ[\"HF_TOKEN\"],\n" +
+        ")\n" +
+        "output = pipeline(audio)\n" +
+        "# pyannote 4.x wraps the Annotation in a DiarizationOutput; 3.x returns it directly\n" +
+        "annotation = getattr(output, \"speaker_diarization\", output)\n" +
+        "with open(rttm, \"w\", encoding=\"utf-8\") as f:\n" +
+        "    annotation.write_rttm(f)\n";
+
+    /// <summary>The driver command line for one diarization run.</summary>
+    public static string[] BuildCommand(string python, string script, string audio, string rttm) =>
+        [python, script, audio, rttm];
+
+    /// <summary>
+    /// Environment for a diarization run: the Hugging Face token (the models
+    /// are gated), the model cache inside the tool directory (no system
+    /// <c>~/.cache</c>), and pyannote's telemetry disabled (local-only).
+    /// </summary>
+    public static IDictionary<string, string> Environment(string baseDir, string hfToken) => new Dictionary<string, string>
+    {
+        ["HF_TOKEN"] = hfToken,
+        ["HF_HOME"] = Path.Combine(baseDir, "tools", "pyannote", "hf-cache"),
+        ["PYANNOTE_METRICS_ENABLED"] = "0",
+    };
+
+    /// <summary>
+    /// Parses RTTM lines: <c>SPEAKER &lt;file&gt; &lt;channel&gt; &lt;start&gt;
+    /// &lt;duration&gt; ...</c> (the trailing fields are ignored); comment
+    /// lines (<c>#</c>) and malformed lines are skipped.
+    /// </summary>
+    public static IReadOnlyList<SpeakerSegment> ParseRttm(string text)
+    {
+        var result = new List<SpeakerSegment>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#', StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var parts = line.Split(' ');
+            if (parts.Length < 5)
+            {
+                continue;
+            }
+
+            if (double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var start) is false
+                || double.TryParse(parts[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var duration) is false
+                || start < 0 || duration < 0)
+            {
+                continue;
+            }
+
+            result.Add(new SpeakerSegment(parts[0], start, start + duration));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Parses whisper's TSV output (header <c>start end speaker text</c>);
+    /// the text is everything after the third tab (it may itself contain
+    /// tabs). The header and malformed lines are skipped.
+    /// </summary>
+    public static IReadOnlyList<TranscriptLine> ParseTsv(string text)
+    {
+        var result = new List<TranscriptLine>();
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            var parts = line.Split('\t');
+            if (parts.Length < 4
+                || double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var start) is false
+                || double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var end) is false
+                || start < 0 || end < start)
+            {
+                continue; // the header line ("start ...") and any malformed line
+            }
+
+            result.Add(new TranscriptLine(start, end, string.Join("\t", parts[3..])));
+        }
+
+        return result;
+    }
+
+    private const string SpeakerIdMarker = "SPEAKER_";
+
+    /// <summary>
+    /// The display label for a diarization speaker id: <c>SPEAKER_00</c> is
+    /// <c>Speaker 1</c> (the ids are assigned in order of appearance, so the
+    /// numbers read chronologically). An id without a numeric suffix is used
+    /// as-is.
+    /// </summary>
+    public static string LabelFor(string speakerId)
+    {
+        var id = speakerId.Trim();
+        if (id.StartsWith(SpeakerIdMarker, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(id[SpeakerIdMarker.Length..].TrimStart('_'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+            && n >= 0)
+        {
+            return $"Speaker {n + 1}";
+        }
+
+        return id;
+    }
+
+    /// <summary>
+    /// The distinct speaker ids of a diarization, ordered by their numeric
+    /// suffix (so <c>SPEAKER_10</c> sorts after <c>SPEAKER_2</c>), ties by
+    /// the id itself.
+    /// </summary>
+    public static IReadOnlyList<string> OrderedSpeakers(IReadOnlyList<SpeakerSegment> segments)
+    {
+        var ids = new HashSet<string>(segments.Select(s => s.Speaker), StringComparer.Ordinal);
+        return ids
+            .OrderBy(id => id.StartsWith(SpeakerIdMarker, StringComparison.OrdinalIgnoreCase)
+                    && int.TryParse(id[SpeakerIdMarker.Length..].TrimStart('_'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
+                ? n
+                : int.MaxValue)
+            .ThenBy(id => id, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Labels every transcript line with the speaker that talked then: the
+    /// speaker whose segments overlap the line the most wins (ties go to the
+    /// lower speaker number); a line without any overlap keeps the previous
+    /// line's speaker. Empty lines stay empty (whisper writes one per silent
+    /// stretch). Returns the labeled lines, one per input line.
+    /// </summary>
+    public static IReadOnlyList<string> AttributeLines(
+        IReadOnlyList<TranscriptLine> lines,
+        IReadOnlyList<SpeakerSegment> segments)
+    {
+        var speakers = OrderedSpeakers(segments);
+        if (speakers.Count == 0)
+        {
+            return lines.Select(l => l.Text).ToList(); // nothing to attribute
+        }
+
+        var result = new List<string>(lines.Count);
+        string? current = null;
+        foreach (var line in lines)
+        {
+            if (line.Text.Trim().Length == 0)
+            {
+                result.Add(line.Text);
+                continue;
+            }
+
+            string? best = null;
+            var bestOverlap = 0.0;
+            foreach (var speaker in speakers)
+            {
+                var overlap = segments
+                    .Where(s => s.Speaker == speaker)
+                    .Sum(s => Math.Max(0.0, Math.Min(s.End, line.End) - Math.Max(s.Start, line.Start)));
+                if (overlap > bestOverlap)
+                {
+                    bestOverlap = overlap;
+                    best = speaker;
+                }
+            }
+
+            if (best is null)
+            {
+                best = current ?? speakers.FirstOrDefault(); // inherit, or the first speaker at all
+            }
+
+            current = best;
+            result.Add($"{LabelFor(best)}: {line.Text}");
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The full labeled transcript for one recording: the TSV lines are
+    /// collapsed first (whisper's repetition loops - see
+    /// <see cref="Transcriber.DeduplicateRepeatedLines"/> - would otherwise
+    /// be reintroduced from the TSV), then attributed.
+    /// </summary>
+    public static string AttributeTranscript(
+        IReadOnlyList<TranscriptLine> lines,
+        IReadOnlyList<SpeakerSegment> segments)
+    {
+        var attributed = AttributeLines(CollapseLoopLines(lines), segments);
+        return string.Join("\n", attributed) + "\n";
+    }
+
+    /// <summary>
+    /// Collapses whisper's repetition loops in parsed transcript lines: a run
+    /// of <see cref="Transcriber.RepeatedLineThreshold"/> or more consecutive
+    /// lines with the same text (case- and whitespace-insensitive) is reduced
+    /// to its first line.
+    /// </summary>
+    public static IReadOnlyList<TranscriptLine> CollapseLoopLines(IReadOnlyList<TranscriptLine> lines)
+    {
+        var result = new List<TranscriptLine>(lines.Count);
+        for (var start = 0; start < lines.Count;)
+        {
+            var end = start + 1;
+            while (end < lines.Count
+                && string.Equals(
+                    lines[end].Text.Trim(), lines[start].Text.Trim(),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                end++;
+            }
+
+            result.Add(lines[start]);
+            if (end - start < Transcriber.RepeatedLineThreshold)
+            {
+                for (var i = start + 1; i < end; i++)
+                {
+                    result.Add(lines[i]);
+                }
+            }
+
+            start = end;
+        }
+
+        return result;
+    }
+}

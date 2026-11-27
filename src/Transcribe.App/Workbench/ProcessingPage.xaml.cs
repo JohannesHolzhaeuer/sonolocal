@@ -89,7 +89,8 @@ public sealed partial class ProcessingPage : WorkbenchPage
         {
             var done = await _recordings.ProcessItemsAsync(
                 context.Items.Select(i => i.Item).ToList(), whisper, llama,
-                WhisperPrompt.Build(context.RecordingType, context.Dictionary));
+                WhisperPrompt.Build(context.RecordingType, context.Dictionary),
+                context.SpeakerAttribution, context.HfToken);
             StatusText.Text = $"All done — {done} recording(s) processed. "
                 + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
