@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.10.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.0...v0.10.1) (2026-11-27)
+
+
+### Bug Fixes
+
+* quantize the llama KV cache so 32k-context runs fit in GPU memory ([#44](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/44)) ([f442641](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f44264122847ab2d72935e5baed7c2b53736e3a9))
+* read the tool output as UTF-8 so the log is not mangled ([#45](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/45)) ([70fc819](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/70fc819ba96f8f89e57baafd7dec35d693555bfe))
+* summarize long transcripts and stream tool output into a copyable log ([#41](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/41)) ([594d60e](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/594d60eef2d5bd95854b6063cc861ce654e977ea))
+
+
+### Miscellaneous Chores
+
+* replace the app icons with a live-transcribe glyph ([#42](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/42)) ([cc0b51f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/cc0b51f8357c9fec5720ce0ac0ad43d3da1e146a))
+
 ## [0.10.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.9.0...v0.10.0) (2026-11-27)
 
 
