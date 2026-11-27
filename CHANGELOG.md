@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.2...v0.11.0) (2026-11-27)
+
+
+### Features
+
+* attribute speakers in transcripts (pyannote, opt-in) ([#49](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/49)) ([4578ce3](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/4578ce3f80112a3abf93d02cc7c2c20c07a8d1eb))
+
 ## [0.10.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.10.1...v0.10.2) (2026-11-27)
 
 
