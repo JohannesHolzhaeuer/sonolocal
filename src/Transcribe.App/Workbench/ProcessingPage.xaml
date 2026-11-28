@@ -24,8 +24,13 @@
                 AutomationProperties.Name="run log" />
         </ScrollViewer>
         <!-- "open the recordings folder" lives in the window header (always
-             visible); only the run-specific action stays on this page -->
+             visible); naming the speakers and restarting are the run-specific
+             actions -->
         <StackPanel Orientation="Horizontal" Spacing="8">
+            <!-- names the speakers of the attributed recordings (shows their
+                 lines so the user can tell who is who); the names are saved
+                 and the transcripts relabeled -->
+            <Button x:Name="NameSpeakersButton" Content="Name speakers ..." Click="OnNameSpeakers" IsEnabled="False" />
             <Button x:Name="StartAgainButton" Content="Start again" Click="OnStartAgain" IsEnabled="False" />
         </StackPanel>
     </StackPanel>

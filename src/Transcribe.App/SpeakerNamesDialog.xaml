@@ -1,0 +1,14 @@
+<ContentDialog
+    x:Class="Transcribe.App.SpeakerNamesDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Name the speakers"
+    Width="640"
+    MinHeight="200"
+    CloseButtonText="Cancel"
+    PrimaryButtonText="Save names"
+    PrimaryButtonClick="OnPrimaryClick">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="560">
+        <StackPanel x:Name="SectionsPanel" Spacing="20" />
+    </ScrollViewer>
+</ContentDialog>

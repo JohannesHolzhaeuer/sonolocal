@@ -56,7 +56,7 @@ public class PlaudStateTests
         Assert.Equal("hf_abc123", settings.HfToken);
         Assert.Equal("de", settings.Language);
         Assert.Empty(settings.Files);
-        Assert.Equal(6, PlaudState.SchemaVersion);
+        Assert.Equal(7, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -120,6 +120,34 @@ public class PlaudStateTests
     }
 
     [Fact]
+    public void SaveFileSettings_KeepsTheSpeakerNames()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var names = new Dictionary<string, string>
+        {
+            ["SPEAKER_00"] = "Dr. Weber",
+            ["SPEAKER_01"] = "Anna",
+        };
+        PlaudState.SaveFileSettings("rec1", new FileSettings("de") with { Speakers = names }, dir.Path);
+        var loaded = PlaudState.LoadFileSettings("rec1", dir.Path)!;
+        Assert.Equal("de", loaded.Language);
+        Assert.Equal(2, loaded.Speakers!.Count);
+        Assert.Equal("Dr. Weber", loaded.Speakers["SPEAKER_00"]);
+        Assert.Equal("Anna", loaded.Speakers["SPEAKER_01"]);
+    }
+
+    [Fact]
+    public void Save_OmitsEmptySpeakerNamesFromTheFile()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveFileSettings("rec1", new FileSettings() with { Speakers = new Dictionary<string, string>() }, dir.Path);
+        var json = File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName));
+        Assert.DoesNotContain("speakers", json);
+        Assert.Null(PlaudState.LoadFileSettings("rec1", dir.Path)!.Speakers);
+    }
+
+    [Fact]
     public void LoadFileSettings_ReturnsNullForUnknownId()
     {
         using var dir = new TempDir();
@@ -171,6 +199,41 @@ public class PlaudStateTests
         var loaded = PlaudState.Load(dir.Path)!;
         Assert.Equal("de", loaded.Language);
         Assert.Empty(loaded.Files);
+    }
+
+    [Fact]
+    public void Load_Schema6FileLoadsWithoutSpeakerNames()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 6, "recordings_dir": "D:\\recordings", "files": {"rec1": {"language": "de"}}}""");
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal("de", loaded.Files["rec1"].Language);
+        Assert.Null(loaded.Files["rec1"].Speakers);
+    }
+
+    [Fact]
+    public void Load_FileSettingsParseSpeakerNames()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """
+            {"schema": 7, "recordings_dir": "D:\\recordings", "files": {
+                "named": {"speakers": {"SPEAKER_00": "  Anna ", "SPEAKER_01": "Dr. Weber"}},
+                "messy": {"speakers": {"a": 42, "b": "  ", "c": "Ok"}},
+                "noobject": {"speakers": "Anna"},
+                "none": {}
+            }}
+            """);
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal("Anna", loaded.Files["named"].Speakers!["SPEAKER_00"]); // trimmed
+        Assert.Equal("Dr. Weber", loaded.Files["named"].Speakers!["SPEAKER_01"]);
+        Assert.Equal(1, loaded.Files["messy"].Speakers!.Count); // non-strings and blanks are skipped
+        Assert.Equal("Ok", loaded.Files["messy"].Speakers!["c"]);
+        Assert.Null(loaded.Files["noobject"].Speakers);
+        Assert.Null(loaded.Files["none"].Speakers);
     }
 
     [Fact]
