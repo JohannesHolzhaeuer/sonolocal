@@ -12,8 +12,25 @@
 
         <Grid Grid.Row="0" Margin="0,0,0,16">
             <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button x:Name="CheckEnvironmentButton" Content="Check environment"
-                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnCheckEnvironment" />
+            <StackPanel Orientation="Horizontal" Spacing="8"
+                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                <!-- icon buttons: the name for UI Automation and the tooltip carry
+                     what the glyph used to say as text -->
+                <Button x:Name="OpenFolderButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        AutomationProperties.Name="Open recordings folder"
+                        ToolTipService.ToolTip="Open the recordings folder"
+                        Click="OnOpenRecordingsFolder">
+                    <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                </Button>
+                <Button x:Name="CheckEnvironmentButton"
+                        Style="{StaticResource SubtleButtonStyle}"
+                        AutomationProperties.Name="Check environment"
+                        ToolTipService.ToolTip="Check the environment"
+                        Click="OnCheckEnvironment">
+                    <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                </Button>
+            </StackPanel>
         </Grid>
 
         <Border
@@ -21,7 +38,15 @@
             Padding="24"
             CornerRadius="8"
             Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-            <ContentControl x:Name="PageHost" />
+            <!-- The pages are fixed-size stacks; on a small screen (or at the
+                 minimum window size) the taller ones (Output with the speaker
+                 attribution panel) do not all fit. The ScrollViewer keeps every
+                 element reachable instead of clipping the bottom of the page. -->
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <ContentControl x:Name="PageHost" />
+            </ScrollViewer>
         </Border>
 
         <StackPanel
