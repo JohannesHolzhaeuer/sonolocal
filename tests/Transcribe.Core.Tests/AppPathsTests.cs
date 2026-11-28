@@ -43,7 +43,19 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de"), dir.Path);
+            "osteochondroma, pain therapy", true, "hf_abc123", "de")
+        {
+            Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
+            {
+                ["rec1"] = new FileSettings("de", Profile: "German doctors"),
+            },
+            Profiles =
+            [
+                new Profile(
+                    "German doctors", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor",
+                    "osteochondroma", true, ["Mutter", "Dr. Weber"]),
+            ],
+        }, dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
@@ -55,8 +67,18 @@ public class PlaudStateTests
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
         Assert.Equal("de", settings.Language);
-        Assert.Empty(settings.Files);
-        Assert.Equal(7, PlaudState.SchemaVersion);
+        Assert.Single(settings.Files);
+        Assert.Equal("German doctors", settings.Files["rec1"].Profile);
+        var profile = Assert.Single(settings.Profiles);
+        Assert.Equal("German doctors", profile.Name);
+        Assert.Equal("ggml-small.bin", profile.WhisperModel);
+        Assert.Equal("Qwen3-8B-Q4_K_M.gguf", profile.LlamaModel);
+        Assert.Equal("de", profile.Language);
+        Assert.Equal("doctor", profile.RecordingType);
+        Assert.Equal("osteochondroma", profile.Dictionary);
+        Assert.True(profile.SpeakerAttribution);
+        Assert.Equal(["Mutter", "Dr. Weber"], profile.Speakers);
+        Assert.Equal(8, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -234,6 +256,210 @@ public class PlaudStateTests
         Assert.Equal("Ok", loaded.Files["messy"].Speakers!["c"]);
         Assert.Null(loaded.Files["noobject"].Speakers);
         Assert.Null(loaded.Files["none"].Speakers);
+    }
+
+    [Fact]
+    public void Load_Schema7HasNoProfiles()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 7, "recordings_dir": "D:\\recordings", "files": {"rec1": {"language": "de"}}}""");
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Empty(loaded.Profiles);
+        Assert.Null(loaded.Files["rec1"].Profile);
+    }
+
+    [Fact]
+    public void Load_ProfilesValidateNamesAndValues()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """
+            {"schema": 8, "recordings_dir": "D:\\recordings",
+             "profiles": [
+                {"whisper_model": "ggml-base.bin"},
+                {"name": "  ", "whisper_model": "ggml-base.bin"},
+                {"name": "Doctor", "whisper_model": "ggml-small.bin"},
+                {"name": "Doctor"},
+                {"name": "Meeting", "language": "xx", "recording_type": "nonsense", "speakers": ["a", 42, "  ", "b"], "dictionary": "word", "speaker_attribution": true},
+                "notanobject"
+             ],
+             "files": {
+                "withprofile": {"profile": "Doctor"},
+                "dangling": {"profile": "Deleted"},
+                "noname": {}
+             }}
+            """);
+        var loaded = PlaudState.Load(dir.Path)!;
+        // blank names, duplicates (kept the first) and non-objects are skipped
+        var (doctor, meeting) = (loaded.Profiles[0], loaded.Profiles[1]);
+        Assert.Equal(2, loaded.Profiles.Count);
+        Assert.Equal("Doctor", doctor.Name);
+        Assert.Equal("ggml-small.bin", doctor.WhisperModel);
+        Assert.Equal("Meeting", meeting.Name);
+        Assert.Equal("auto", meeting.Language); // unknown code -> auto
+        Assert.Equal("general", meeting.RecordingType); // unknown type -> general
+        // the i-th entry is the i-th speaker: the non-string and the blank
+        // stay (as blanks) so the positions are preserved
+        Assert.Equal(["a", "", "", "b"], meeting.Speakers);
+        Assert.Equal("word", meeting.Dictionary);
+        Assert.True(meeting.SpeakerAttribution);
+        Assert.Equal("Doctor", loaded.Files["withprofile"].Profile);
+        Assert.Null(loaded.Files["dangling"].Profile); // the profile no longer exists
+        Assert.Null(loaded.Files["noname"].Profile);
+    }
+
+    [Fact]
+    public void Save_ProfilesOmitTheNullsAndDefaults()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles =
+            [
+                new Profile("Minimal"),
+            ],
+        }, dir.Path);
+        // the run-wide settings always write their (null) model keys, so the
+        // omission check applies to the profile entry itself
+        using var document = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+        var entry = document.RootElement.GetProperty("profiles")[0];
+        Assert.Equal("Minimal", entry.GetProperty("name").GetString());
+        Assert.Equal("auto", entry.GetProperty("language").GetString());
+        Assert.Equal("general", entry.GetProperty("recording_type").GetString());
+        Assert.False(entry.GetProperty("speaker_attribution").GetBoolean());
+        Assert.False(entry.TryGetProperty("whisper_model", out _));
+        Assert.False(entry.TryGetProperty("llama_model", out _));
+        Assert.False(entry.TryGetProperty("dictionary", out _));
+        Assert.False(entry.TryGetProperty("speakers", out _));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("Mutter", "Mutter")]
+    public void Profile_SpeakerNamesMapTheListPositions(string? single, string? expected)
+    {
+        var profile = new Profile("p", Speakers: single is null ? null : [single]);
+        if (single is null)
+        {
+            Assert.Null(profile.SpeakerNames);
+            return;
+        }
+
+        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["SPEAKER_00"] = expected! },
+            profile.SpeakerNames);
+    }
+
+    [Fact]
+    public void Profile_SpeakerNamesSkipBlanksAndKeepThePositions()
+    {
+        var profile = new Profile("p", Speakers: ["", "Mutter", "  ", "Dr. Weber"]);
+        Assert.Equal(
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["SPEAKER_01"] = "Mutter",
+                ["SPEAKER_03"] = "Dr. Weber",
+            },
+            profile.SpeakerNames);
+        // an all-blank list has no names
+        Assert.Null(new Profile("p", Speakers: ["", "  "]).SpeakerNames);
+    }
+
+    [Theory]
+    [InlineData("general", null, null)]
+    [InlineData("doctor", null, "This is a recording of a doctor appointment. ")]
+    [InlineData("general", "Osteochondrom", "Frequently used terms: Osteochondrom.")]
+    [InlineData("doctor", "Osteochondrom", "This is a recording of a doctor appointment. Frequently used terms: Osteochondrom.")]
+    public void Profile_PromptBuildsTheWhisperHint(string type, string? dictionary, string? expected)
+    {
+        Assert.Equal(expected, new Profile("p", RecordingType: type, Dictionary: dictionary).Prompt);
+    }
+
+    [Fact]
+    public void Profile_SummaryShowsTheContent()
+    {
+        var profile = new Profile(
+            "p", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor", "word", true, ["Mutter"]);
+        var summary = profile.Summary;
+        Assert.Contains("whisper small", summary);
+        Assert.Contains("llama Qwen3 8B", summary);
+        Assert.Contains("German (Deutsch)", summary);
+        Assert.Contains("Doctor appointment", summary);
+        Assert.Contains("attribution", summary);
+        Assert.Contains("1 speaker name", summary);
+
+        var minimal = new Profile("Minimal");
+        Assert.DoesNotContain("whisper", minimal.Summary);
+        Assert.DoesNotContain("llama", minimal.Summary);
+        Assert.DoesNotContain("attribution", minimal.Summary);
+        Assert.DoesNotContain("speaker name", minimal.Summary);
+        Assert.Contains("Auto (detect)", minimal.Summary);
+        Assert.Contains("General (no hint)", minimal.Summary);
+
+        // unknown language / recording type show up as the raw value
+        var unknown = new Profile("p", Language: "xx", RecordingType: "nonsense", Speakers: ["a", "b"]);
+        Assert.Contains("xx", unknown.Summary);
+        Assert.Contains("nonsense", unknown.Summary);
+        Assert.Contains("2 speaker names", unknown.Summary);
+    }
+
+    private static readonly ModelInfo RunWhisper = Models.Resolve("whisper", "ggml-base.bin");
+
+    [Fact]
+    public void Profile_ResolveWithoutAProfileKeepsTheRunValues()
+    {
+        var resolved = Profile.Resolve(new FileSettings(Profile: "Missing"), [new Profile("Other")],
+            RunWhisper, "run prompt", false);
+        Assert.Null(resolved.Profile);
+        Assert.Same(RunWhisper, resolved.WhisperModel);
+        Assert.Null(resolved.LlamaModel);
+        Assert.Equal("run prompt", resolved.InitialPrompt);
+        Assert.False(resolved.AttributeSpeakers);
+        // no file at all is the same
+        Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", true).Profile);
+    }
+
+    [Fact]
+    public void Profile_ResolveAppliesTheProfile()
+    {
+        var profile = new Profile(
+            "p", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor", "word", true, ["Mutter"]);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false);
+        Assert.Same(profile, resolved.Profile);
+        Assert.Equal("ggml-small.bin", resolved.WhisperModel.File);
+        Assert.Equal("Qwen3-8B-Q4_K_M.gguf", resolved.LlamaModel!.File);
+        Assert.NotEqual("run prompt", resolved.InitialPrompt); // the profile's hint wins
+        Assert.Contains("doctor appointment", resolved.InitialPrompt);
+        Assert.Contains("word", resolved.InitialPrompt);
+        Assert.True(resolved.AttributeSpeakers);
+    }
+
+    [Fact]
+    public void Profile_ResolveKeepsTheRunModelsAndTheExplicitNoHint()
+    {
+        // a profile without models inherits the run's whisper model and leaves
+        // the llama choice to the run (the language-based one); without a hint
+        // it means NO hint (the empty string, not the run-wide prompt)
+        var profile = new Profile("p");
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false);
+        Assert.Same(RunWhisper, resolved.WhisperModel);
+        Assert.Null(resolved.LlamaModel);
+        Assert.Equal("", resolved.InitialPrompt);
+        Assert.False(resolved.AttributeSpeakers);
+    }
+
+    [Fact]
+    public void Profile_ResolveWithAModelNotInTheCatalogFallsBackToLocal()
+    {
+        var profile = new Profile("p", WhisperModel: "custom-whisper.bin", LlamaModel: "custom-llama.gguf");
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false);
+        Assert.Equal("custom-whisper.bin", resolved.WhisperModel.File);
+        Assert.Equal("local", resolved.WhisperModel.Repo);
+        Assert.Equal("custom-llama.gguf", resolved.LlamaModel!.File);
+        Assert.Equal("local", resolved.LlamaModel.Repo);
     }
 
     [Fact]

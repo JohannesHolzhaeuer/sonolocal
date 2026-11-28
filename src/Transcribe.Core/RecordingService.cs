@@ -371,11 +371,17 @@ public sealed class RecordingService
     /// imported (converted to FLAC) first. <paramref name="Language"/> is the
     /// recording's language (whisper's <c>-l</c>, <c>auto</c> = detect);
     /// <paramref name="Vad"/> is its Voice Activity Detection settings
-    /// (<see langword="null"/> = VAD off).
+    /// (<see langword="null"/> = VAD off). The model/prompt/attribution
+    /// parameters are per-item overrides (from the recording's profile, see
+    /// <see cref="Profile.Resolve"/>): <see langword="null"/> keeps the
+    /// run-wide value, except <see cref="InitialPrompt"/> where the empty
+    /// string is an explicit "no hint".
     /// </summary>
     public sealed record WorkItem(
         string Id, string Source, string? Mount = null, string? SourceFile = null,
-        string Language = "auto", VadSettings? Vad = null)
+        string Language = "auto", VadSettings? Vad = null,
+        ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
+        string? InitialPrompt = null, bool? AttributeSpeakers = null)
     {
         /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
         public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
@@ -385,8 +391,11 @@ public sealed class RecordingService
     /// Processes the given work items sequentially: fetch the audio (from the
     /// device or the cloud, when needed), transcribe, attribute the speakers
     /// (when enabled), summarize. Each item carries its own language and VAD
-    /// settings; for an item in a concrete non-English language the summary
-    /// model follows the language (the multilingual Qwen3 recommendation for
+    /// settings, and its profile's overrides (whisper/llama model, whisper
+    /// prompt, speaker attribution - see <see cref="Profile.Resolve"/>); the
+    /// run-wide values are the fallback. For an item in a concrete
+    /// non-English language without a profile llama model, the summary model
+    /// follows the language (the multilingual Qwen3 recommendation for
     /// <paramref name="system"/>) instead of the run-wide <paramref name="llama"/>.
     /// Sequential, one recording at a time (BLE is the bottleneck); steps are
     /// idempotent, a failure stops the run and the remaining items can be
@@ -425,14 +434,18 @@ public sealed class RecordingService
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
-            await TranscribeAsync(id, whisper, initialPrompt, item.Language, item.Vad).ConfigureAwait(false);
-            if (attributeSpeakers)
+            // the item's profile overrides (see Profile.Resolve); null = run-wide
+            var itemWhisper = item.WhisperModel ?? whisper;
+            var itemPrompt = item.InitialPrompt ?? initialPrompt;
+            await TranscribeAsync(id, itemWhisper, itemPrompt, item.Language, item.Vad).ConfigureAwait(false);
+            if (item.AttributeSpeakers ?? attributeSpeakers)
             {
-                await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, item.Language, item.Vad)
+                await AttributeSpeakersAsync(id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad)
                     .ConfigureAwait(false);
             }
 
-            await SummarizeAsync(id, LlamaForItem(item, llama, system, backend)).ConfigureAwait(false);
+            await SummarizeAsync(id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend))
+                .ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
         }

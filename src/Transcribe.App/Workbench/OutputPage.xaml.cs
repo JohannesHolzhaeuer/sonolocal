@@ -232,9 +232,67 @@ public sealed partial class OutputPage : WorkbenchPage
         // suppress the events the initial bindings fire
         _suppressFileEvents = true;
         ItemList.ItemsSource = _context.Items
-            .Select(i => i with { Detail = i.Detail + (i.Imported ? "   ✓ imported" : "") })
+            .Select(i => i with
+            {
+                Detail = i.Detail + (i.Imported ? "   ✓ imported" : ""),
+                ProfileChoices = ProfileChoicesFor(),
+            })
             .ToList();
         _suppressFileEvents = false;
+    }
+
+    private List<WorkbenchItem.ProfileChoice> ProfileChoicesFor() =>
+    [
+        new WorkbenchItem.ProfileChoice(null, "No profile (use the settings above)"),
+        .. _context!.Profiles.Select(p => new WorkbenchItem.ProfileChoice(p.Name, p.Name)),
+    ];
+
+    // -- profiles -------------------------------------------------------------------
+
+    private async void OnManageProfiles(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var dialog = new ProfilesDialog(context.Profiles, context.BaseDir)
+        {
+            XamlRoot = XamlRoot,
+        };
+        dialog.ProfilesSaved += (_, profiles) =>
+        {
+            context.Profiles = profiles;
+            ShowItems(); // the per-file profile boxes show the new list
+        };
+        await dialog.ShowAsync();
+    }
+
+    private void OnFileProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFileEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: WorkbenchItem item })
+        {
+            // the binding already wrote the name into item.Settings.Profile;
+            // pick the profile's values into the per-file settings (the
+            // saved speaker names of the file win over the profile's)
+            var profile = context.Profiles.FirstOrDefault(p => p.Name == item.Settings.Profile);
+            if (profile is not null)
+            {
+                item.Settings.Language = profile.Language;
+                if (item.Settings.Speakers is not { Count: > 0 })
+                {
+                    item.Settings.Speakers = profile.SpeakerNames;
+                }
+            }
+
+            PlaudState.SaveFileSettings(item.Item.Id, item.Settings, context.BaseDir);
+            ShowItems(); // the seeded language + the other boxes reflect the profile
+        }
     }
 
     // -- per-file settings (language + VAD) ------------------------------------

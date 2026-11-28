@@ -149,6 +149,7 @@ public sealed partial class MainWindow : Window
         _workbenchContext.Language = settings?.Language ?? "auto";
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
         _workbenchContext.HfToken = settings?.HfToken;
+        _workbenchContext.Profiles = settings?.Profiles ?? [];
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";
         _workbenchContext.Mount = settings?.Mount;
         _workbenchContext.RecordingsDir = settings?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;

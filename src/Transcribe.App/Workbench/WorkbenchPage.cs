@@ -17,13 +17,23 @@ public sealed record WorkbenchItem(
     double? DurationSeconds)
 {
     /// <summary>
-    /// The per-file settings the user tunes on the Output page (language +
-    /// VAD); persisted in <c>plaud.json</c> keyed by the recording id.
+    /// The per-file settings the user tunes on the Output page (profile,
+    /// language + VAD); persisted in <c>plaud.json</c> keyed by the recording
+    /// id.
     /// </summary>
     public FileSettings Settings { get; init; } = new();
 
     /// <summary>The selectable languages (for the per-file language box).</summary>
     public IReadOnlyList<Language> Languages { get; } = Models.Languages;
+
+    /// <summary>One selectable profile of the per-file profile box.</summary>
+    public sealed record ProfileChoice(string? Name, string Label)
+    {
+        public override string ToString() => Label;
+    }
+
+    /// <summary>The selectable profiles (the first one is "no profile").</summary>
+    public IReadOnlyList<ProfileChoice> ProfileChoices { get; init; } = [];
 }
 
 /// <summary>The per-file settings for a newly selected item: the saved ones, or the defaults (the global language, VAD on).</summary>
@@ -86,6 +96,9 @@ public sealed class WorkbenchContext
 
     /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
     public string? HfToken { get; set; }
+
+    /// <summary>The saved profiles (see <see cref="Profile"/>); the per-file profile choice.</summary>
+    public IReadOnlyList<Profile> Profiles { get; set; } = [];
 }
 
 /// <summary>

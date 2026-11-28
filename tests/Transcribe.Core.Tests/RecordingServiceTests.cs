@@ -1702,6 +1702,82 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_PerItemModelOverridesApplyToThatItemOnly()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+        var profileWhisper = Models.Resolve("whisper", "ggml-small.bin");
+        var profileLlama = Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf");
+
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem(
+                    "1730000001", "local", WhisperModel: profileWhisper, LlamaModel: profileLlama),
+                new RecordingService.WorkItem("1730000002", "local"),
+            ],
+            s.Whisper, s.Llama);
+
+        var whisperCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper").ToList();
+        Assert.Contains(profileWhisper.File, whisperCommands[0]); // the profile model
+        Assert.Contains(s.Whisper.File, whisperCommands[1]); // the run-wide model
+
+        var llamaCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "llama").ToList();
+        Assert.Contains(profileLlama.File, llamaCommands[0]); // the profile model
+        Assert.Contains(s.Llama.File, llamaCommands[1]); // the run-wide model
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_PerItemPromptIsExplicit()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [
+                // the profile has no hint: an explicit empty prompt, the
+                // run-wide prompt must NOT leak in
+                new RecordingService.WorkItem("1730000001", "local", InitialPrompt: ""),
+                // the profile's own hint
+                new RecordingService.WorkItem(
+                    "1730000002", "local", InitialPrompt: "Frequently used terms: Osteochondrom."),
+            ],
+            s.Whisper, s.Llama, initialPrompt: "This is a recording of a doctor appointment. ");
+
+        var whisperCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper").ToList();
+        Assert.DoesNotContain("--prompt", whisperCommands[0]); // explicit no-hint
+        var prompt = whisperCommands[1][Array.IndexOf(whisperCommands[1], "--prompt") + 1];
+        Assert.Equal("Frequently used terms: Osteochondrom.", prompt);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_PerItemAttributionOverridesTheRunWideFlag()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+
+        // the run says no, the item says yes -> attribute
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("1730000001", "local", AttributeSpeakers: true),
+                new RecordingService.WorkItem("1730000002", "local", AttributeSpeakers: false),
+            ],
+            s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000001")));
+        Assert.Equal("TRANSCRIPT", File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000002")));
+        var diarizations = s.ModelRunner.Commands
+            .Where(c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal))).ToList();
+        Assert.Single(diarizations);
+    }
+
+    [Fact]
     public async Task ProcessCloudAsync_AttributesSpeakersWhenEnabled()
     {
         using var s = new Setup(null, null);
