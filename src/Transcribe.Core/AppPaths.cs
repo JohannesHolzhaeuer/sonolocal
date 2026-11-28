@@ -49,9 +49,11 @@ public sealed record PlaudSettings(
 
 /// <summary>
 /// The per-recording settings (saved in <c>plaud.json</c> under <c>files</c>,
-/// keyed by the recording id): the recording's language and its Voice
-/// Activity Detection settings. A missing entry loads as the defaults:
-/// auto-detect the language, VAD on with the whisper.cpp Silero values.
+/// keyed by the recording id): the recording's language, its Voice Activity
+/// Detection settings, and the user-chosen speaker names (keyed by the raw
+/// diarization id, <see langword="null"/> = none named). A missing entry
+/// loads as the defaults: auto-detect the language, VAD on with the
+/// whisper.cpp Silero values.
 /// </summary>
 public sealed record FileSettings(
     string Language = "auto",
@@ -60,7 +62,8 @@ public sealed record FileSettings(
     int VadMinSpeechMs = 200,
     int VadMinSilenceMs = 500,
     int VadSpeechPadMs = 200,
-    double VadOverlap = 0.20);
+    double VadOverlap = 0.20,
+    IReadOnlyDictionary<string, string>? Speakers = null);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
@@ -68,20 +71,22 @@ public sealed record FileSettings(
 /// mount point), which models the workbench should use, the optional whisper
 /// initial-prompt settings, the optional speaker attribution (Hugging Face
 /// token), the default recording language, and the per-recording settings
-/// (language + VAD), so later starts do not ask again. Schema 1 (recordings
-/// dir only), schema 2 (no prompt settings), schema 3 (no speaker attribution),
-/// schema 4 (no language) and schema 5 (no per-recording settings) files load
-/// with the defaults filled in.
+/// (language + VAD + speaker names), so later starts do not ask again.
+/// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
+/// (no speaker attribution), schema 4 (no language), schema 5 (no
+/// per-recording settings) and schema 6 (no speaker names) files load with
+/// the defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 7;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
     private const int LegacySchemaVersion4 = 4;
     private const int LegacySchemaVersion5 = 5;
+    private const int LegacySchemaVersion6 = 6;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -103,7 +108,7 @@ public static class PlaudState
                 || root.TryGetProperty("schema", out var schema) is false
                 || (schema.GetInt32() is not
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
-                        or LegacySchemaVersion4 or LegacySchemaVersion5)))
+                        or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6)))
             {
                 return null;
             }
@@ -183,6 +188,19 @@ public static class PlaudState
             language = "auto"; // a code the catalog does not know must not break the run
         }
 
+        var speakers = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (element.TryGetProperty("speakers", out var speakersElement) && speakersElement.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var entry in speakersElement.EnumerateObject())
+            {
+                if (entry.Value.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(entry.Value.GetString()))
+                {
+                    speakers[entry.Name] = entry.Value.GetString()!.Trim();
+                }
+            }
+        }
+
         return new FileSettings(
             language ?? "auto",
             GetBool(element, "vad_enabled", true),
@@ -190,7 +208,8 @@ public static class PlaudState
             GetInt(element, "vad_min_speech_ms", 200),
             GetInt(element, "vad_min_silence_ms", 500),
             GetInt(element, "vad_speech_pad_ms", 200),
-            GetDouble(element, "vad_overlap", 0.20));
+            GetDouble(element, "vad_overlap", 0.20),
+            speakers.Count > 0 ? speakers : null);
     }
 
     private static string? GetString(JsonElement root, string name) =>
@@ -235,15 +254,25 @@ public static class PlaudState
             ["language"] = settings.Language,
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
-                f => new Dictionary<string, object>
+                f =>
                 {
-                    ["language"] = f.Value.Language,
-                    ["vad_enabled"] = f.Value.VadEnabled,
-                    ["vad_threshold"] = f.Value.VadThreshold,
-                    ["vad_min_speech_ms"] = f.Value.VadMinSpeechMs,
-                    ["vad_min_silence_ms"] = f.Value.VadMinSilenceMs,
-                    ["vad_speech_pad_ms"] = f.Value.VadSpeechPadMs,
-                    ["vad_overlap"] = f.Value.VadOverlap,
+                    var file = new Dictionary<string, object>
+                    {
+                        ["language"] = f.Value.Language,
+                        ["vad_enabled"] = f.Value.VadEnabled,
+                        ["vad_threshold"] = f.Value.VadThreshold,
+                        ["vad_min_speech_ms"] = f.Value.VadMinSpeechMs,
+                        ["vad_min_silence_ms"] = f.Value.VadMinSilenceMs,
+                        ["vad_speech_pad_ms"] = f.Value.VadSpeechPadMs,
+                        ["vad_overlap"] = f.Value.VadOverlap,
+                    };
+                    if (f.Value.Speakers is { Count: > 0 } names)
+                    {
+                        // the speaker names (keyed by the raw diarization id)
+                        file["speakers"] = names.ToDictionary(n => n.Key, n => n.Value);
+                    }
+
+                    return file;
                 }),
         };
 

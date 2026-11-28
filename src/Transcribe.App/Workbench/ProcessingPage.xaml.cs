@@ -62,6 +62,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
         StartAgainButton.IsEnabled = false;
+        NameSpeakersButton.IsEnabled = false;
     }
 
     // -- the run -----------------------------------------------------------------
@@ -141,7 +142,13 @@ public sealed partial class ProcessingPage : WorkbenchPage
     private void SetButtons()
     {
         StartAgainButton.IsEnabled = !_running;
+        // naming is only possible once a run has produced speaker attributions
+        NameSpeakersButton.IsEnabled = !_running && HasAttributedRecordings();
     }
+
+    /// <summary>True when at least one item of the current run has a speaker attribution.</summary>
+    private bool HasAttributedRecordings() =>
+        _context is { } context && context.Items.Any(i => _recordings.SpeakerProfiles(i.Item.Id).Count > 0);
 
     // -- feedback from the service -------------------------------------------------
 
@@ -219,4 +226,63 @@ public sealed partial class ProcessingPage : WorkbenchPage
     // -- actions --------------------------------------------------------------------
 
     private void OnStartAgain(object sender, RoutedEventArgs e) => RestartRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// Opens the speaker naming dialog for the attributed recordings of this
+    /// run; saving stores the names (plaud.json) and relabels the transcripts.
+    /// </summary>
+    private async void OnNameSpeakers(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var sections = context.Items
+            .Select(i => new SpeakerNamesSection(
+                i.Item.Id,
+                _recordings.SpeakerProfiles(i.Item.Id),
+                PlaudState.LoadFileSettings(i.Item.Id, context.BaseDir)?.Speakers
+                    ?? new Dictionary<string, string>(StringComparer.Ordinal)))
+            .Where(s => s.Profiles.Count > 0)
+            .ToList();
+        if (sections.Count == 0)
+        {
+            return;
+        }
+
+        var dialog = new SpeakerNamesDialog(sections)
+        {
+            XamlRoot = XamlRoot,
+        };
+        dialog.NamesSaved += (_, names) => SaveSpeakerNames(names, context);
+        await dialog.ShowAsync();
+    }
+
+    private void SaveSpeakerNames(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> names,
+        WorkbenchContext context)
+    {
+        foreach (var (id, speakerNames) in names)
+        {
+            var settings = PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+            PlaudState.SaveFileSettings(
+                id,
+                settings with
+                {
+                    Speakers = speakerNames.ToDictionary(n => n.Key, n => n.Value, StringComparer.Ordinal),
+                },
+                context.BaseDir);
+
+            try
+            {
+                _recordings.RelabelSpeakers(id);
+                Log($"{id}: transcript relabeled with the speaker names");
+            }
+            catch (ProcessingException exc)
+            {
+                Log($"{id}: relabeling the transcript failed: {exc.Message}");
+            }
+        }
+    }
 }

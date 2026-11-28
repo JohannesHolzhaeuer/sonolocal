@@ -259,6 +259,27 @@ public class DiarizationTests
     }
 
     [Fact]
+    public void LabelFor_UsesTheSavedNameWhenPresent()
+    {
+        var names = new Dictionary<string, string> { ["SPEAKER_00"] = "Dr. Weber" };
+        Assert.Equal("Dr. Weber", Diarization.LabelFor("SPEAKER_00", names));
+        // a speaker without a saved name keeps the default label
+        Assert.Equal("Speaker 2", Diarization.LabelFor("SPEAKER_01", names));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void LabelFor_BlankSavedNamesFallBackToTheDefault(string name)
+    {
+        Assert.Equal("Speaker 1", Diarization.LabelFor("SPEAKER_00", new Dictionary<string, string> { ["SPEAKER_00"] = name }));
+    }
+
+    [Fact]
+    public void LabelFor_TrimsSurroundingWhitespaceOfSavedNames() =>
+        Assert.Equal("Anna", Diarization.LabelFor("SPEAKER_01", new Dictionary<string, string> { ["SPEAKER_01"] = "  Anna " }));
+
+    [Fact]
     public void OrderedSpeakers_SortsNumericallyNotLexicographically()
     {
         SpeakerSegment[] segments =
@@ -358,6 +379,57 @@ public class DiarizationTests
         Assert.Equal(["a", "b"], Diarization.AttributeLines(lines, []));
     }
 
+    [Fact]
+    public void AttributeLines_UsesTheSavedSpeakerNames()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 3, "Guten Tag."),
+            new TranscriptLine(3, 6, "Wie geht es Ihnen?"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 4),
+            new SpeakerSegment("SPEAKER_01", 3, 6),
+        ];
+        var names = new Dictionary<string, string>
+        {
+            ["SPEAKER_00"] = "Dr. Weber",
+            ["SPEAKER_01"] = "Anna",
+        };
+        Assert.Equal(
+            ["Dr. Weber: Guten Tag.", "Anna: Wie geht es Ihnen?"],
+            Diarization.AttributeLines(lines, segments, names));
+    }
+
+    [Fact]
+    public void AttributeLineSpeakers_ReturnsTheSpeakerIdPerLine()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 3, "Guten Tag."),
+            new TranscriptLine(3, 5, ""),
+            new TranscriptLine(5, 8, "Wie geht es Ihnen?"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 4),
+            new SpeakerSegment("SPEAKER_01", 3, 6),
+        ];
+        var attributed = Diarization.AttributeLineSpeakers(lines, segments);
+        Assert.Equal("SPEAKER_00", attributed[0].Speaker);
+        Assert.Null(attributed[1].Speaker); // the empty line stays empty
+        Assert.Equal("SPEAKER_01", attributed[2].Speaker);
+        Assert.Equal(["Guten Tag.", "", "Wie geht es Ihnen?"], attributed.Select(a => a.Text).ToArray());
+    }
+
+    [Fact]
+    public void AttributeLineSpeakers_WithoutSpeakersHasNoSpeakerIds()
+    {
+        TranscriptLine[] lines = [new TranscriptLine(0, 2, "a")];
+        Assert.All(Diarization.AttributeLineSpeakers(lines, []), a => Assert.Null(a.Speaker));
+    }
+
     // -- loop collapsing over parsed lines ----------------------------------------------
 
     [Fact]
@@ -431,5 +503,99 @@ public class DiarizationTests
         Assert.Equal(
             "Speaker 1: Anfang.\nSpeaker 1: " + loopText + "\nSpeaker 1: Ende.\n",
             text);
+    }
+
+    [Fact]
+    public void AttributeTranscript_UsesTheSavedSpeakerNames()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "Guten Tag."),
+            new TranscriptLine(4, 6, "Sagen Sie das noch einmal?"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 2),
+            new SpeakerSegment("SPEAKER_01", 4, 6),
+        ];
+        var names = new Dictionary<string, string> { ["SPEAKER_01"] = "Anna" };
+        var text = Diarization.AttributeTranscript(lines, segments, names);
+        Assert.Equal("Speaker 1: Guten Tag.\nAnna: Sagen Sie das noch einmal?\n", text);
+    }
+
+    // -- speaker profiles (the naming UI) --------------------------------------------------
+
+    [Fact]
+    public void SpeakerProfiles_SumsTheSpeakingTimePerSpeaker()
+    {
+        TranscriptLine[] lines = [];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 10),
+            new SpeakerSegment("SPEAKER_00", 30, 35),
+            new SpeakerSegment("SPEAKER_01", 10, 20),
+        ];
+        var profiles = Diarization.SpeakerProfiles(lines, segments);
+        Assert.Equal(["SPEAKER_00", "SPEAKER_01"], profiles.Select(p => p.SpeakerId).ToArray());
+        Assert.Equal(15.0, profiles[0].TotalSeconds);
+        Assert.Equal(10.0, profiles[1].TotalSeconds);
+        Assert.Equal(["Speaker 1", "Speaker 2"], profiles.Select(p => p.Label).ToArray());
+        Assert.All(profiles, p => Assert.Empty(p.SampleLines));
+    }
+
+    [Fact]
+    public void SpeakerProfiles_SamplesAreTheThreeLongestLinesInOrder()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "kurz"),
+            new TranscriptLine(2, 4, "die längste Zeile des Gesprächs überhaupt"),
+            new TranscriptLine(4, 6, "eine etwas längere Zeile"),
+            new TranscriptLine(6, 8, "noch eine längere Zeile hier"),
+            new TranscriptLine(8, 10, "mittel"),
+        ];
+        SpeakerSegment[] segments = [new SpeakerSegment("SPEAKER_00", 0, 10)];
+        var samples = Diarization.SpeakerProfiles(lines, segments)[0].SampleLines;
+        // the three longest (41, 28, 24 chars at index 1, 3, 2), back in their
+        // chronological order (index 1, 2, 3)
+        Assert.Equal(
+            ["die längste Zeile des Gesprächs überhaupt", "eine etwas längere Zeile", "noch eine längere Zeile hier"],
+            samples);
+    }
+
+    [Fact]
+    public void SpeakerProfiles_OnlyCountsLinesOfTheOwnSpeaker()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "von einem"),
+            new TranscriptLine(2, 4, "von zweiem"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 2),
+            new SpeakerSegment("SPEAKER_01", 2, 4),
+        ];
+        var profiles = Diarization.SpeakerProfiles(lines, segments);
+        Assert.Equal(["von einem"], profiles[0].SampleLines);
+        Assert.Equal(["von zweiem"], profiles[1].SampleLines);
+    }
+
+    [Fact]
+    public void SpeakerProfiles_SkipsEmptyLinesAndUnknownSpeakers()
+    {
+        TranscriptLine[] lines =
+        [
+            new TranscriptLine(0, 2, "  "),
+            new TranscriptLine(2, 4, "a line"),
+        ];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 2),
+            new SpeakerSegment("SPEAKER_01", 2, 4),
+        ];
+        var profiles = Diarization.SpeakerProfiles(lines, segments);
+        Assert.Empty(profiles[0].SampleLines); // only an empty line
+        Assert.Equal(["a line"], profiles[1].SampleLines);
     }
 }

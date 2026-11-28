@@ -279,10 +279,64 @@ public sealed class RecordingService
 
         var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
         var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
-        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments));
+        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
         Milestone($"{id}: speakers attributed");
         return transcript;
     }
+
+    /// <summary>
+    /// The user-chosen speaker names for one recording (from
+    /// <c>plaud.json</c>), <see langword="null"/> when none are saved.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? SpeakerNames(string id) =>
+        PlaudState.LoadFileSettings(id, BaseDir)?.Speakers;
+
+    /// <summary>
+    /// The speaker profiles of one attributed recording (the display label,
+    /// the total speaking time and up to three sample lines per speaker),
+    /// for the naming UI; empty when the recording has no attribution
+    /// sidecars.
+    /// </summary>
+    public IReadOnlyList<Diarization.SpeakerProfile> SpeakerProfiles(string id)
+    {
+        var tsv = TranscriptTsvFor(id);
+        var rttm = Diarization.RtFileFor(RecordingsDir, id);
+        if (!File.Exists(tsv) || !File.Exists(rttm))
+        {
+            return [];
+        }
+
+        var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
+        var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
+        return Diarization.SpeakerProfiles(lines, segments);
+    }
+
+    /// <summary>
+    /// Re-labels an already-attributed transcript with the saved speaker
+    /// names (cheap: re-reads the TSV + RTTM sidecars, rewrites the
+    /// transcript, no model involved). Returns the transcript path.
+    /// </summary>
+    public string RelabelSpeakers(string id)
+    {
+        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var tsv = TranscriptTsvFor(id);
+        var rttm = Diarization.RtFileFor(RecordingsDir, id);
+        if (!File.Exists(tsv) || !File.Exists(rttm))
+        {
+            throw new ProcessingException(
+                $"no speaker attribution for {id}",
+                "run the transcription with speaker attribution first");
+        }
+
+        var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
+        var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
+        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
+        return transcript;
+    }
+
+    /// <summary>The per-line timing TSV next to a transcript (whisper's derived output).</summary>
+    private string TranscriptTsvFor(string id) =>
+        Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null) + ".tsv";
 
     /// <summary>
     /// The installed pyannote <c>(venv python, driver script)</c> pair,

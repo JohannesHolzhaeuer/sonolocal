@@ -1442,6 +1442,90 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AttributeSpeakersAsync_AppliesTheSavedSpeakerNames()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        PlaudState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string>
+            {
+                ["SPEAKER_00"] = "Anna",
+                ["SPEAKER_01"] = "Ben",
+            },
+        }, s.BaseDir);
+
+        var transcript = await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1");
+
+        Assert.Equal("Anna: Hallo\nBen: Welt\n", File.ReadAllText(transcript));
+        Assert.Empty(s.ModelRunner.Commands);
+    }
+
+    [Fact]
+    public void SpeakerNames_ReturnsTheSavedNamesOrNull()
+    {
+        using var s = new Setup(null, null);
+        Assert.Null(s.Service.SpeakerNames("1730000000"));
+        PlaudState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string> { ["SPEAKER_00"] = "Anna" },
+        }, s.BaseDir);
+        Assert.Equal("Anna", s.Service.SpeakerNames("1730000000")!["SPEAKER_00"]);
+    }
+
+    [Fact]
+    public void SpeakerProfiles_ReturnsTheProfilesOfAnAttributedRecording()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+
+        var profiles = s.Service.SpeakerProfiles("1730000000");
+
+        Assert.Equal(["SPEAKER_00", "SPEAKER_01"], profiles.Select(p => p.SpeakerId).ToArray());
+        Assert.Equal(["Speaker 1", "Speaker 2"], profiles.Select(p => p.Label).ToArray());
+        Assert.Equal(2.0, profiles[0].TotalSeconds);
+        Assert.Equal(["Hallo"], profiles[0].SampleLines);
+        Assert.Equal(["Welt"], profiles[1].SampleLines);
+    }
+
+    [Fact]
+    public void SpeakerProfiles_EmptyWithoutSidecars()
+    {
+        using var s = new Setup(null, null);
+        Assert.Empty(s.Service.SpeakerProfiles("1730000000"));
+    }
+
+    [Fact]
+    public void RelabelSpeakers_RewritesTheTranscriptWithTheSavedNames()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "Speaker 1: Hallo\nSpeaker 2: Welt\n");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        PlaudState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string> { ["SPEAKER_00"] = "Anna" },
+        }, s.BaseDir);
+
+        var transcript = s.Service.RelabelSpeakers("1730000000");
+
+        Assert.Equal("Anna: Hallo\nSpeaker 2: Welt\n", File.ReadAllText(transcript));
+        Assert.Empty(s.ModelRunner.Commands); // no model involved
+    }
+
+    [Fact]
+    public void RelabelSpeakers_WithoutSidecarsThrows()
+    {
+        using var s = new Setup(null, null);
+        var exc = Assert.Throws<ProcessingException>(() => s.Service.RelabelSpeakers("1730000000"));
+        Assert.Equal("run the transcription with speaker attribution first", exc.Hint);
+    }
+
+    [Fact]
     public async Task AttributeSpeakersAsync_AFailedDriverRunThrowsWithTheTokenHint()
     {
         using var s = new Setup(null, null);

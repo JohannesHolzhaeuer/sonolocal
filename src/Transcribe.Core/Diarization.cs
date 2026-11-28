@@ -272,8 +272,22 @@ public static class Diarization
     /// numbers read chronologically). An id without a numeric suffix is used
     /// as-is.
     /// </summary>
-    public static string LabelFor(string speakerId)
+    public static string LabelFor(string speakerId) => LabelFor(speakerId, null);
+
+    /// <summary>
+    /// The display label for a diarization speaker id, using the user-chosen
+    /// <paramref name="names"/> (keyed by the raw speaker id) when one is
+    /// saved; blank names fall back to the default label.
+    /// </summary>
+    public static string LabelFor(string speakerId, IReadOnlyDictionary<string, string>? names)
     {
+        if (names is not null
+            && names.TryGetValue(speakerId, out var name)
+            && !string.IsNullOrWhiteSpace(name))
+        {
+            return name.Trim();
+        }
+
         var id = speakerId.Trim();
         if (id.StartsWith(SpeakerIdMarker, StringComparison.OrdinalIgnoreCase)
             && int.TryParse(id[SpeakerIdMarker.Length..].TrimStart('_'), NumberStyles.Integer, CultureInfo.InvariantCulture, out var n)
@@ -303,29 +317,26 @@ public static class Diarization
     }
 
     /// <summary>
-    /// Labels every transcript line with the speaker that talked then: the
+    /// Attributes every transcript line to the speaker that talked then: the
     /// speaker whose segments overlap the line the most wins (ties go to the
     /// lower speaker number); a line without any overlap keeps the previous
     /// line's speaker. Empty lines stay empty (whisper writes one per silent
-    /// stretch). Returns the labeled lines, one per input line.
+    /// stretch). Returns one <c>(speaker id, text)</c> pair per input line;
+    /// the speaker id is <see langword="null"/> for empty lines and when the
+    /// diarization has no speakers at all.
     /// </summary>
-    public static IReadOnlyList<string> AttributeLines(
+    public static IReadOnlyList<(string? Speaker, string Text)> AttributeLineSpeakers(
         IReadOnlyList<TranscriptLine> lines,
         IReadOnlyList<SpeakerSegment> segments)
     {
         var speakers = OrderedSpeakers(segments);
-        if (speakers.Count == 0)
-        {
-            return lines.Select(l => l.Text).ToList(); // nothing to attribute
-        }
-
-        var result = new List<string>(lines.Count);
+        var result = new List<(string?, string)>(lines.Count);
         string? current = null;
         foreach (var line in lines)
         {
             if (line.Text.Trim().Length == 0)
             {
-                result.Add(line.Text);
+                result.Add((null, line.Text));
                 continue;
             }
 
@@ -343,30 +354,101 @@ public static class Diarization
                 }
             }
 
-            if (best is null)
-            {
-                best = current ?? speakers.FirstOrDefault(); // inherit, or the first speaker at all
-            }
-
+            best ??= current ?? speakers.FirstOrDefault(); // inherit, or the first speaker at all
             current = best;
-            result.Add($"{LabelFor(best)}: {line.Text}");
+            result.Add((best, line.Text));
         }
 
         return result;
     }
 
     /// <summary>
+    /// Labels every transcript line with the speaker that talked then (see
+    /// <see cref="AttributeLineSpeakers"/>); a saved <paramref name="names"/>
+    /// entry (keyed by the raw speaker id) is used as the label instead of
+    /// "Speaker N". Returns the labeled lines, one per input line.
+    /// </summary>
+    public static IReadOnlyList<string> AttributeLines(
+        IReadOnlyList<TranscriptLine> lines,
+        IReadOnlyList<SpeakerSegment> segments,
+        IReadOnlyDictionary<string, string>? names = null)
+    {
+        return AttributeLineSpeakers(lines, segments)
+            .Select(l => l.Speaker is null ? l.Text : $"{LabelFor(l.Speaker, names)}: {l.Text}")
+            .ToList();
+    }
+
+    /// <summary>
     /// The full labeled transcript for one recording: the TSV lines are
     /// collapsed first (whisper's repetition loops - see
     /// <see cref="Transcriber.DeduplicateRepeatedLines"/> - would otherwise
-    /// be reintroduced from the TSV), then attributed.
+    /// be reintroduced from the TSV), then attributed (with the saved
+    /// <paramref name="names"/>, when given).
     /// </summary>
     public static string AttributeTranscript(
         IReadOnlyList<TranscriptLine> lines,
+        IReadOnlyList<SpeakerSegment> segments,
+        IReadOnlyDictionary<string, string>? names = null)
+    {
+        var attributed = AttributeLines(CollapseLoopLines(lines), segments, names);
+        return string.Join("\n", attributed) + "\n";
+    }
+
+    /// <summary>
+    /// One speaker of a recording for the naming UI: the raw id, the default
+    /// display label, the total speaking time (from the RTTM) and up to three
+    /// of the speaker's longest transcript lines (in their original order),
+    /// so the user can recognize who is who.
+    /// </summary>
+    public sealed record SpeakerProfile(
+        string SpeakerId,
+        string Label,
+        double TotalSeconds,
+        IReadOnlyList<string> SampleLines);
+
+    /// <summary>
+    /// Profiles the speakers of one recording for the naming UI: per speaker
+    /// id (in display order) the total speaking time and up to three of the
+    /// speaker's longest attributed transcript lines.
+    /// </summary>
+    public static IReadOnlyList<SpeakerProfile> SpeakerProfiles(
+        IReadOnlyList<TranscriptLine> lines,
         IReadOnlyList<SpeakerSegment> segments)
     {
-        var attributed = AttributeLines(CollapseLoopLines(lines), segments);
-        return string.Join("\n", attributed) + "\n";
+        var speakers = OrderedSpeakers(segments);
+        var perSpeaker = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var (speaker, text) in AttributeLineSpeakers(lines, segments))
+        {
+            var trimmed = text.Trim();
+            if (speaker is null || trimmed.Length == 0)
+            {
+                continue;
+            }
+
+            if (perSpeaker.TryGetValue(speaker, out var collected))
+            {
+                collected.Add(trimmed);
+            }
+            else
+            {
+                perSpeaker[speaker] = [trimmed];
+            }
+        }
+
+        return speakers
+            .Select(id => new SpeakerProfile(
+                id,
+                LabelFor(id),
+                segments.Where(s => s.Speaker == id).Sum(s => s.End - s.Start),
+                (perSpeaker.TryGetValue(id, out var ofSpeaker) ? ofSpeaker : [])
+                    .Select((text, index) => (Text: text, Index: index))
+                    .OrderByDescending(t => t.Text.Length)
+                    .ThenBy(t => t.Index)
+                    .Take(3)
+                    .OrderBy(t => t.Index)
+                    .Select(t => t.Text)
+                    .ToList()))
+            .ToList();
     }
 
     /// <summary>
