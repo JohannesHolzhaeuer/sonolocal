@@ -131,6 +131,14 @@ public sealed partial class MainWindow : Window
         _workbenchContext.Backend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
             ? s
             : _service.PickBackend(system);
+        // each tool may be installed for its own backend (llama on an Intel
+        // GPU runs SYCL while whisper runs Vulkan/CPU)
+        _workbenchContext.WhisperBackend = envState is null
+            ? _service.PickToolBackend(system, "whisper")
+            : Provisioner.ToolBackendFor(envState, "whisper") ?? _workbenchContext.Backend;
+        _workbenchContext.LlamaBackend = envState is null
+            ? _service.PickToolBackend(system, "llama")
+            : Provisioner.ToolBackendFor(envState, "llama") ?? _workbenchContext.Backend;
 
         var settings = PlaudState.Load(_service.BaseDir);
         var recommendation = _service.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");

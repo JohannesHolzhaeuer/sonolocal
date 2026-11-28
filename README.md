@@ -35,8 +35,12 @@ needed to *build* anything go to `%TEMP%\transcribe` only.
 
 At runtime the app uses system-specific binaries and builds:
 
-* **GPU backends**: NVIDIA (CUDA) or Vulkan when a compatible GPU is present,
-  CPU otherwise.
+* **GPU backends** (per tool, since whisper.cpp and llama.cpp do not support
+  the same runtimes): NVIDIA (CUDA) when an NVIDIA GPU is present; on Intel
+  systems llama.cpp uses the Intel SYCL backend (the prebuilt binaries ship
+  their oneAPI runtime) while whisper.cpp runs on Vulkan or the CPU (whisper.cpp
+  has no SYCL build); otherwise Vulkan when the runtime is available, CPU
+  otherwise.
 * **Model recommendations**: Whisper and Llama model sizes are recommended
   based on the machine (e.g. one set for < 16 GB RAM, another for < 32 GB RAM),
   with a variety of models listed together with their estimated execution time
@@ -47,8 +51,10 @@ At runtime the app uses system-specific binaries and builds:
 The first start opens a guided wizard that mirrors what the old
 `transcribe doctor` command did, plus the Plaud Note setup:
 
-1. **System** — detects OS, CPU, RAM and GPUs and lets you pick a runtime
-   backend (`auto`, `cuda`, `vulkan`, `cpu`; default: auto-detect).
+1. **System** — detects OS, CPU, RAM and GPUs (NVIDIA via `nvidia-smi`,
+   Intel via the video-adapter list) and lets you pick the runtime backend
+   per tool (`auto`, `cuda`, `sycl`, `vulkan`, `cpu`; default: auto-detect;
+   the SYCL option is only offered for llama).
 2. **Tools** — checks whether
    [whisper.cpp](https://github.com/ggerganov/whisper.cpp) and
    [llama.cpp](https://github.com/ggerganov/llama.cpp) are installed, and
@@ -104,7 +110,7 @@ The base-directory layout after setup:
 
 ```
 %APPDATA%\transcribe/
-├── environment.json       # doctor state (backend, tool versions/paths)
+├── environment.json       # doctor state (backends, tool versions/paths)
 ├── plaud.json             # recordings directory, backend/mount, chosen models
 ├── models/
 │   ├── whisper/           # cached Whisper models (.bin)

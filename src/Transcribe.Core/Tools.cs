@@ -125,6 +125,14 @@ public static class Tools
             ];
         }
 
+        if (backend == "sycl")
+        {
+            // llama.cpp ships Intel SYCL prebuilts (they bundle the oneAPI
+            // runtime); whisper.cpp has no SYCL build, so this never matches
+            // its assets
+            return [($"{osTag}-sycl-", [])];
+        }
+
         // cpu: prefer explicit cpu builds, then the plain per-OS/arch assets
         var excluded = GpuMarkers.Concat(MiscMarkers).ToArray();
         var candidates = new List<(string, string[])>

@@ -17,7 +17,7 @@ public class StateTests
             });
 
         var state = EnvironmentState.Load(dir.Path)!;
-        Assert.Equal(1, (int)(long)state["schema"]!);
+        Assert.Equal(2, (int)(long)state["schema"]!);
         Assert.Equal("cuda", (string)state["backend"]!);
         Assert.NotNull(state["created_at"]);
         Assert.NotNull(state["updated_at"]);
@@ -25,6 +25,36 @@ public class StateTests
         var whisper = (Dictionary<string, object>)tools["whisper"]!;
         Assert.Equal("tools/whisper/bin/whisper-cli.exe", (string)whisper["binary"]!);
         Assert.Equal("b520", (string)whisper["version"]!);
+        Assert.False(whisper.ContainsKey("backend")); // no per-tool backends given
+    }
+
+    [Fact]
+    public void Save_WithToolBackendsRecordsThemPerTool()
+    {
+        using var dir = new TempDir();
+        EnvironmentState.Save(dir.Path, "vulkan",
+            new Dictionary<string, (string, string)>
+            {
+                ["whisper"] = ("tools/whisper/bin/whisper-cli.exe", "b520"),
+                ["llama"] = ("tools/llama/bin/llama-cli.exe", "b520"),
+            },
+            backendsByTool: new Dictionary<string, string> { ["whisper"] = "vulkan", ["llama"] = "sycl" });
+
+        var state = EnvironmentState.Load(dir.Path)!;
+        var tools = (Dictionary<string, object>)state["tools"]!;
+        Assert.Equal("vulkan", (string)((Dictionary<string, object>)tools["whisper"])["backend"]!);
+        Assert.Equal("sycl", (string)((Dictionary<string, object>)tools["llama"])["backend"]!);
+    }
+
+    [Fact]
+    public void Load_LegacySchema1StillLoads()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, EnvironmentState.FileName),
+            "{\"schema\": 1, \"backend\": \"vulkan\", \"tools\": {\"whisper\": {\"binary\": \"b\", \"version\": \"1\"}}}");
+        var state = EnvironmentState.Load(dir.Path)!;
+        Assert.Equal("vulkan", (string)state["backend"]!);
     }
 
     [Fact]
@@ -42,7 +72,7 @@ public class StateTests
     [InlineData("")]
     [InlineData("{not json")]
     [InlineData("[1,2,3]")]
-    [InlineData("{\"schema\": 2, \"backend\": \"cpu\"}")]
+    [InlineData("{\"schema\": 3, \"backend\": \"cpu\"}")]
     [InlineData("{\"backend\": \"cpu\"}")]
     public void Load_MissingCorruptOrWrongSchemaReturnsNull(string content)
     {

@@ -29,10 +29,13 @@ public sealed record ModelInfo(
     /// <summary>Direct download URL of the model file (Hugging Face resolve endpoint).</summary>
     public Uri DownloadUrl => new($"https://huggingface.co/{Repo}/resolve/main/{File}");
 
-    /// <summary>Human-readable time estimate for the given backend.</summary>
+    /// <summary>
+    /// Human-readable time estimate for the given backend (SYCL - the Intel
+    /// GPU runtime - is estimated like the other GPU backends).
+    /// </summary>
     public string Estimate(string backend)
     {
-        if (backend is not ("cpu" or "vulkan" or "cuda"))
+        if (backend is not ("cpu" or "vulkan" or "cuda" or "sycl"))
         {
             backend = "cpu";
         }
@@ -251,7 +254,7 @@ public static class Models
             return null;
         }
 
-        var speed = backend is "cuda" or "vulkan" ? model.GpuFactor : model.CpuFactor;
+        var speed = backend is "cuda" or "vulkan" or "sycl" ? model.GpuFactor : model.CpuFactor;
         var minutes = model.Family == "whisper"
             ? audioMinutes.Value / 10.0 * speed
             : (audioMinutes.Value * 160.0 + 500.0) / Math.Max(speed, 0.1) / 60.0;

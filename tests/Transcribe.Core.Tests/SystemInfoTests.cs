@@ -6,7 +6,8 @@ public class SystemInfoTests
 {
     private static SystemDetector.Runner FakeRunner(
         (int Rc, string Out)? nvidiaSmi = null,
-        (int Rc, string Out)? vulkanInfo = null)
+        (int Rc, string Out)? vulkanInfo = null,
+        (int Rc, string Out)? videoControllers = null)
     {
         return (cmd, _, _) =>
         {
@@ -18,6 +19,11 @@ public class SystemInfoTests
             if (cmd[0] == "vulkaninfo")
             {
                 return vulkanInfo is null ? (1, "") : vulkanInfo.Value;
+            }
+
+            if (cmd[0] == "powershell.exe")
+            {
+                return videoControllers is null ? (1, "") : videoControllers.Value;
             }
 
             return (1, "");
@@ -89,6 +95,89 @@ public class SystemInfoTests
         Assert.True(SystemDetector.DetectVulkan(FakeRunner(vulkanInfo: (0, "deviceName : Intel UHD\n"))));
         Assert.False(SystemDetector.DetectVulkan(FakeRunner(vulkanInfo: (0, "no devices here"))));
         Assert.False(SystemDetector.DetectVulkan(FakeRunner()));
+    }
+
+    [Fact]
+    public void ParseVideoControllers_FindsIntelAmongOtherAdapters()
+    {
+        var output = "NVIDIA GeForce RTX 4060\nIntel(R) Arc(TM) Pro A30 Graphics\n";
+        Assert.Equal("Intel(R) Arc(TM) Pro A30 Graphics", SystemDetector.ParseVideoControllers(output));
+    }
+
+    [Fact]
+    public void ParseVideoControllers_CaseInsensitiveAndTrimsLines()
+    {
+        Assert.Equal("INTEL UHD 770", SystemDetector.ParseVideoControllers("  INTEL UHD 770  \n"));
+    }
+
+    [Fact]
+    public void ParseVideoControllers_NullWhenNoIntelAdapter()
+    {
+        Assert.Null(SystemDetector.ParseVideoControllers("NVIDIA GeForce RTX 4060\nAMD Radeon RX 7600\n"));
+        Assert.Null(SystemDetector.ParseVideoControllers(""));
+    }
+
+    [Fact]
+    public void DetectIntelGpu_RequiresZeroExit()
+    {
+        Assert.Equal(
+            "Intel(R) Core(TM) Ultra 7 155U vPro",
+            SystemDetector.DetectIntelGpu(FakeRunner(videoControllers: (0, "Intel(R) Core(TM) Ultra 7 155U vPro\n"))));
+        Assert.Null(SystemDetector.DetectIntelGpu(FakeRunner(videoControllers: (1, "Intel Arc"))));
+        Assert.Null(SystemDetector.DetectIntelGpu(FakeRunner()));
+    }
+
+    [Fact]
+    public void Detect_RecordsIntelGpuOnWindows()
+    {
+        var system = SystemDetector.Detect(
+            runner: FakeRunner(videoControllers: (0, "Intel(R) UHD Graphics 770\n")),
+            ramBytes: 32L * 1024 * 1024 * 1024,
+            osName: "windows",
+            arch: "amd64",
+            cpuCount: 8);
+        Assert.True(system.HasIntelGpu);
+        Assert.Equal("Intel(R) UHD Graphics 770", system.IntelGpu);
+    }
+
+    [Fact]
+    public void Detect_SkipsIntelProbeOffWindows()
+    {
+        var called = 0;
+        SystemDetector.Runner counting = (cmd, _, _) =>
+        {
+            if (cmd[0] == "powershell.exe")
+            {
+                called++;
+            }
+
+            return (1, "");
+        };
+        var system = SystemDetector.Detect(runner: counting, ramBytes: 8L * 1024 * 1024 * 1024, osName: "linux", arch: "amd64");
+        Assert.Equal(0, called);
+        Assert.False(system.HasIntelGpu);
+    }
+
+    [Fact]
+    public void Detect_IntelGpuOverrideWins()
+    {
+        var system = SystemDetector.Detect(
+            runner: FakeRunner(videoControllers: (0, "NVIDIA GeForce RTX 4060\n")),
+            ramBytes: 16L * 1024 * 1024 * 1024,
+            osName: "windows",
+            arch: "amd64",
+            intelGpu: "Intel(R) Arc(TM) 140V");
+        Assert.Equal("Intel(R) Arc(TM) 140V", system.IntelGpu);
+        Assert.True(system.HasIntelGpu);
+    }
+
+    [Fact]
+    public void Describe_WithIntelGpu()
+    {
+        var system = new SystemInfo("windows", "x86_64", 8, 32L * 1024 * 1024 * 1024,
+            [], VulkanAvailable: true, IntelGpu: "Intel(R) Core(TM) Ultra 7 155U");
+        var text = system.Describe();
+        Assert.Contains("Intel(R) Core(TM) Ultra 7 155U (Intel)", text);
     }
 
     [Fact]

@@ -111,8 +111,8 @@ public sealed partial class ModelsPage : WizardPage
         var whisper = Models.Resolve("whisper", whisperItem.Value);
         var llama = Models.Resolve("llama", llamaItem.Value);
         ReasonText.Text =
-            $"{whisper.Name}: ~{whisper.RamGb:0.0} GiB, {whisper.Estimate(_context!.Backend)}   |   "
-            + $"{llama.Name}: ~{llama.RamGb:0.0} GiB, {llama.Estimate(_context!.Backend)}";
+            $"{whisper.Name}: ~{whisper.RamGb:0.0} GiB, {whisper.Estimate(_context!.WhisperBackend)}   |   "
+            + $"{llama.Name}: ~{llama.RamGb:0.0} GiB, {llama.Estimate(_context!.LlamaBackend)}";
     }
 
     private static void Select(ComboBox box, string value)

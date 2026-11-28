@@ -45,8 +45,14 @@ public sealed class WorkbenchContext
     /// <summary>The detected machine (for the per-language model recommendation); <see langword="null"/> when not detected.</summary>
     public SystemInfo? System { get; set; }
 
-    /// <summary>Compute backend the tools are installed for (for time estimates).</summary>
+    /// <summary>The machine-wide backend the tools are installed for (for display).</summary>
     public string Backend { get; set; } = "cpu";
+
+    /// <summary>Backend whisper.cpp is installed for (for time estimates).</summary>
+    public string WhisperBackend { get; set; } = "cpu";
+
+    /// <summary>Backend llama.cpp is installed for (for time estimates).</summary>
+    public string LlamaBackend { get; set; } = "cpu";
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
 

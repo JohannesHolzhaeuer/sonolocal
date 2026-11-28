@@ -38,6 +38,34 @@ public class SetupServiceTests
     }
 
     [Fact]
+    public void PickToolBackend_WhisperNeverGetsSycl()
+    {
+        var service = new SetupService();
+        var intel = new SystemInfo("windows", "x86_64", 8, 16L << 30, [], VulkanAvailable: false, IntelGpu: "Intel Arc");
+        Assert.Equal("cpu", service.PickToolBackend(intel, "whisper"));
+    }
+
+    [Fact]
+    public void PickToolBackend_LlamaGetsSyclOnIntel()
+    {
+        var service = new SetupService();
+        var intel = new SystemInfo("windows", "x86_64", 8, 16L << 30, [], VulkanAvailable: false, IntelGpu: "Intel Arc");
+        Assert.Equal("sycl", service.PickToolBackend(intel, "llama"));
+        Assert.Equal("vulkan", service.PickToolBackend(intel, "llama", "vulkan"));
+        Assert.Throws<ArgumentException>(() => service.PickToolBackend(intel, "llama", "metal"));
+    }
+
+    [Fact]
+    public void PickToolBackend_NvidiaWinsOverIntel()
+    {
+        var service = new SetupService();
+        var both = new SystemInfo("windows", "x86_64", 8, 16L << 30,
+            [new Gpu("NVIDIA T4000", 8L << 30, "551")], VulkanAvailable: false, IntelGpu: "Intel Arc");
+        Assert.Equal("cuda", service.PickToolBackend(both, "whisper"));
+        Assert.Equal("cuda", service.PickToolBackend(both, "llama"));
+    }
+
+    [Fact]
     public void RecommendModels_DelegatesToCatalog()
     {
         var service = new SetupService();
@@ -172,12 +200,56 @@ public class SetupServiceTests
                 zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
                 return Task.FromResult("sha");
             });
-        var statuses = await service.EnsureToolsAsync("cpu", Machine(), milestone: milestones.Add, provisioner: provisioner);
+        var statuses = await service.EnsureToolsAsync(
+            new Dictionary<string, string> { ["whisper"] = "cpu", ["llama"] = "cpu" },
+            Machine(), milestone: milestones.Add, provisioner: provisioner);
 
         Assert.Equal(Tools.All.Count, statuses.Count);
         Assert.All(statuses, s => Assert.True(s.Ok));
-        Assert.Contains("checking whisper ...", milestones);
-        Assert.Contains("checking llama ...", milestones);
+        Assert.Contains("checking whisper (cpu) ...", milestones);
+        Assert.Contains("checking llama (cpu) ...", milestones);
+    }
+
+    private const string CpuAndCudaReleaseJson = """
+        [
+          {"tag_name": "b520", "draft": false, "assets": [
+             {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w-cpu.zip", "size": 1000},
+             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/w-cuda.zip", "size": 1000},
+             {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l-cpu.zip", "size": 1000},
+             {"name": "llama-b520-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/l-cuda.zip", "size": 1000}
+          ]}
+        ]
+        """;
+
+    [Fact]
+    public async Task EnsureToolsAsync_InstallsEachToolForItsOwnBackend()
+    {
+        using var dir = new TempDir();
+        var milestones = new List<string>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: _ => Task.FromResult(CpuAndCudaReleaseJson),
+            downloadFile: (uri, dest, progress) =>
+            {
+                using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("bin/main.exe").Open().Close();
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                zip.CreateEntry("llama-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            },
+            milestone: milestones.Add);
+        var service = new SetupService(dir.Path);
+        await service.EnsureToolsAsync(
+            new Dictionary<string, string> { ["whisper"] = "cpu", ["llama"] = "cuda" },
+            Machine(), milestone: milestones.Add, provisioner: provisioner);
+
+        Assert.Contains("checking whisper (cpu) ...", milestones);
+        Assert.Contains("checking llama (cuda) ...", milestones);
+        Assert.Contains(
+            "\"backend\": \"cpu\"", File.ReadAllText(Path.Combine(dir.Path, "tools/whisper/manifest.json")));
+        Assert.Contains(
+            "\"backend\": \"cuda\"", File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json")));
     }
 
     // No injected Provisioner: the default wiring is created, and the already
@@ -191,7 +263,7 @@ public class SetupServiceTests
         dir.CreateFile("tools/llama/manifest.json", "{\"version\": \"2\"}");
         dir.CreateFile("tools/llama/main.exe");
         var service = new SetupService(dir.Path);
-        var statuses = await service.EnsureToolsAsync("cpu", Machine());
+        var statuses = await service.EnsureToolsAsync(new Dictionary<string, string>(), Machine());
         Assert.All(statuses, s => Assert.True(s.Ok));
     }
 
@@ -201,7 +273,8 @@ public class SetupServiceTests
         using var dir = new TempDir();
         var service = new SetupService(dir.Path);
         var provisioner = new Provisioner(dir.Path, fetchJson: _ => Task.FromResult(ReleaseJson));
-        var statuses = await service.EnsureToolsAsync("cpu", Machine(), dryRun: true, provisioner: provisioner);
+        var statuses = await service.EnsureToolsAsync(
+            new Dictionary<string, string>(), Machine(), dryRun: true, provisioner: provisioner);
         Assert.All(statuses, s =>
         {
             Assert.False(s.Ok);
@@ -216,7 +289,8 @@ public class SetupServiceTests
         using var dir = new TempDir();
         var service = new SetupService(dir.Path);
         var provisioner = new Provisioner(dir.Path, fetchJson: _ => Task.FromResult("not json"));
-        var statuses = await service.EnsureToolsAsync("cpu", Machine(), provisioner: provisioner);
+        var statuses = await service.EnsureToolsAsync(
+            new Dictionary<string, string>(), Machine(), provisioner: provisioner);
         Assert.All(statuses, s =>
         {
             Assert.False(s.Ok);
