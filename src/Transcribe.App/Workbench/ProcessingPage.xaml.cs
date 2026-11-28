@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -141,7 +140,6 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
     private void SetButtons()
     {
-        OpenFolderButton.IsEnabled = !_running;
         StartAgainButton.IsEnabled = !_running;
     }
 
@@ -219,13 +217,6 @@ public sealed partial class ProcessingPage : WorkbenchPage
     }
 
     // -- actions --------------------------------------------------------------------
-
-    private void OnOpenFolder(object sender, RoutedEventArgs e)
-    {
-        var dir = _context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
-        Directory.CreateDirectory(dir);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
-    }
 
     private void OnStartAgain(object sender, RoutedEventArgs e) => RestartRequested?.Invoke(this, EventArgs.Empty);
 }
