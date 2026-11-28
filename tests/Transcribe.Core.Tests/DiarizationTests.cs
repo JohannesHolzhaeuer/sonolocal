@@ -45,6 +45,11 @@ public class DiarizationTests
         Assert.Contains(Diarization.ModelId, Diarization.DriverScript);
         Assert.Contains("os.environ[\"HF_TOKEN\"]", Diarization.DriverScript);
         Assert.Contains("write_rttm", Diarization.DriverScript);
+        // the driver decodes the audio with soundfile and feeds the pipeline a
+        // waveform dict - the torchcodec path needs FFmpeg DLLs of one exact
+        // major version, which the app's self-provisioned ffmpeg does not guarantee
+        Assert.Contains("soundfile.read", Diarization.DriverScript);
+        Assert.Contains("\"waveform\": waveform", Diarization.DriverScript);
     }
 
     // -- RTTM parsing ---------------------------------------------------------------
