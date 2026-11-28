@@ -111,7 +111,12 @@ jobs:
             gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts/$id" -X DELETE
           }
 
+      # Best effort: when the artifact storage quota is exhausted (GitHub
+      # reclaims the space of deleted artifacts with a delay, so a burst of PR
+      # runs can hit the limit), the check must not fail - the gates above
+      # (build, tests, coverage, MSIX validation) are the quality signal.
       - name: Upload MSIX
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: transcribe-msix
