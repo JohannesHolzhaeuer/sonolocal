@@ -290,6 +290,32 @@ public class PlaudTests
         Assert.NotEmpty(exc.Hint);
     }
 
+    [Theory]
+    [InlineData("1730000000.wav")]
+    [InlineData("1730000000.flac")]
+    [InlineData("1730000000.mp3")]
+    [InlineData("1730000000.m4a")]
+    [InlineData("1730000000.aac")]
+    [InlineData("1730000000.ogg")]
+    [InlineData("1730000000.opus")]
+    [InlineData("1730000000.aiff")]
+    public void IsAudioFile_TrueForSupportedExtensions(string path) =>
+        Assert.True(Plaud.IsAudioFile(path));
+
+    [Theory]
+    [InlineData("1730000000.WAV")]
+    [InlineData(@"C:\Recordings\1730000000.Flac")]
+    public void IsAudioFile_IsCaseInsensitiveAndIgnoresDirectory(string path) =>
+        Assert.True(Plaud.IsAudioFile(path));
+
+    [Theory]
+    [InlineData("1730000000.asr")]
+    [InlineData("1730000000.txt")]
+    [InlineData("1730000000")]
+    [InlineData("1730000000.wave")]
+    public void IsAudioFile_FalseForUnsupportedExtensions(string path) =>
+        Assert.False(Plaud.IsAudioFile(path));
+
     [Fact]
     public void IsDownloaded_ChecksAudioFilesInSubdirectory()
     {
