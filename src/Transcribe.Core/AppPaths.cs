@@ -114,10 +114,13 @@ public sealed record FileSettings
 /// recording's language, the whisper hint (recording type + dictionary), the
 /// speaker attribution, the speaker names in diarization order (the
 /// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none
-/// named), and the audio enhancement (<see langword="null"/> = follow the
-/// run-wide setting). A recording whose <see cref="FileSettings.Profile"/>
-/// matches <see cref="Name"/> is processed with this profile's settings
-/// instead of the run-wide ones (<see cref="Resolve"/>).
+/// named), the audio enhancement (<see langword="null"/> = follow the
+/// run-wide setting), and the optional spelling correction of the
+/// transcript (with its llama model, <see langword="null"/> = the
+/// effective summarization model). A recording whose <see
+/// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
+/// with this profile's settings instead of the run-wide ones (<see
+/// cref="Resolve"/>).
 /// </summary>
 public sealed record Profile(
     string Name,
@@ -128,7 +131,9 @@ public sealed record Profile(
     string? Dictionary = null,
     bool SpeakerAttribution = false,
     IReadOnlyList<string>? Speakers = null,
-    bool? AudioEnhance = null)
+    bool? AudioEnhance = null,
+    string? CorrectModel = null,
+    bool SpellingCorrection = false)
 {
     /// <summary>
     /// The profile's speaker names keyed by the raw diarization id
@@ -205,6 +210,13 @@ public sealed record Profile(
                 parts.Add(AudioEnhance.Value ? "audio enhanced" : "original audio");
             }
 
+            if (SpellingCorrection)
+            {
+                parts.Add(CorrectModel is not null
+                    ? "spelling correction (" + Models.Resolve("llama", CorrectModel).Name + ")"
+                    : "spelling correction");
+            }
+
             return string.Join(" - ", parts);
         }
     }
@@ -216,10 +228,11 @@ public sealed record Profile(
     /// exists). With a profile: its models when set, its speaker
     /// attribution always, its whisper hint always (a profile without a
     /// hint means no hint; the run-wide hint only applies to recordings
-    /// without a profile), and its audio enhancement when it is not
-    /// <see langword="null"/> (else the run-wide one). The result is
-    /// final: the values are what the run passes to the service for the
-    /// recording.
+    /// without a profile), its audio enhancement when it is not
+    /// <see langword="null"/> (else the run-wide one), and its spelling
+    /// correction always (the run has no spelling correction). The result
+    /// is final: the values are what the run passes to the service for
+    /// the recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
@@ -230,7 +243,9 @@ public sealed record Profile(
             : null;
         if (profile is null)
         {
-            return new ResolvedProfile(null, runWhisper, null, runPrompt, runAttribution, runEnhance);
+            return new ResolvedProfile(
+                null, runWhisper, null, runPrompt, runAttribution, runEnhance,
+                false, null);
         }
 
         return new ResolvedProfile(
@@ -239,7 +254,11 @@ public sealed record Profile(
             profile.LlamaModel is { } llama ? Models.Resolve("llama", llama) : null,
             profile.Prompt ?? "", // explicit: a profile without a hint means no hint
             profile.SpeakerAttribution,
-            profile.AudioEnhance ?? runEnhance);
+            profile.AudioEnhance ?? runEnhance,
+            profile.SpellingCorrection,
+            profile.SpellingCorrection && profile.CorrectModel is { } correct
+                ? Models.Resolve("llama", correct)
+                : null);
     }
 }
 
@@ -258,7 +277,9 @@ public sealed record ResolvedProfile(
     ModelInfo? LlamaModel,
     string? InitialPrompt,
     bool AttributeSpeakers,
-    bool AudioEnhance);
+    bool AudioEnhance,
+    bool SpellingCorrection,
+    ModelInfo? CorrectModel);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
@@ -486,7 +507,9 @@ public static class PlaudState
                 GetString(entry, "dictionary"),
                 GetBool(entry, "speaker_attribution"),
                 speakers.Count > 0 ? speakers : null,
-                GetBoolOrNull(entry, "audio_enhance")));
+                GetBoolOrNull(entry, "audio_enhance"),
+                GetString(entry, "correct_model"),
+                GetBool(entry, "spelling_correction")));
         }
 
         return profiles;
@@ -526,6 +549,17 @@ public static class PlaudState
         if (profile.AudioEnhance is { } enhance)
         {
             entry["audio_enhance"] = enhance;
+        }
+
+        // the optional spelling correction: its off state and its default
+        // model (the effective summarization model) are omitted
+        if (profile.SpellingCorrection)
+        {
+            entry["spelling_correction"] = true;
+            if (profile.CorrectModel is not null)
+            {
+                entry["correct_model"] = profile.CorrectModel;
+            }
         }
 
         return entry;

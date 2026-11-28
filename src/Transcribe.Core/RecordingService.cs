@@ -258,6 +258,63 @@ public sealed class RecordingService
     }
 
     /// <summary>
+    /// Corrects the spelling of one transcribed recording with the Llama
+    /// model (the optional step between the attribution and the
+    /// summarization): the LLM re-emits the transcript with its spelling
+    /// mistakes fixed, the dictionary's terms keep their spelling, and the
+    /// speaker labels stay untouched. Idempotent via the uncorrected copy
+    /// (<c>transcript.raw.txt</c>): the raw copy is captured the first time
+    /// and on every run where the transcript changed since (a
+    /// re-transcription, or a speaker re-label from the uncorrected TSV),
+    /// and is kept no older than the corrected transcript after a
+    /// successful correction - a transcript no newer than its raw copy is
+    /// already corrected and the run is a cheap no-op. Returns the
+    /// transcript path.
+    /// </summary>
+    public async Task<string> CorrectTranscriptAsync(
+        string id, ModelInfo model, string? dictionary = null)
+    {
+        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        if (!File.Exists(transcript))
+        {
+            throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
+        }
+
+        if (string.IsNullOrWhiteSpace(File.ReadAllText(transcript)))
+        {
+            Milestone($"{id}: the transcript is empty - nothing to correct");
+            return transcript;
+        }
+
+        var raw = Plaud.RawTranscriptPath(RecordingsDir, id);
+        if (File.Exists(raw)
+            && new FileInfo(transcript).LastWriteTimeUtc <= new FileInfo(raw).LastWriteTimeUtc)
+        {
+            Milestone($"{id}: transcript already corrected");
+            return transcript;
+        }
+
+        // first correction, or the transcript changed since the raw copy
+        // (re-transcription, or a speaker re-label - see RelabelSpeakers)
+        File.Copy(transcript, raw, overwrite: true);
+        Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
+        var llama = _findTool(Tools.Llama);
+        var modelPath = await _ensureModel(model).ConfigureAwait(false);
+        await Task.Run(
+            () => TranscriptCorrector.Correct(
+                llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
+                onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                streaming: _lineStreaming))
+            .ConfigureAwait(false);
+        // the corrected transcript is now the newest version of it: the next
+        // run must not correct it again (and a real change makes the
+        // transcript newer than the raw copy, triggering the re-correction)
+        File.SetLastWriteTimeUtc(raw, new FileInfo(transcript).LastWriteTimeUtc);
+        Milestone($"{id}: transcript corrected");
+        return transcript;
+    }
+
+    /// <summary>
     /// Attributes the speakers of one transcribed recording (the optional
     /// step): runs the pyannote pipeline (self-provisioned on demand, the
     /// Hugging Face token is required) and labels every transcript line with
@@ -373,7 +430,11 @@ public sealed class RecordingService
     /// <summary>
     /// Re-labels an already-attributed transcript with the saved speaker
     /// names (cheap: re-reads the TSV + RTTM sidecars, rewrites the
-    /// transcript, no model involved). Returns the transcript path.
+    /// transcript, no model involved). Returns the transcript path. The
+    /// lines come from the (uncorrected) TSV, so for a transcript that was
+    /// spelling-corrected this rewrites the uncorrected text - the next
+    /// processing run notices the transcript is newer than its raw copy and
+    /// corrects it again (see <see cref="CorrectTranscriptAsync"/>).
     /// </summary>
     public string RelabelSpeakers(string id)
     {
@@ -436,26 +497,38 @@ public sealed class RecordingService
     /// run-wide value, except <see cref="InitialPrompt"/> where the empty
     /// string is an explicit "no hint". <paramref name="AudioEnhance"/>
     /// turns on the audio preprocessing for this recording (its audio is
-    /// enhanced and the enhanced copy is what gets transcribed).
+    /// enhanced and the enhanced copy is what gets transcribed), and
+    /// <paramref name="Spelling"/> the optional spelling correction of the
+    /// transcript (between the attribution and the summarization).
     /// </summary>
     public sealed record WorkItem(
         string Id, string Source, string? Mount = null, string? SourceFile = null,
         string Language = "auto", VadSettings? Vad = null,
         ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
-        bool AudioEnhance = false)
+        bool AudioEnhance = false, SpellingSettings? Spelling = null)
     {
         /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
         public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
     }
 
     /// <summary>
+    /// The optional spelling correction of one recording's transcript: the
+    /// llama model that corrects it and the dictionary whose terms must keep
+    /// their spelling (whisper was told to prefer them; see
+    /// <see cref="TranscriptCorrector.BuildPrompt"/>). <see langword="null"/>
+    /// on the <see cref="WorkItem"/> = no correction.
+    /// </summary>
+    public sealed record SpellingSettings(ModelInfo Model, string? Dictionary);
+
+    /// <summary>
     /// Processes the given work items sequentially: fetch the audio (from the
     /// device or the cloud, when needed), enhance it (when the item asks for
     /// the audio preprocessing), transcribe, attribute the speakers (when
-    /// enabled), summarize. Each item carries its own language and VAD
-    /// settings, and its profile's overrides (whisper/llama model, whisper
-    /// prompt, speaker attribution, audio enhancement - see
+    /// enabled), correct the spelling (when the item carries one), summarize.
+    /// Each item carries its own language and VAD settings, and its
+    /// profile's overrides (whisper/llama model, whisper prompt, speaker
+    /// attribution, audio enhancement, spelling correction - see
     /// <see cref="Profile.Resolve"/>); the run-wide values are the fallback.
     /// For an item in a concrete non-English language without a profile
     /// llama model, the summary model follows the language (the
@@ -514,6 +587,12 @@ public sealed class RecordingService
                 await AttributeSpeakersAsync(
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
                     preferEnhanced: item.AudioEnhance)
+                    .ConfigureAwait(false);
+            }
+
+            if (item.Spelling is { } spelling)
+            {
+                await CorrectTranscriptAsync(id, spelling.Model, spelling.Dictionary)
                     .ConfigureAwait(false);
             }
 

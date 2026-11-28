@@ -14,6 +14,9 @@ public class RecordingServiceTests : IDisposable
     private const string LlamaStdout =
         "banner\n> prompt with TRANSCRIPT>>>\nSUMMARY TEXT\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]\n";
 
+    private const string CorrectionStdout =
+        "banner\n> prompt with CORRECTION>>>\nCORRECTED TEXT\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]\n";
+
     /// <summary>Fakes the plaude CLI: list returns the payload, pull-one writes the WAV.</summary>
     private sealed class FakePlaude
     {
@@ -37,10 +40,16 @@ public class RecordingServiceTests : IDisposable
         }
     }
 
-    /// <summary>Fakes whisper-cli, llama-cli, ffmpeg and the pyannote driver: writes the transcript / prints the summary / converts / writes the RTTM.</summary>
+    /// <summary>Fakes whisper-cli, llama-cli, ffmpeg and the pyannote driver: writes the transcript / prints the summary / corrects / converts / writes the RTTM.</summary>
     private sealed class FakeModels
     {
         public List<string[]> Commands { get; } = [];
+
+        /// <summary>The prompts the faked llama-cli received (in run order).</summary>
+        public List<string> Prompts { get; } = [];
+
+        /// <summary>When set, llama-cli fails with this output.</summary>
+        public string? LlamaError { get; set; }
 
         /// <summary>What the faked whisper writes as TSV (the per-line times).</summary>
         public const string DefaultTsv =
@@ -83,7 +92,17 @@ public class RecordingServiceTests : IDisposable
 
             if (name == "llama")
             {
-                return (0, LlamaStdout);
+                var prompt = File.ReadAllText(command[Array.IndexOf(command, "-f") + 1]);
+                Prompts.Add(prompt);
+                if (LlamaError is not null)
+                {
+                    return (1, LlamaError);
+                }
+
+                // the correction prompt starts with the correction instructions
+                return prompt.Contains("Correct the spelling of the transcript below.", StringComparison.Ordinal)
+                    ? (0, CorrectionStdout)
+                    : (0, LlamaStdout);
             }
 
             if (name == "ffmpeg")
@@ -536,6 +555,152 @@ public class RecordingServiceTests : IDisposable
         var pyannote = s.ModelRunner.Commands.Single(
             c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal)));
         Assert.Contains(enhanced, pyannote);
+    }
+
+    // -- spelling correction ---------------------------------------------------------
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_MissingTranscriptThrowsWithHint()
+    {
+        using var s = new Setup(null, null);
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            s.Service.CorrectTranscriptAsync("1730000000", s.Llama));
+        Assert.Contains("no transcript", exc.Message);
+        Assert.Contains("transcribe the recording first", exc.Hint);
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_EmptyTranscriptIsASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "  \n ");
+        var path = await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+        Assert.Equal(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), path);
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Contains("1730000000: the transcript is empty - nothing to correct", s.Milestones);
+        Assert.False(File.Exists(Plaud.RawTranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_FirstRunCapturesTheRawCopyAndCorrects()
+    {
+        using var s = new Setup(null, null);
+        var transcript = Plaud.TranscriptPath(s.RecordingsDir, "1730000000");
+        WriteRecordingFile(transcript, "helo wrld");
+        var raw = Plaud.RawTranscriptPath(s.RecordingsDir, "1730000000");
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+
+        // the raw copy keeps the uncorrected text; the transcript is corrected
+        Assert.Equal("helo wrld", File.ReadAllText(raw));
+        Assert.Equal("CORRECTED TEXT\n", File.ReadAllText(transcript));
+        Assert.Contains("correcting the transcript's spelling ...", string.Join('\n', s.Milestones));
+        Assert.Contains("1730000000: transcript corrected", s.Milestones);
+        // the model worked on the raw copy
+        var prompt = s.ModelRunner.Prompts.Single();
+        Assert.Contains("helo wrld", prompt);
+        Assert.Contains("Correct the spelling of the transcript below.", prompt);
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_SecondRunIsASkip()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+        s.ModelRunner.Commands.Clear();
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Contains("1730000000: transcript already corrected", s.Milestones);
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_ReCorrectsWhenTheTranscriptChanged()
+    {
+        using var s = new Setup(null, null);
+        var transcript = Plaud.TranscriptPath(s.RecordingsDir, "1730000000");
+        var raw = Plaud.RawTranscriptPath(s.RecordingsDir, "1730000000");
+        WriteRecordingFile(transcript, "helo wrld");
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+        s.ModelRunner.Commands.Clear();
+        s.ModelRunner.Prompts.Clear();
+
+        // a re-transcription (or a speaker re-label) rewrites the transcript:
+        // it is now newer than the raw copy
+        File.WriteAllText(transcript, "new TRANSCRIPT");
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddSeconds(5));
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+
+        // the raw copy was re-captured from the new transcript
+        Assert.Equal("new TRANSCRIPT", File.ReadAllText(raw));
+        Assert.Equal("CORRECTED TEXT\n", File.ReadAllText(transcript));
+        Assert.Contains("new TRANSCRIPT", s.ModelRunner.Prompts.Single());
+        Assert.Single(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_PassesTheDictionaryIntoThePrompt()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, "Osteochondrom");
+        Assert.Contains("exactly this spelling: Osteochondrom", s.ModelRunner.Prompts.Single());
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_UsesTheGivenModel()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+        var other = Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf");
+        await s.Service.CorrectTranscriptAsync("1730000000", other);
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Equal(other.File, command[Array.IndexOf(command, "-m") + 1]);
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_LogsLlamaLinesAndReportsProgress()
+    {
+        var logLines = new List<string>();
+        var progress = new List<double?>();
+        using var s = new Setup(
+            null, null,
+            progress: progress.Add,
+            logLine: logLines.Add,
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            {
+                onStdoutLine("generated text line");
+                onStderrLine("llama banner line");
+                return (0, CorrectionStdout, "llama banner line");
+            });
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama);
+
+        Assert.Contains(null, progress);
+        Assert.Collection(
+            logLines,
+            line => Assert.Equal("[llama] generated text line", line),
+            line => Assert.Equal("[llama] llama banner line", line));
+        Assert.Equal("CORRECTED TEXT\n",
+            File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_FailureLeavesTheTranscriptUntouched()
+    {
+        using var s = new Setup(null, null);
+        var transcript = Plaud.TranscriptPath(s.RecordingsDir, "1730000000");
+        WriteRecordingFile(transcript, "helo wrld");
+        s.ModelRunner.LlamaError = "model error";
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            s.Service.CorrectTranscriptAsync("1730000000", s.Llama));
+        Assert.Contains("llama failed", exc.Message);
+        Assert.Contains("model error", exc.Message);
+        Assert.Equal("helo wrld", File.ReadAllText(transcript));
     }
 
     [Fact]
@@ -1959,6 +2124,81 @@ public class RecordingServiceTests : IDisposable
         var pyannote = s.ModelRunner.Commands.Single(
             c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal)));
         Assert.Contains(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000000"), pyannote);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_CorrectsTheSpellingBetweenAttributionAndSummary()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem(
+                "1730000000", "local", AttributeSpeakers: true,
+                Spelling: new RecordingService.SpellingSettings(s.Llama, "Osteochondrom"))],
+            s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1");
+
+        // the step order: whisper, attribution, correction, summary
+        var whisper = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        var pyannote = s.ModelRunner.Commands
+            .Single(c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal)));
+        var llamaCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "llama").ToList();
+        Assert.Equal(2, llamaCommands.Count);
+        Assert.True(s.ModelRunner.Commands.IndexOf(whisper)
+            < s.ModelRunner.Commands.IndexOf(pyannote));
+        Assert.True(s.ModelRunner.Commands.IndexOf(pyannote)
+            < s.ModelRunner.Commands.IndexOf(llamaCommands[0]));
+        Assert.True(s.ModelRunner.Commands.IndexOf(llamaCommands[0])
+            < s.ModelRunner.Commands.IndexOf(llamaCommands[1]));
+
+        // the correction worked on the (attributed) transcript and kept the
+        // dictionary's terms; the summary got the corrected transcript
+        var correctionPrompt = s.ModelRunner.Prompts[0];
+        var summaryPrompt = s.ModelRunner.Prompts[1];
+        Assert.Contains("Speaker 1:", correctionPrompt);
+        Assert.Contains("exactly this spelling: Osteochondrom", correctionPrompt);
+        Assert.Contains("CORRECTED TEXT", summaryPrompt);
+        Assert.Equal("CORRECTED TEXT\n",
+            File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Contains("1730000000: transcript corrected", s.Milestones);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_WithoutSpellingRunsNoCorrection()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")],
+            s.Whisper, s.Llama);
+
+        // only the summary ran llama
+        Assert.Single(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.DoesNotContain(s.ModelRunner.Prompts, p => p.Contains("Correct the spelling", StringComparison.Ordinal));
+        Assert.False(File.Exists(Plaud.RawTranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_CorrectionUsesTheProfilesModelAndTheSummaryTheRunModel()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var correctionModel = Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem(
+                "1730000000", "local",
+                Spelling: new RecordingService.SpellingSettings(correctionModel, null))],
+            s.Whisper, s.Llama);
+
+        var llamaCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "llama").ToList();
+        Assert.Equal(2, llamaCommands.Count);
+        Assert.Equal(correctionModel.File, llamaCommands[0][Array.IndexOf(llamaCommands[0], "-m") + 1]);
+        Assert.Equal(s.Llama.File, llamaCommands[1][Array.IndexOf(llamaCommands[1], "-m") + 1]);
     }
 
     [Fact]

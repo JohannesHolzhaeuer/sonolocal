@@ -74,6 +74,14 @@
                     <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="EnhanceBox" Width="260" />
                 </StackPanel>
+                <ToggleSwitch x:Name="SpellingSwitch"
+                              Header="Correct the transcript's spelling before summarizing (Llama model)"
+                              OnContent="On" OffContent="Off"
+                              Toggled="OnSpellingToggled" />
+                <StackPanel Spacing="2" Width="260">
+                    <TextBlock Text="Correction model" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="CorrectBox" Width="260" IsEnabled="False" />
+                </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>

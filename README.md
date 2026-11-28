@@ -225,6 +225,17 @@ steps: an existing enhanced file is kept as is. The switch is the
 run-wide default; each profile can override it per recording (on / off /
 follow the default).
 
+Each settings profile can also turn on the optional **spelling
+correction**: after the transcription (and the speaker attribution, when
+enabled) and before the summarization, a Llama model re-emits the
+transcript with its spelling mistakes fixed - the wording, the language,
+the speaker labels and the dictionary's terms (the words whisper was told
+to prefer) stay as they are. The uncorrected text is kept next to it as
+`transcript.raw.txt`, which makes the step idempotent: a transcript no
+newer than its raw copy has already been corrected, and a re-transcription
+(or a speaker re-label) triggers the correction again. The profile picks
+the correction model (default: the profile's summarization model).
+
 The Output step also offers the optional **speaker attribution**: when
 enabled, the pyannote pipeline (see the wizard's Speakers step) runs on each
 recording and every transcript line gets the speaker who talked then as a

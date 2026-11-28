@@ -1,0 +1,262 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class TranscriptCorrectorTests
+{
+    // Joined (not a multi-line raw string): a raw string would inherit the
+    // file's line endings, which differ between local checkouts and CI.
+    private static readonly string RealisticStdout = string.Join(
+        "\n",
+        new[]
+        {
+            "",
+            "",
+            "Loading model...",
+            "",
+            "██ ██",
+            "build      : b12681-d141011c2",
+            "model      : m.gguf",
+            "",
+            "> /no_think",
+            "Correct the spelling of the transcript below.",
+            "<<TRANSCRIPT",
+            "helo wrld",
+            "CORRECTION>>>",
+            "hello world",
+            "",
+            "[ Prompt: 297.0 t/s | Generation: 34.2 t/s ]",
+        });
+
+    [Fact]
+    public void BuildCommand_UsesSingleTurnNonInteractiveFlags()
+    {
+        var command = TranscriptCorrector.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8, 32768);
+        Assert.Equal(
+            new[]
+            {
+                "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
+                "--no-display-prompt", "--no-warmup",
+                "-c", "32768", "-n", "16384",
+                "-ctk", "q8_0", "-ctv", "q8_0",
+                "--temp", "0.1", "-t", "8",
+            },
+            command);
+    }
+
+    [Fact]
+    public void BuildPrompt_ContainsTheTranscriptAndEndsAtTheMarker()
+    {
+        var prompt = TranscriptCorrector.BuildPrompt("  hello world  ", null);
+        Assert.Contains("hello world", prompt);
+        Assert.EndsWith(TranscriptCorrector.Marker + "\n", prompt);
+        Assert.StartsWith("/no_think\n", prompt);
+        Assert.Contains("Speaker 1:", prompt); // the speaker labels must stay
+    }
+
+    [Fact]
+    public void BuildPrompt_WithADictionaryRequiresTheExactSpelling()
+    {
+        var prompt = TranscriptCorrector.BuildPrompt("hello world", "Osteochondrom, pain therapy");
+        Assert.Contains(
+            "- These terms must appear with exactly this spelling: Osteochondrom, pain therapy.", prompt);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void BuildPrompt_WithoutADictionaryHasNoDictionaryLine(string? dictionary)
+    {
+        Assert.DoesNotContain("exactly this spelling", TranscriptCorrector.BuildPrompt("hello world", dictionary));
+    }
+
+    [Fact]
+    public void BuildPrompt_TruncatesVeryLongTranscripts()
+    {
+        var longText = new string('a', TranscriptCorrector.MaxTranscriptChars + 100);
+        var prompt = TranscriptCorrector.BuildPrompt(longText, null);
+        Assert.Contains("[... transcript truncated ...]", prompt);
+        Assert.DoesNotContain(new string('a', TranscriptCorrector.MaxTranscriptChars + 100), prompt);
+        // the transcript is cut to MaxTranscriptChars; the instructions add a fixed prefix
+        Assert.True(prompt.Length <= TranscriptCorrector.MaxTranscriptChars + 1000);
+    }
+
+    [Fact]
+    public void ContextSizeFor_FloorsAtTheMinimumForShortPrompts()
+    {
+        Assert.Equal(TranscriptCorrector.MinContext, TranscriptCorrector.ContextSizeFor("a short prompt"));
+        // exactly the needed size stays put (5376/3 x 2 + 512 = 4096)
+        Assert.Equal(4096, TranscriptCorrector.ContextSizeFor(new string('a', 5376)));
+    }
+
+    [Fact]
+    public void ContextSizeFor_GrowsToTheNextPowerOfTwo()
+    {
+        // the output is as long as the prompt, so the context doubles the estimate
+        // 10000/3 x 2 + 512 = 7178 -> 8192
+        Assert.Equal(8192, TranscriptCorrector.ContextSizeFor(new string('a', 10000)));
+        // 20000/3 x 2 + 512 = 13844 -> 16384
+        Assert.Equal(16384, TranscriptCorrector.ContextSizeFor(new string('a', 20000)));
+    }
+
+    [Fact]
+    public void ContextSizeFor_CapsAtTheMaximum()
+    {
+        Assert.Equal(TranscriptCorrector.MaxContext, TranscriptCorrector.ContextSizeFor(new string('a', 500000)));
+        // a full-length prompt (MaxTranscriptChars + instructions) fits the maximum
+        var prompt = TranscriptCorrector.BuildPrompt(new string('a', TranscriptCorrector.MaxTranscriptChars), null);
+        Assert.Equal(TranscriptCorrector.MaxContext, TranscriptCorrector.ContextSizeFor(prompt));
+    }
+
+    [Fact]
+    public void Correct_WritesTheExtractedCorrection()
+    {
+        using var dir = new TempDir();
+        var transcriptPath = dir.CreateFile("transcript.txt", "helo wrld");
+        var outPath = Path.Combine(dir.Path, "transcript.corrected.txt");
+        var promptDir = Path.Combine(dir.Path, "prompts");
+        var seenPrompt = "";
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            var promptFile = cmd[Array.IndexOf(cmd, "-f") + 1];
+            seenPrompt = File.ReadAllText(promptFile);
+            return (0, RealisticStdout);
+        });
+        var milestones = new List<string>();
+
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", transcriptPath, null, outPath, runner, milestones.Add, 4, promptDir: promptDir);
+
+        Assert.Equal(outPath, path);
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+        Assert.Contains("helo wrld", seenPrompt);
+        Assert.Contains("correcting the transcript's spelling ...", milestones);
+        // the scratch prompt file is cleaned up
+        Assert.Empty(Directory.GetFiles(promptDir));
+    }
+
+    [Fact]
+    public void Correct_PassesTheDictionaryIntoThePrompt()
+    {
+        using var dir = new TempDir();
+        var promptDir = Path.Combine(dir.Path, "prompts");
+        var seenPrompt = "";
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            seenPrompt = File.ReadAllText(cmd[Array.IndexOf(cmd, "-f") + 1]);
+            return (0, RealisticStdout);
+        });
+
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("t.txt", "x"), "Osteochondrom",
+            Path.Combine(dir.Path, "o.txt"), runner, _ => { }, 4, promptDir: promptDir);
+
+        Assert.Contains("exactly this spelling: Osteochondrom", seenPrompt);
+    }
+
+    [Fact]
+    public void Correct_WithLogLineStreamsBothStreams()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var promptDir = Path.Combine(dir.Path, "prompts");
+        var logLines = new List<string>();
+        string[]? command = null;
+        var streaming = (ProcessRunner.StreamingRunner)((cmd, timeoutMs, onStdoutLine, onStderrLine) =>
+        {
+            command = cmd;
+            onStdoutLine("generated text line");
+            onStderrLine("llama banner line");
+            return (0, RealisticStdout, "llama banner line");
+        });
+
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => (0, ""), _ => { }, 4, promptDir: promptDir,
+            onLogLine: logLines.Add, streaming: streaming);
+
+        Assert.Equal(outPath, path);
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+        Assert.Equal(new[] { "generated text line", "llama banner line" }, logLines);
+        // the context is computed from the prompt (a short one stays at the floor)
+        Assert.Equal(TranscriptCorrector.MinContext.ToString(), command![Array.IndexOf(command, "-c") + 1]);
+    }
+
+    [Fact]
+    public void Correct_WithLogLineUsesTheDefaultStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "definitely-not-a-real-binary", "m.gguf", dir.CreateFile("t.txt", "x"), null,
+                Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
+                onLogLine: _ => { }));
+        Assert.Contains("llama failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Correct_WithLogLineSurfacesFailures()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
+                onLogLine: _ => { },
+                streaming: (_, _, _, _) => (3, "model error", "")));
+        Assert.Contains("llama failed (exit code 3)", exc.Message);
+        Assert.Contains("model error", exc.Message);
+    }
+
+    [Fact]
+    public void Correct_EmptyTranscriptThrows()
+    {
+        using var dir = new TempDir();
+        var transcriptPath = dir.CreateFile("transcript.txt", "   \n  ");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "llama", "m.gguf", transcriptPath, null, Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path));
+        Assert.Contains("the transcript is empty; nothing to correct", exc.Message);
+    }
+
+    [Fact]
+    public void Correct_NoExtractableOutputThrows()
+    {
+        using var dir = new TempDir();
+        // the echoed prompt (and thus the marker) is missing from the output
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, "only a banner"), _ => { }, 1, promptDir: dir.Path));
+        Assert.Contains("could not locate the model output", exc.Message);
+        Assert.False(File.Exists(Path.Combine(dir.Path, "o.txt")));
+    }
+
+    [Fact]
+    public void Correct_EmptyGenerationThrows()
+    {
+        using var dir = new TempDir();
+        var output = "> prompt " + TranscriptCorrector.Marker + "\n   \n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]";
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, output), _ => { }, 1, promptDir: dir.Path));
+        Assert.Contains("produced no corrected transcript", exc.Message);
+        Assert.False(File.Exists(Path.Combine(dir.Path, "o.txt")));
+    }
+
+    [Fact]
+    public void Correct_NonZeroExitThrowsWithTail()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (3, "model error"), _ => { }, 1, promptDir: dir.Path));
+        Assert.Contains("llama failed (exit code 3)", exc.Message);
+        Assert.Contains("model error", exc.Message);
+    }
+}
