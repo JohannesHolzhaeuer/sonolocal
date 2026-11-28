@@ -142,4 +142,169 @@ public class FfmpegTests
             Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }));
         Assert.Contains("produced no audio file", exc.Message);
     }
+
+    // -- enhance -------------------------------------------------------------------
+
+    [Fact]
+    public void BuildEnhanceCommand_DefaultSettingsAreHighPassPlusLoudnorm()
+    {
+        Assert.Equal(
+            new[]
+            {
+                "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+                "-i", "in.wav", "-vn",
+                "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+                "-c:a", "flac", "out.flac",
+            },
+            Ffmpeg.BuildEnhanceCommand("ffmpeg", "in.wav", "out.flac", new AudioEnhanceSettings()));
+    }
+
+    [Fact]
+    public void BuildEnhanceCommand_DenoiseGoesBetweenHighPassAndLoudnorm()
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac", new AudioEnhanceSettings(Denoise: true));
+        Assert.Equal("highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+    }
+
+    [Fact]
+    public void BuildEnhanceCommand_UsesTheConfiguredHighPassFrequency()
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac", new AudioEnhanceSettings(HighPassHz: 120));
+        Assert.Equal("highpass=f=120,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+    }
+
+    [Theory]
+    [InlineData(false, true, "loudnorm=I=-16:TP=-1.5:LRA=11")]
+    [InlineData(true, false, "highpass=f=80")]
+    public void BuildEnhanceCommand_SingleFilterWhenTheOtherIsOff(bool highPass, bool loudnorm, string filter)
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac",
+            new AudioEnhanceSettings(HighPass: highPass, Loudnorm: loudnorm));
+        // the resample to whisper's format is always part of the chain
+        Assert.Equal(filter + ",aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+    }
+
+    [Fact]
+    public void BuildEnhanceCommand_AllFiltersOffStillResamplesForWhisper()
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac",
+            new AudioEnhanceSettings(HighPass: false, Loudnorm: false));
+        Assert.Equal("aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+        Assert.Equal("out.flac", command[^1]);
+    }
+
+    [Fact]
+    public void BuildEnhanceCommand_AZeroHighPassFrequencyIsTreatedAsOff()
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac",
+            new AudioEnhanceSettings(HighPassHz: 0));
+        Assert.Equal("loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+    }
+
+    [Fact]
+    public void Enhance_RunsFfmpegAndReturnsTheOutput()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var commands = new List<string[]>();
+        var milestones = new List<string>();
+        var settings = new AudioEnhanceSettings(Denoise: true);
+        var result = Ffmpeg.Enhance("ffmpeg", source, dest, (c, e, t) =>
+        {
+            commands.Add(c);
+            File.WriteAllText(c[^1], "flac");
+            return (0, "");
+        }, milestones.Add, settings);
+
+        Assert.Equal(dest, result);
+        Assert.Equal(Ffmpeg.BuildEnhanceCommand("ffmpeg", source, dest, settings), commands[0]);
+        Assert.Contains("improving in.wav (high-pass + loudness normalization) ...", milestones);
+    }
+
+    [Fact]
+    public void Enhance_WithLogLineStreamsTheLines()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var logLines = new List<string>();
+        string[]? command = null;
+
+        var result = Ffmpeg.Enhance(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, new AudioEnhanceSettings(),
+            onLogLine: logLines.Add,
+            streaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            {
+                command = cmd;
+                onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "", "size= 11KiB time=00:00:01.00 speed=34.9x");
+            });
+
+        Assert.Equal(dest, result);
+        Assert.Equal(Ffmpeg.BuildEnhanceCommand("ffmpeg", source, dest, new AudioEnhanceSettings()), command);
+        Assert.Equal(new[] { "size= 11KiB time=00:00:01.00 speed=34.9x" }, logLines);
+    }
+
+    [Fact]
+    public void Enhance_WithLogLineUsesTheDefaultStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Enhance(
+                "definitely-not-a-real-binary", dir.CreateFile("in.wav"), dir.CreateFile("out.flac"),
+                (_, _, _) => (0, ""), _ => { }, new AudioEnhanceSettings(),
+                onLogLine: _ => { }));
+        Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Enhance_FailureThrowsWithTheTail()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (3, "boom"), _ => { }, new AudioEnhanceSettings()));
+        Assert.Contains("ffmpeg failed (exit code 3)", exc.Message);
+        Assert.Contains("boom", exc.Message);
+    }
+
+    [Fact]
+    public void Enhance_NoOutputFileThrows()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }, new AudioEnhanceSettings()));
+        Assert.Contains("produced no audio file", exc.Message);
+    }
+
+    [Fact]
+    public void Enhance_PassesTheTimeout()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        int? timeout = null;
+        Ffmpeg.Enhance("ffmpeg", source, Path.Combine(dir.Path, "out.flac"), (c, e, t) =>
+        {
+            timeout = t;
+            File.WriteAllText(c[^1], "flac");
+            return (0, "");
+        }, _ => { }, new AudioEnhanceSettings(), timeoutMs: 4321);
+        Assert.Equal(4321, timeout);
+    }
 }

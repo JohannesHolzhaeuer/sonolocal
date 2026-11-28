@@ -43,7 +43,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de")
+            "osteochondroma, pain therapy", true, "hf_abc123", "de", true)
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
@@ -53,7 +53,7 @@ public class PlaudStateTests
             [
                 new Profile(
                     "German doctors", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor",
-                    "osteochondroma", true, ["Mutter", "Dr. Weber"]),
+                    "osteochondroma", true, ["Mutter", "Dr. Weber"], true),
             ],
         }, dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
@@ -67,6 +67,7 @@ public class PlaudStateTests
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
         Assert.Equal("de", settings.Language);
+        Assert.True(settings.AudioEnhance);
         Assert.Single(settings.Files);
         Assert.Equal("German doctors", settings.Files["rec1"].Profile);
         var profile = Assert.Single(settings.Profiles);
@@ -78,7 +79,8 @@ public class PlaudStateTests
         Assert.Equal("osteochondroma", profile.Dictionary);
         Assert.True(profile.SpeakerAttribution);
         Assert.Equal(["Mutter", "Dr. Weber"], profile.Speakers);
-        Assert.Equal(8, PlaudState.SchemaVersion);
+        Assert.True(profile.AudioEnhance);
+        Assert.Equal(9, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -271,6 +273,29 @@ public class PlaudStateTests
     }
 
     [Fact]
+    public void Load_Schema8HasNoAudioEnhance()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 8, "recordings_dir": "D:\\recordings", "profiles": [{"name": "p"}]}""");
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.False(loaded.AudioEnhance);
+        Assert.Null(Assert.Single(loaded.Profiles).AudioEnhance);
+    }
+
+    [Fact]
+    public void Save_Load_AudioEnhanceRoundTrips()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: true), dir.Path);
+        Assert.True(PlaudState.Load(dir.Path)!.AudioEnhance);
+        // the default (false) is written too (the run-wide setting is explicit)
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        Assert.False(PlaudState.Load(dir.Path)!.AudioEnhance);
+    }
+
+    [Fact]
     public void Load_ProfilesValidateNamesAndValues()
     {
         using var dir = new TempDir();
@@ -281,9 +306,9 @@ public class PlaudStateTests
              "profiles": [
                 {"whisper_model": "ggml-base.bin"},
                 {"name": "  ", "whisper_model": "ggml-base.bin"},
-                {"name": "Doctor", "whisper_model": "ggml-small.bin"},
+                {"name": "Doctor", "whisper_model": "ggml-small.bin", "audio_enhance": false},
                 {"name": "Doctor"},
-                {"name": "Meeting", "language": "xx", "recording_type": "nonsense", "speakers": ["a", 42, "  ", "b"], "dictionary": "word", "speaker_attribution": true},
+                {"name": "Meeting", "language": "xx", "recording_type": "nonsense", "speakers": ["a", 42, "  ", "b"], "dictionary": "word", "speaker_attribution": true, "audio_enhance": "yes"},
                 "notanobject"
              ],
              "files": {
@@ -306,6 +331,8 @@ public class PlaudStateTests
         Assert.Equal(["a", "", "", "b"], meeting.Speakers);
         Assert.Equal("word", meeting.Dictionary);
         Assert.True(meeting.SpeakerAttribution);
+        Assert.False(doctor.AudioEnhance); // an explicit false is kept
+        Assert.Null(meeting.AudioEnhance); // a non-boolean is ignored (follow the run)
         Assert.Equal("Doctor", loaded.Files["withprofile"].Profile);
         Assert.Null(loaded.Files["dangling"].Profile); // the profile no longer exists
         Assert.Null(loaded.Files["noname"].Profile);
@@ -335,6 +362,27 @@ public class PlaudStateTests
         Assert.False(entry.TryGetProperty("llama_model", out _));
         Assert.False(entry.TryGetProperty("dictionary", out _));
         Assert.False(entry.TryGetProperty("speakers", out _));
+        // the tri-state audio enhancement: null (follow the run) is omitted
+        Assert.False(entry.TryGetProperty("audio_enhance", out _));
+    }
+
+    [Fact]
+    public void Save_ProfilesWriteTheAudioEnhanceWhenSet()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles =
+            [
+                new Profile("On", AudioEnhance: true),
+                new Profile("Off", AudioEnhance: false),
+            ],
+        }, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+        var entries = document.RootElement.GetProperty("profiles");
+        Assert.True(entries[0].GetProperty("audio_enhance").GetBoolean());
+        Assert.False(entries[1].GetProperty("audio_enhance").GetBoolean());
     }
 
     [Theory]
@@ -390,6 +438,12 @@ public class PlaudStateTests
         Assert.Contains("Doctor appointment", summary);
         Assert.Contains("attribution", summary);
         Assert.Contains("1 speaker name", summary);
+        Assert.DoesNotContain("audio", summary); // the default (follow the run) is not shown
+
+        var enhanced = new Profile("p", AudioEnhance: true);
+        Assert.Contains("audio enhanced", enhanced.Summary);
+        var untouched = new Profile("p", AudioEnhance: false);
+        Assert.Contains("original audio", untouched.Summary);
 
         var minimal = new Profile("Minimal");
         Assert.DoesNotContain("whisper", minimal.Summary);
@@ -412,14 +466,15 @@ public class PlaudStateTests
     public void Profile_ResolveWithoutAProfileKeepsTheRunValues()
     {
         var resolved = Profile.Resolve(new FileSettings(Profile: "Missing"), [new Profile("Other")],
-            RunWhisper, "run prompt", false);
+            RunWhisper, "run prompt", false, true);
         Assert.Null(resolved.Profile);
         Assert.Same(RunWhisper, resolved.WhisperModel);
         Assert.Null(resolved.LlamaModel);
         Assert.Equal("run prompt", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
+        Assert.True(resolved.AudioEnhance);
         // no file at all is the same
-        Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", true).Profile);
+        Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", true, false).Profile);
     }
 
     [Fact]
@@ -427,7 +482,7 @@ public class PlaudStateTests
     {
         var profile = new Profile(
             "p", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor", "word", true, ["Mutter"]);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false, true);
         Assert.Same(profile, resolved.Profile);
         Assert.Equal("ggml-small.bin", resolved.WhisperModel.File);
         Assert.Equal("Qwen3-8B-Q4_K_M.gguf", resolved.LlamaModel!.File);
@@ -435,6 +490,7 @@ public class PlaudStateTests
         Assert.Contains("doctor appointment", resolved.InitialPrompt);
         Assert.Contains("word", resolved.InitialPrompt);
         Assert.True(resolved.AttributeSpeakers);
+        Assert.True(resolved.AudioEnhance); // the profile does not set one: the run's value
     }
 
     [Fact]
@@ -444,22 +500,36 @@ public class PlaudStateTests
         // the llama choice to the run (the language-based one); without a hint
         // it means NO hint (the empty string, not the run-wide prompt)
         var profile = new Profile("p");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false, false);
         Assert.Same(RunWhisper, resolved.WhisperModel);
         Assert.Null(resolved.LlamaModel);
         Assert.Equal("", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
+        Assert.False(resolved.AudioEnhance);
     }
 
     [Fact]
     public void Profile_ResolveWithAModelNotInTheCatalogFallsBackToLocal()
     {
         var profile = new Profile("p", WhisperModel: "custom-whisper.bin", LlamaModel: "custom-llama.gguf");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, true);
         Assert.Equal("custom-whisper.bin", resolved.WhisperModel.File);
         Assert.Equal("local", resolved.WhisperModel.Repo);
         Assert.Equal("custom-llama.gguf", resolved.LlamaModel!.File);
         Assert.Equal("local", resolved.LlamaModel.Repo);
+    }
+
+    [Theory]
+    [InlineData(null, true, true)]
+    [InlineData(null, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    public void Profile_ResolveAudioEnhanceIsTheProfileTriState(
+        bool? profileEnhance, bool runEnhance, bool expected)
+    {
+        var profile = new Profile("p", AudioEnhance: profileEnhance);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, runEnhance);
+        Assert.Equal(expected, resolved.AudioEnhance);
     }
 
     [Fact]

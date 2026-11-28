@@ -42,6 +42,7 @@ public sealed partial class OutputPage : WorkbenchPage
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == context.RecordingType)
             ?? WhisperPrompt.Types[0];
         DictionaryBox.Text = context.Dictionary ?? "";
+        AudioSwitch.IsOn = context.AudioEnhance;
         SpeakerSwitch.IsOn = context.SpeakerAttribution;
         HfTokenBox.Text = context.HfToken ?? "";
         _loaded = true;
@@ -93,6 +94,14 @@ public sealed partial class OutputPage : WorkbenchPage
         }
     }
 
+    private void OnAudioToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loaded)
+        {
+            SaveSettings();
+        }
+    }
+
     private void OnSpeakerToggled(object sender, RoutedEventArgs e)
     {
         UpdateSpeakerVisibility();
@@ -123,6 +132,7 @@ public sealed partial class OutputPage : WorkbenchPage
         context.RecordingType = (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general";
         var dictionary = DictionaryBox.Text.Trim();
         context.Dictionary = dictionary.Length == 0 ? null : dictionary;
+        context.AudioEnhance = AudioSwitch.IsOn;
         context.SpeakerAttribution = SpeakerSwitch.IsOn;
         var token = HfTokenBox.Text.Trim();
         context.HfToken = token.Length == 0 ? null : token;
@@ -138,6 +148,7 @@ public sealed partial class OutputPage : WorkbenchPage
             SpeakerAttribution = context.SpeakerAttribution,
             HfToken = context.HfToken,
             Language = context.Language,
+            AudioEnhance = context.AudioEnhance,
         }, context.BaseDir);
     }
 

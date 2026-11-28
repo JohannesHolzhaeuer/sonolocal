@@ -215,6 +215,16 @@ in `plaud.json`): a **recording type** (doctor appointment, team meeting,
 Whisper is nudged to prefer. Both are combined into Whisper's
 `--prompt` initial state; with neither set, Whisper runs exactly as before.
 
+The Output step also offers the optional **audio preprocessing**: when
+enabled, the recording is improved with ffmpeg first (a high-pass filter
+that cuts the low-end rumble and a loudness normalization to a speech
+level), written next to the audio as `<name>.enhanced.flac` in whisper's
+native 16 kHz / 16-bit format, and that enhanced copy is what Whisper and
+the speaker attribution then work on. It is idempotent like the other
+steps: an existing enhanced file is kept as is. The switch is the
+run-wide default; each profile can override it per recording (on / off /
+follow the default).
+
 The Output step also offers the optional **speaker attribution**: when
 enabled, the pyannote pipeline (see the wizard's Speakers step) runs on each
 recording and every transcript line gets the speaker who talked then as a

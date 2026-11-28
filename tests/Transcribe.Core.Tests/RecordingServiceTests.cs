@@ -400,6 +400,144 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal("This is a doctor appointment.", command[Array.IndexOf(command, "--prompt") + 1]);
     }
 
+    // -- audio enhancement ---------------------------------------------------------
+
+    [Fact]
+    public async Task EnhanceAudioAsync_MissingAudioThrowsWithHint()
+    {
+        using var s = new Setup(null, null);
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.EnhanceAudioAsync("1730000000"));
+        Assert.Contains("no audio", exc.Message);
+        Assert.Contains("download", exc.Hint);
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_WritesTheEnhancedCopyWithTheFilterChain()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var enhanced = await s.Service.EnhanceAudioAsync("1730000000");
+        Assert.Equal(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000000"), enhanced);
+        Assert.True(File.Exists(enhanced));
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Equal("C:\\tools\\ffmpeg.exe", command[0]);
+        Assert.Equal(Plaud.AudioPath(s.RecordingsDir, "1730000000"), command[Array.IndexOf(command, "-i") + 1]);
+        Assert.Equal("highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+        Assert.Equal(enhanced, command[^1]);
+        Assert.Contains("improving 1730000000.wav", string.Join('\n', s.Milestones));
+        Assert.Contains("1730000000: audio improved", s.Milestones);
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_UsesTheGivenSettings()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        await s.Service.EnhanceAudioAsync("1730000000", new AudioEnhanceSettings(Denoise: true, HighPassHz: 120));
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Equal("highpass=f=120,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+            command[Array.IndexOf(command, "-af") + 1]);
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_SkipsWhenTheEnhancedFileExists()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var first = await s.Service.EnhanceAudioAsync("1730000000");
+        s.ModelRunner.Commands.Clear();
+        var second = await s.Service.EnhanceAudioAsync("1730000000");
+        Assert.Equal(first, second);
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        Assert.Contains("1730000000: enhanced audio already exists", s.Milestones);
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_ReEnhancesAnEmptyExistingFile()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000000"), ""); // leftover of an interrupted run
+        var enhanced = await s.Service.EnhanceAudioAsync("1730000000");
+        Assert.True(new FileInfo(enhanced).Length > 0);
+        Assert.Single(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_LogsFfmpegLinesWithTheToolPrefix()
+    {
+        var logLines = new List<string>();
+        using var s = new Setup(
+            null, null,
+            logLine: logLines.Add,
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            {
+                onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "", "size= 11KiB time=00:00:01.00 speed=34.9x");
+            });
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.EnhanceAudioAsync("1730000000");
+
+        Assert.Collection(
+            logLines,
+            line => Assert.Equal("[ffmpeg] size= 11KiB time=00:00:01.00 speed=34.9x", line));
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_ReportsAnIndeterminateProgress()
+    {
+        var progress = new List<double?>();
+        using var s = new Setup(null, null, progress: progress.Add);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.EnhanceAudioAsync("1730000000");
+
+        Assert.Contains(null, progress);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_PrefersTheEnhancedAudioWhenPresent()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var enhanced = await s.Service.EnhanceAudioAsync("1730000000");
+        s.ModelRunner.Commands.Clear();
+        await s.Service.TranscribeAsync("1730000000", s.Whisper, preferEnhanced: true);
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal(enhanced, command[Array.IndexOf(command, "-f") + 1]);
+    }
+
+    [Theory]
+    [InlineData(true)]  // preferEnhanced but no enhanced file: fall back to the original
+    [InlineData(false)] // no preference: the original
+    public async Task TranscribeAsync_FallsBackToTheOriginalAudio(bool preferEnhanced)
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        await s.Service.TranscribeAsync("1730000000", s.Whisper, preferEnhanced: preferEnhanced);
+        var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal(Plaud.AudioPath(s.RecordingsDir, "1730000000"), command[Array.IndexOf(command, "-f") + 1]);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_PrefersTheEnhancedAudioWhenPresent()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        await s.Service.TranscribeAsync("1730000000", s.Whisper);
+        var enhanced = await s.Service.EnhanceAudioAsync("1730000000");
+        s.ModelRunner.Commands.Clear();
+        await s.Service.AttributeSpeakersAsync(
+            "1730000000", s.Whisper, hfToken: "hf_1", preferEnhanced: true);
+        var pyannote = s.ModelRunner.Commands.Single(
+            c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal)));
+        Assert.Contains(enhanced, pyannote);
+    }
+
     [Fact]
     public async Task SummarizeAsync_MissingTranscriptThrowsWithHint()
     {
@@ -1778,6 +1916,68 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_EnhancesOnlyTheItemsThatAskAndTranscribesTheEnhancedCopy()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+
+        var done = await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("1730000001", "local", AudioEnhance: true),
+                new RecordingService.WorkItem("1730000002", "local"),
+            ],
+            s.Whisper, s.Llama);
+
+        Assert.Equal(2, done);
+        var enhanced = Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000001");
+        Assert.True(File.Exists(enhanced));
+        Assert.False(File.Exists(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000002")));
+        var enhance = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+        var whisperCommands = s.ModelRunner.Commands
+            .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper").ToList();
+        Assert.Equal(enhanced, whisperCommands[0][Array.IndexOf(whisperCommands[0], "-f") + 1]);
+        Assert.Equal(Plaud.AudioPath(s.RecordingsDir, "1730000002"),
+            whisperCommands[1][Array.IndexOf(whisperCommands[1], "-f") + 1]); // the original
+        // the enhancement ran before the transcription
+        Assert.True(s.ModelRunner.Commands.IndexOf(enhance)
+            < s.ModelRunner.Commands.IndexOf(whisperCommands[0]));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_AttributionRunsOnTheEnhancedAudio()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem(
+                "1730000000", "local", AttributeSpeakers: true, AudioEnhance: true)],
+            s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1");
+
+        var pyannote = s.ModelRunner.Commands.Single(
+            c => c.Any(x => x.EndsWith("diarize.py", StringComparison.Ordinal)));
+        Assert.Contains(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000000"), pyannote);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_EnhanceFailureStopsTheRun()
+    {
+        using var s = new Setup(null, null);
+        s.ModelRunner.FfmpegError = "invalid data";
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(
+            () => s.Service.ProcessItemsAsync(
+                [new RecordingService.WorkItem("1730000000", "local", AudioEnhance: true)],
+                s.Whisper, s.Llama));
+
+        Assert.Contains("ffmpeg failed", exc.Message);
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+    }
+
+    [Fact]
     public async Task ProcessCloudAsync_AttributesSpeakersWhenEnabled()
     {
         using var s = new Setup(null, null);
@@ -1804,6 +2004,35 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal("talk", id);
         Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, id)));
         Assert.True(File.Exists(Plaud.SummaryPath(s.RecordingsDir, id)));
+    }
+
+    [Fact]
+    public async Task ProcessCloudAsync_EnhancesTheAudioWhenRequested()
+    {
+        using var s = new Setup(null, null);
+        var id = "7f3a9c2e1b4d5f608192";
+        var enhanced = Plaud.EnhancedAudioPath(s.RecordingsDir, id);
+
+        await s.Service.ProcessCloudAsync(id, s.Whisper, s.Llama, audioEnhance: true);
+
+        Assert.True(File.Exists(enhanced));
+        var whisper = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal(enhanced, whisper[Array.IndexOf(whisper, "-f") + 1]);
+    }
+
+    [Fact]
+    public async Task ImportAndProcessAsync_EnhancesTheAudioWhenRequested()
+    {
+        using var s = new Setup(null, null);
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+
+        var id = await s.Service.ImportAndProcessAsync(source, s.Whisper, s.Llama, audioEnhance: true);
+
+        var enhanced = Plaud.EnhancedAudioPath(s.RecordingsDir, id);
+        Assert.True(File.Exists(enhanced));
+        var whisper = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal(enhanced, whisper[Array.IndexOf(whisper, "-f") + 1]);
     }
 
     // -- id / url / magic-byte helpers ---------------------------------------------------

@@ -133,11 +133,16 @@ public sealed class RecordingService
         return wav;
     }
 
-    /// <summary>Transcribes one downloaded recording with whisper; returns the transcript path.</summary>
+    /// <summary>
+    /// Transcribes one downloaded recording with whisper; returns the
+    /// transcript path. With <paramref name="preferEnhanced"/>, the enhanced
+    /// copy (the preprocessing output) is transcribed when it exists.
+    /// </summary>
     public async Task<string> TranscribeAsync(
-        string id, ModelInfo model, string? initialPrompt = null, string language = "auto", VadSettings? vad = null)
+        string id, ModelInfo model, string? initialPrompt = null, string language = "auto",
+        VadSettings? vad = null, bool preferEnhanced = false)
     {
-        var audio = Plaud.FindAudio(RecordingsDir, id);
+        var audio = AudioFor(id, preferEnhanced);
         if (audio is null)
         {
             throw new ProcessingException($"no audio for {id}", "download the recording first");
@@ -170,6 +175,60 @@ public sealed class RecordingService
                 onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
                 streaming: _streaming, language: language, vad: vad, vadModel: vadModel))
             .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The optional audio preprocessing: improves the recording's audio with
+    /// ffmpeg (high-pass + loudness normalization, see
+    /// <see cref="AudioEnhanceSettings"/>) into <c>&lt;id&gt;.enhanced.flac</c>,
+    /// which the transcription and the speaker attribution then use.
+    /// Idempotent: an existing, non-empty enhanced file is kept as is.
+    /// Returns the enhanced audio path.
+    /// </summary>
+    public async Task<string> EnhanceAudioAsync(string id, AudioEnhanceSettings? settings = null)
+    {
+        var source = Plaud.FindAudio(RecordingsDir, id);
+        if (source is null)
+        {
+            throw new ProcessingException($"no audio for {id}", "download the recording first");
+        }
+
+        var dest = Plaud.EnhancedAudioPath(RecordingsDir, id);
+        if (File.Exists(dest) && new FileInfo(dest).Length > 0)
+        {
+            Milestone($"{id}: enhanced audio already exists");
+            return dest;
+        }
+
+        Progress?.Invoke(null); // the enhancement re-encodes the whole file
+        var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
+        await Task.Run(
+            () => Ffmpeg.Enhance(
+                ffmpeg, source, dest, _runner, Milestone, settings ?? new AudioEnhanceSettings(),
+                onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
+                streaming: _lineStreaming))
+            .ConfigureAwait(false);
+        Milestone($"{id}: audio improved");
+        return dest;
+    }
+
+    /// <summary>
+    /// The audio to process for one recording: the enhanced copy (the
+    /// preprocessing output) when it is preferred and present, else the
+    /// original. <see langword="null"/> when no audio is present at all.
+    /// </summary>
+    private string? AudioFor(string id, bool preferEnhanced)
+    {
+        if (preferEnhanced)
+        {
+            var enhanced = Plaud.EnhancedAudioPath(RecordingsDir, id);
+            if (File.Exists(enhanced) && new FileInfo(enhanced).Length > 0)
+            {
+                return enhanced;
+            }
+        }
+
+        return Plaud.FindAudio(RecordingsDir, id);
     }
 
     /// <summary>Summarizes one transcribed recording with the Llama model; returns the summary path.</summary>
@@ -209,7 +268,7 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> AttributeSpeakersAsync(
         string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null,
-        string language = "auto", VadSettings? vad = null)
+        string language = "auto", VadSettings? vad = null, bool preferEnhanced = false)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -224,7 +283,7 @@ public sealed class RecordingService
                 "set it in the workbench (speaker attribution - set up) or in the setup wizard");
         }
 
-        var audio = Plaud.FindAudio(RecordingsDir, id);
+        var audio = AudioFor(id, preferEnhanced);
         if (audio is null)
         {
             throw new ProcessingException($"no audio for {id}", "download the recording first");
@@ -375,13 +434,16 @@ public sealed class RecordingService
     /// parameters are per-item overrides (from the recording's profile, see
     /// <see cref="Profile.Resolve"/>): <see langword="null"/> keeps the
     /// run-wide value, except <see cref="InitialPrompt"/> where the empty
-    /// string is an explicit "no hint".
+    /// string is an explicit "no hint". <paramref name="AudioEnhance"/>
+    /// turns on the audio preprocessing for this recording (its audio is
+    /// enhanced and the enhanced copy is what gets transcribed).
     /// </summary>
     public sealed record WorkItem(
         string Id, string Source, string? Mount = null, string? SourceFile = null,
         string Language = "auto", VadSettings? Vad = null,
         ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
-        string? InitialPrompt = null, bool? AttributeSpeakers = null)
+        string? InitialPrompt = null, bool? AttributeSpeakers = null,
+        bool AudioEnhance = false)
     {
         /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
         public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
@@ -389,17 +451,19 @@ public sealed class RecordingService
 
     /// <summary>
     /// Processes the given work items sequentially: fetch the audio (from the
-    /// device or the cloud, when needed), transcribe, attribute the speakers
-    /// (when enabled), summarize. Each item carries its own language and VAD
+    /// device or the cloud, when needed), enhance it (when the item asks for
+    /// the audio preprocessing), transcribe, attribute the speakers (when
+    /// enabled), summarize. Each item carries its own language and VAD
     /// settings, and its profile's overrides (whisper/llama model, whisper
-    /// prompt, speaker attribution - see <see cref="Profile.Resolve"/>); the
-    /// run-wide values are the fallback. For an item in a concrete
-    /// non-English language without a profile llama model, the summary model
-    /// follows the language (the multilingual Qwen3 recommendation for
-    /// <paramref name="system"/>) instead of the run-wide <paramref name="llama"/>.
-    /// Sequential, one recording at a time (BLE is the bottleneck); steps are
-    /// idempotent, a failure stops the run and the remaining items can be
-    /// selected again. Returns the number of recordings processed.
+    /// prompt, speaker attribution, audio enhancement - see
+    /// <see cref="Profile.Resolve"/>); the run-wide values are the fallback.
+    /// For an item in a concrete non-English language without a profile
+    /// llama model, the summary model follows the language (the
+    /// multilingual Qwen3 recommendation for <paramref name="system"/>)
+    /// instead of the run-wide <paramref name="llama"/>. Sequential, one
+    /// recording at a time (BLE is the bottleneck); steps are idempotent, a
+    /// failure stops the run and the remaining items can be selected again.
+    /// Returns the number of recordings processed.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
@@ -437,10 +501,19 @@ public sealed class RecordingService
             // the item's profile overrides (see Profile.Resolve); null = run-wide
             var itemWhisper = item.WhisperModel ?? whisper;
             var itemPrompt = item.InitialPrompt ?? initialPrompt;
-            await TranscribeAsync(id, itemWhisper, itemPrompt, item.Language, item.Vad).ConfigureAwait(false);
+            if (item.AudioEnhance)
+            {
+                await EnhanceAudioAsync(id).ConfigureAwait(false);
+            }
+
+            await TranscribeAsync(
+                id, itemWhisper, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance)
+                .ConfigureAwait(false);
             if (item.AttributeSpeakers ?? attributeSpeakers)
             {
-                await AttributeSpeakersAsync(id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad)
+                await AttributeSpeakersAsync(
+                    id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
+                    preferEnhanced: item.AudioEnhance)
                     .ConfigureAwait(false);
             }
 
@@ -572,14 +645,21 @@ public sealed class RecordingService
         string id, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu")
+        string computeBackend = "cpu", bool audioEnhance = false)
     {
         Milestone($"processing {id} (Plaud cloud) ...");
         await DownloadCloudAsync(id).ConfigureAwait(false);
-        await TranscribeAsync(id, whisper, initialPrompt, language, vad).ConfigureAwait(false);
+        if (audioEnhance)
+        {
+            await EnhanceAudioAsync(id).ConfigureAwait(false);
+        }
+
+        await TranscribeAsync(
+            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language, vad)
+            await AttributeSpeakersAsync(
+                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance)
                 .ConfigureAwait(false);
         }
 
@@ -644,14 +724,21 @@ public sealed class RecordingService
         string sourceFile, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu")
+        string computeBackend = "cpu", bool audioEnhance = false)
     {
         var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
-        await TranscribeAsync(id, whisper, initialPrompt, language, vad).ConfigureAwait(false);
+        if (audioEnhance)
+        {
+            await EnhanceAudioAsync(id).ConfigureAwait(false);
+        }
+
+        await TranscribeAsync(
+            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance).ConfigureAwait(false);
         if (attributeSpeakers)
         {
-            await AttributeSpeakersAsync(id, whisper, initialPrompt, hfToken, language, vad)
+            await AttributeSpeakersAsync(
+                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance)
                 .ConfigureAwait(false);
         }
 
