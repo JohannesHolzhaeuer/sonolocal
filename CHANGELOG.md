@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.15.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.14.0...v0.15.0) (2026-11-28)
+
+
+### Features
+
+* add optional audio preprocessing before transcribing ([#70](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/70)) ([db86d7a](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/db86d7a91ed47af09939dc52a1aaf642d9060039))
+* add optional spelling correction before summarizing ([#71](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/71)) ([bd20c87](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/bd20c87081dfa8cb9b365dd7649ee068bb2dbd06))
+* add per-recording settings profiles ([#69](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/69)) ([6da98ac](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/6da98ac29802f021c92fa352549e4d54d4e05c70))
+* support Intel systems (SYCL for llama, per-tool backends) ([#67](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/67)) ([f4c02b7](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f4c02b756e3b65690dd2b5297b3d76af95144454))
+
 ## [0.14.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.2...v0.14.0) (2026-11-28)
 
 
