@@ -5,6 +5,11 @@
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>Transcribe.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The icon is NOT used by the unpackaged build unless embedded here; it is
+         what the EXE, taskbar and window title bar show when the app runs from
+         the release zip (the unpackaged distribution). The MSIX build uses the
+         PNG assets referenced by Package.appxmanifest instead. -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>

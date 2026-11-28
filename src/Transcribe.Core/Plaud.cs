@@ -324,6 +324,10 @@ public static class Plaud
     public static readonly IReadOnlyList<string> AudioExtensions =
         [".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aiff"];
 
+    /// <summary>True when the file name ends in one of the supported audio extensions (case-insensitive).</summary>
+    public static bool IsAudioFile(string path) =>
+        AudioExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
     /// <summary>True when at least one audio file of the recording is in its subdirectory.</summary>
     public static bool IsDownloaded(string recordingsDir, string recordingId) =>
         File.Exists(AsrPath(recordingsDir, recordingId))

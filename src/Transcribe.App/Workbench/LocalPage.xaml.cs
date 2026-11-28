@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
 using WinRT.Interop;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 
@@ -81,6 +82,70 @@ public sealed partial class LocalPage : WorkbenchPage
         SelectionText.Text = added == 0
             ? "no new files"
             : $"{added} file(s) added - select the ones to process";
+        RaiseStateChanged();
+    }
+
+    // -- drag and drop ------------------------------------------------------------------
+
+    // The format id of the files in a drag payload (the value of the
+    // StandardDataFormats.StorageItems constant, which the Windows App SDK
+    // projection does not include).
+    private const string StorageItemsFormat = "StorageItems";
+
+    /// <summary>
+    /// While a drag hovers over the page, offer a copy drop for file payloads.
+    /// The individual files cannot be read synchronously during the drag
+    /// (only on the drop), so the audio filter runs in <see cref="OnDrop"/>.
+    /// </summary>
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.AcceptedOperation = e.DataView.Contains(StorageItemsFormat)
+            ? DataPackageOperation.Copy
+            : DataPackageOperation.None;
+        e.Handled = e.AcceptedOperation != DataPackageOperation.None;
+    }
+
+    /// <summary>Adds every dropped audio file to the list (folders and other files are skipped).</summary>
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StorageItemsFormat))
+        {
+            return;
+        }
+
+        IReadOnlyList<IStorageItem> items;
+        try
+        {
+            items = await e.DataView.GetStorageItemsAsync().AsTask();
+        }
+        catch (Exception)
+        {
+            SelectionText.Text = "could not read the dropped files";
+            return;
+        }
+
+        var added = 0;
+        var skipped = 0;
+        foreach (var item in items)
+        {
+            if (item is not StorageFile file || !Plaud.IsAudioFile(file.Path))
+            {
+                skipped++;
+                continue;
+            }
+
+            if (AddRow(file.Path))
+            {
+                added++;
+            }
+        }
+
+        RefreshList();
+        SelectionText.Text = added == 0
+            ? skipped == 0
+                ? "no files dropped"
+                : $"{skipped} item(s) dropped, none is a supported audio file"
+            : $"{added} file(s) dropped - select the ones to process";
         RaiseStateChanged();
     }
 
