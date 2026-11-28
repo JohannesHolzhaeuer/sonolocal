@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.0...v0.13.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* decode the diarization audio with soundfile instead of torchcodec ([#58](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/58)) ([72fa65f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/72fa65f2e904a4505e3c6d108c10d864c5faa334))
+
 ## [0.13.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.12.0...v0.13.0) (2026-11-27)
 
 
