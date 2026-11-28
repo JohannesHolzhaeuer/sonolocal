@@ -57,13 +57,15 @@ public class DiarizationTests
     [Fact]
     public void ParseRttm_ParsesSegments()
     {
+        // the exact format pyannote's write_rttm produces (nine fields; the
+        // speaker id is the seventh)
         var text =
-            "SPEAKER file 1 0.000 5.500 0.0 0.0 <NA> <NA>\n" +
-            "SPEAKER file 1 6.000 2.000 0.0 0.0 <NA> <NA>\n";
+            "SPEAKER waveform 1 4.030 3.375 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
+            "SPEAKER waveform 1 7.861 1.586 <NA> <NA> SPEAKER_01 <NA> <NA>\n";
         var segments = Diarization.ParseRttm(text);
         Assert.Equal(2, segments.Count);
-        Assert.Equal(new SpeakerSegment("SPEAKER", 0, 5.5), segments[0]);
-        Assert.Equal(new SpeakerSegment("SPEAKER", 6, 8), segments[1]);
+        Assert.Equal(new SpeakerSegment("SPEAKER_00", 4.030, 7.405), segments[0]);
+        Assert.Equal(new SpeakerSegment("SPEAKER_01", 7.861, 9.447), segments[1]);
     }
 
     [Fact]
@@ -72,16 +74,20 @@ public class DiarizationTests
         var text =
             "# a comment\n" +
             "\n" +
-            "SPEAKER_00 file 1 0.000 1.000 0.0 0.0 <NA> <NA>\n" +
+            "SPEAKER file 1 0.000 1.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
             "too few fields 1\n" +
-            "SPEAKER_00 file 1 not-a-number 1.000 0.0 0.0 <NA> <NA>\n" +
-            "SPEAKER_00 file 1 -1.000 1.000 0.0 0.0 <NA> <NA>\n" +
-            "SPEAKER_00 file 1 2.000 -1.000 0.0 0.0 <NA> <NA>\n" +
-            "SPEAKER_01 file 1 10.000 1.000 0.0 0.0 <NA> <NA>\n";
+            "NAME file 1 0.000 1.000 <NA> <NA> x <NA> <NA>\n" + // a non-SPEAKER RTTM type
+            "SPEAKER file 1 20.000 1.000 <NA> SPEAKER_02 <NA> <NA>\n" + // NIST minimal form (speaker at index 6)
+            "SPEAKER file 1 30.000 1.000 <NA> <NA> <NA> <NA> <NA>\n" + // no speaker id anywhere
+            "SPEAKER file 1 not-a-number 1.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
+            "SPEAKER file 1 -1.000 1.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
+            "SPEAKER file 1 2.000 -1.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
+            "SPEAKER file 1 10.000 1.000 <NA> <NA> SPEAKER_01 <NA> <NA>\n";
         var segments = Diarization.ParseRttm(text);
-        Assert.Equal(2, segments.Count);
+        Assert.Equal(3, segments.Count);
         Assert.Equal("SPEAKER_00", segments[0].Speaker);
-        Assert.Equal("SPEAKER_01", segments[1].Speaker);
+        Assert.Equal("SPEAKER_02", segments[1].Speaker);
+        Assert.Equal("SPEAKER_01", segments[2].Speaker);
     }
 
     // -- TSV parsing -----------------------------------------------------------------

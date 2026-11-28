@@ -25,6 +25,9 @@ public static class Diarization
     /// <summary>Per-recording sidecar file with the raw diarization (RTTM).</summary>
     public const string RtFile = "speakers.rttm";
 
+    /// <summary>The RTTM placeholder for an unused field.</summary>
+    private const string NaField = "<NA>";
+
     /// <summary>
     /// How long one diarization may take: on a CPU the pipeline is roughly a
     /// few times real time, so a long recording can need an hour.
@@ -93,8 +96,12 @@ public static class Diarization
 
     /// <summary>
     /// Parses RTTM lines: <c>SPEAKER &lt;file&gt; &lt;channel&gt; &lt;start&gt;
-    /// &lt;duration&gt; ...</c> (the trailing fields are ignored); comment
-    /// lines (<c>#</c>) and malformed lines are skipped.
+    /// &lt;duration&gt; [...]</c> - the first field must be the <c>SPEAKER</c>
+    /// type, and the speaker id is the first non-<c>&lt;NA&gt;</c> field after
+    /// the duration (its position varies by writer: the NIST minimal form puts
+    /// it at index 6, pyannote's ten-field lines at index 7). Comment lines
+    /// (<c>#</c>), other RTTM types, lines without a speaker id and malformed
+    /// lines are skipped.
     /// </summary>
     public static IReadOnlyList<SpeakerSegment> ParseRttm(string text)
     {
@@ -108,7 +115,7 @@ public static class Diarization
             }
 
             var parts = line.Split(' ');
-            if (parts.Length < 5)
+            if (parts.Length < 7 || !string.Equals(parts[0], "SPEAKER", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -120,7 +127,22 @@ public static class Diarization
                 continue;
             }
 
-            result.Add(new SpeakerSegment(parts[0], start, start + duration));
+            string? speaker = null;
+            for (var i = 6; i < parts.Length; i++)
+            {
+                if (!string.Equals(parts[i], NaField, StringComparison.Ordinal))
+                {
+                    speaker = parts[i];
+                    break;
+                }
+            }
+
+            if (speaker is null)
+            {
+                continue;
+            }
+
+            result.Add(new SpeakerSegment(speaker, start, start + duration));
         }
 
         return result;
