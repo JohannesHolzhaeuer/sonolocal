@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.1...v0.13.2) (2026-11-28)
+
+
+### Bug Fixes
+
+* read the RTTM speaker id from the right column ([#60](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/60)) ([542e0a4](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/542e0a44ad2865ff9b39b5de288f037eab6bb5f6))
+
 ## [0.13.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.0...v0.13.1) (2026-11-28)
 
 
