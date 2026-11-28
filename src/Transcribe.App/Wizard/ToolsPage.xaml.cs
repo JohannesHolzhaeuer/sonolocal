@@ -25,8 +25,16 @@ public sealed partial class ToolsPage : WizardPage
             return;
         }
 
-        // a build for the old backend shows up as not installed here (with the reason)
-        ShowStatuses(await Task.Run(() => new Provisioner(context.BaseDir).CheckAll(Tools.All, context.Backend)));
+        // a build for the old backend shows up as not installed here (with the reason);
+        // each tool is checked against its own backend
+        var backends = context.ToolBackends;
+        ShowStatuses(await Task.Run(() =>
+        {
+            var provisioner = new Provisioner(context.BaseDir);
+            return Tools.All
+                .Select(spec => provisioner.Check(spec, backends[spec.Name]))
+                .ToList();
+        }));
         if (AllReady(context.ToolStatuses))
         {
             ProgressText.Text = "Both tools are installed - nothing to do.";
@@ -63,7 +71,7 @@ public sealed partial class ToolsPage : WizardPage
         try
         {
             var result = await service.EnsureToolsAsync(
-                context.Backend,
+                context.ToolBackends,
                 context.System,
                 milestone: line => DispatcherQueue.TryEnqueue(() =>
                 {

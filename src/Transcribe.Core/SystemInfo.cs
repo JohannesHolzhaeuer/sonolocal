@@ -18,19 +18,27 @@ public sealed record Gpu(string Name, long? VramBytes = null, string? DriverVers
 /// <param name="TotalRamBytes">Total physical memory in bytes (0 when unknown).</param>
 /// <param name="Gpus">Detected NVIDIA GPUs.</param>
 /// <param name="VulkanAvailable">Best-effort Vulkan runtime detection.</param>
+/// <param name="IntelGpu">
+/// Name of a detected Intel GPU (integrated or discrete), or <see langword="null"/> when none
+/// (the Intel runtime - llama.cpp SYCL - is only relevant with one).
+/// </param>
 public sealed record SystemInfo(
     string OsName,
     string Arch,
     int CpuCount,
     long TotalRamBytes,
     IReadOnlyList<Gpu> Gpus,
-    bool VulkanAvailable = false)
+    bool VulkanAvailable = false,
+    string? IntelGpu = null)
 {
     /// <summary>Total RAM in GiB.</summary>
     public double RamGb => TotalRamBytes / 1024d / 1024 / 1024;
 
     /// <summary>True when at least one NVIDIA GPU was detected.</summary>
     public bool HasGpu => Gpus.Count > 0;
+
+    /// <summary>True when an Intel GPU (integrated or discrete) was detected.</summary>
+    public bool HasIntelGpu => IntelGpu is not null;
 
     /// <summary>Human-readable summary (one fact per line, invariant number formatting).</summary>
     public string Describe()
@@ -46,6 +54,10 @@ public sealed record SystemInfo(
             var vram = gpu.VramBytes is null ? "" : $", {(gpu.VramBytes.Value / 1024d / 1024 / 1024).ToString("0.0", inv)} GiB VRAM";
             var driver = string.IsNullOrEmpty(gpu.DriverVersion) ? "?" : gpu.DriverVersion;
             lines.Add($"GPU:         {gpu.Name}{vram} (NVIDIA, driver {driver})");
+        }
+        if (IntelGpu is not null)
+        {
+            lines.Add($"GPU:         {IntelGpu} (Intel)");
         }
         lines.Add($"Vulkan:      {(VulkanAvailable ? "available" : "not detected")}");
         return string.Join('\n', lines);
@@ -183,6 +195,45 @@ public static class SystemDetector
         return rc == 0 && output.Contains("deviceName", StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Command that lists the installed video adapters (one name per line);
+    /// <c>Win32_VideoController</c> is the stable cross-Windows-versions WMI
+    /// class (<c>wmic</c> itself is deprecated and removed in newer builds).
+    /// </summary>
+    public static readonly string[] VideoControllerCommand =
+    [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+        "Get-CimInstance -ClassName Win32_VideoController | Select-Object -ExpandProperty Name",
+    ];
+
+    /// <summary>
+    /// The name of an Intel GPU from the video-adapter list (one name per line),
+    /// or <see langword="null"/> when the list carries no Intel adapter. NVIDIA
+    /// and AMD adapters are not Intel; a machine with both an NVIDIA and an
+    /// Intel GPU reports the Intel one (the NVIDIA one is found via
+    /// <see cref="DetectGpus"/>).
+    /// </summary>
+    public static string? ParseVideoControllers(string stdout)
+    {
+        foreach (var line in stdout.Split('\n'))
+        {
+            var name = line.Trim();
+            if (name.Length > 0 && name.Contains("Intel", StringComparison.OrdinalIgnoreCase))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Detects an Intel GPU via the video-adapter list; <see langword="null"/> when none.</summary>
+    public static string? DetectIntelGpu(Runner runner)
+    {
+        var (rc, output) = runner(VideoControllerCommand, null);
+        return rc == 0 ? ParseVideoControllers(output) : null;
+    }
+
     /// <summary>Best-effort total system RAM in bytes; 0 when it cannot be determined.
     /// The OS probes are thin seams; the Linux parsing lives in the testable <see cref="ParseMeminfo"/>.</summary>
     [ExcludeFromCodeCoverage] // OS-specific memory probes (one branch per host OS)
@@ -261,22 +312,26 @@ public static class SystemDetector
     }
 
     /// <summary>Collects a <see cref="SystemInfo"/> for the host. Individual facts can be
-    /// overridden (mainly for tests); defaults come from OS probes.</summary>
+    /// overridden (mainly for tests); defaults come from OS probes. The Intel GPU
+    /// probe runs on Windows only (its WMI class is Windows-specific).</summary>
     public static SystemInfo Detect(
         Runner? runner = null,
         long? ramBytes = null,
         string? osName = null,
         string? arch = null,
-        int? cpuCount = null)
+        int? cpuCount = null,
+        string? intelGpu = null)
     {
         runner ??= DefaultRunner;
+        var os = osName ?? DefaultOsName();
         return new SystemInfo(
-            OsName: osName ?? DefaultOsName(),
+            OsName: os,
             Arch: NormalizeArch(arch ?? RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()),
             CpuCount: cpuCount ?? Environment.ProcessorCount,
             TotalRamBytes: ramBytes ?? TotalRamBytes(),
             Gpus: DetectGpus(runner),
-            VulkanAvailable: DetectVulkan(runner));
+            VulkanAvailable: DetectVulkan(runner),
+            IntelGpu: intelGpu ?? (os == "windows" ? DetectIntelGpu(runner) : null));
     }
 
     [ExcludeFromCodeCoverage] // host-OS dependent; the non-Windows branches are unreachable on a Windows host

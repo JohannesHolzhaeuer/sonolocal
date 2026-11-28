@@ -56,6 +56,13 @@ public class ToolsTests
     }
 
     [Fact]
+    public void AssetCandidates_SyclMatchesOsTaggedBuilds()
+    {
+        Assert.Equal("win-sycl-", Tools.AssetCandidates("sycl", "windows", "x86_64")[0].Marker);
+        Assert.Equal("linux-sycl-", Tools.AssetCandidates("sycl", "linux", "x86_64")[0].Marker);
+    }
+
+    [Fact]
     public void AssetCandidates_CpuHasExplicitCpuThenPlainAssets()
     {
         var candidates = Tools.AssetCandidates("cpu", "linux", "x86_64");
@@ -92,6 +99,8 @@ public class ToolsTests
     [InlineData("cpu", "linux", "x86_64", "llama-ubuntu-x64.tar.gz")]
     [InlineData("cpu", "windows", "x86_64", "whisper-bin-x64.zip")]
     [InlineData("cpu", "darwin", "aarch64", "whisper-bin-macos-arm64.zip")]
+    [InlineData("sycl", "windows", "x86_64", "llama-b12823-bin-win-sycl-x64.zip")]
+    [InlineData("sycl", "linux", "x86_64", "llama-b12823-bin-linux-sycl-x64.tar.gz")]
     public void SelectAsset_FindsMatchingAsset(string backend, string os, string arch, string asset)
     {
         Assert.Equal(asset, Tools.SelectAsset([asset], backend, os, arch));
@@ -120,6 +129,37 @@ public class ToolsTests
     public void SelectAsset_RejectsNonMatchingAssets(string asset)
     {
         Assert.Null(Tools.SelectAsset([asset], "cpu", "windows", "x86_64"));
+    }
+
+    [Fact]
+    public void SelectAsset_SyclBackendNeverTakesNonSyclAssets()
+    {
+        var assets = new[]
+        {
+            "llama-b12823-bin-win-cpu-x64.zip",
+            "llama-b12823-bin-win-vulkan-x64.zip",
+            "llama-b12823-bin-win-sycl-arm64.zip", // foreign arch
+        };
+        Assert.Null(Tools.SelectAsset(assets, "sycl", "windows", "x86_64"));
+    }
+
+    [Fact]
+    public void SelectAsset_CpuBackendNeverTakesSyclAssets()
+    {
+        Assert.Null(Tools.SelectAsset(["llama-b12823-bin-win-sycl-x64.zip"], "cpu", "windows", "x86_64"));
+    }
+
+    [Fact]
+    public void SelectAsset_WhisperHasNoSyclAsset()
+    {
+        // whisper.cpp ships no SYCL build: even a perfectly named asset does
+        // not exist, so the candidate list matches nothing of its assets
+        var whisperAssets = new[]
+        {
+            "whisper-bin-win-cpu-x64.zip",
+            "whisper-bin-win-cuda-12.4.0-x64.zip",
+        };
+        Assert.Null(Tools.SelectAsset(whisperAssets, "sycl", "windows", "x86_64"));
     }
 
     [Fact]

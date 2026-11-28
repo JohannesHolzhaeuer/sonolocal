@@ -13,9 +13,14 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
 {
     private readonly SetupService _service;
     private SystemInfo? _system;
-    private string _backend = "cpu";
+    private string _whisperBackend = "cpu";
+    private string _llamaBackend = "cpu";
     private string _lastLine = "";
     private bool _busy;
+
+    /// <summary>The backends keyed by tool name (for provisioning).</summary>
+    private IReadOnlyDictionary<string, string> ToolBackends =>
+        new Dictionary<string, string> { ["whisper"] = _whisperBackend, ["llama"] = _llamaBackend };
 
     /// <summary>Raised when the user wants the full setup wizard instead.</summary>
     public event EventHandler? WizardRequested;
@@ -32,16 +37,30 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         var baseDir = _service.BaseDir;
         _system = await Task.Run(() => _service.DetectSystem());
         var envState = EnvironmentState.Load(baseDir);
-        _backend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
+        var machineBackend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
             ? s
             : _service.PickBackend(_system);
+        // each tool may be installed for its own backend (llama on an Intel
+        // GPU runs SYCL while whisper runs Vulkan/CPU)
+        _whisperBackend = envState is null
+            ? _service.PickToolBackend(_system, "whisper")
+            : Provisioner.ToolBackendFor(envState, "whisper") ?? machineBackend;
+        _llamaBackend = envState is null
+            ? _service.PickToolBackend(_system, "llama")
+            : Provisioner.ToolBackendFor(envState, "llama") ?? machineBackend;
 
-        var statuses = await Task.Run(() => new Provisioner(baseDir).CheckAll(Tools.All, _backend));
+        var statuses = await Task.Run(() =>
+        {
+            var provisioner = new Provisioner(baseDir);
+            return Tools.All
+                .Select(spec => provisioner.Check(spec, spec.Name == "whisper" ? _whisperBackend : _llamaBackend))
+                .ToList();
+        });
         var plaudeOk = _service.PlaudeAvailable();
         var recordingsDir = PlaudState.LoadRecordingsDir(baseDir);
         var pyannote = await Task.Run(() => new PyannoteToolchain(baseDir).Check());
 
-        SystemText.Text = $"{_system.Describe()}   (compute backend: {_backend})";
+        SystemText.Text = $"{_system.Describe()}   (compute backend: whisper {_whisperBackend} / llama {_llamaBackend})";
         StatusPanel.Children.Clear();
         foreach (var status in statuses)
         {
@@ -98,14 +117,15 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         try
         {
             var statuses = await _service.EnsureToolsAsync(
-                _backend,
+                ToolBackends,
                 _system,
                 milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
                 downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
                     BusyText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"));
             if (statuses.All(s => s.Ok))
             {
-                _service.RecordEnvironment(_backend, statuses);
+                _service.RecordEnvironment(
+                    _whisperBackend == _llamaBackend ? _whisperBackend : "mixed", statuses, ToolBackends);
             }
 
             BusyText.Text = statuses.All(s => s.Ok)

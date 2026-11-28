@@ -10,10 +10,20 @@
             <TextBlock x:Name="FactsText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />
         </Border>
         <StackPanel Orientation="Horizontal" Spacing="12">
-            <TextBlock Text="Runtime backend" VerticalAlignment="Center" />
-            <ComboBox x:Name="BackendCombo" Width="180" SelectionChanged="OnBackendChanged">
+            <TextBlock Text="whisper backend" VerticalAlignment="Center" />
+            <ComboBox x:Name="WhisperBackendCombo" Width="200" SelectionChanged="OnWhisperBackendChanged">
                 <ComboBoxItem Content="Auto (recommended)" IsSelected="True" />
                 <ComboBoxItem Content="NVIDIA CUDA" />
+                <ComboBoxItem Content="Vulkan" />
+                <ComboBoxItem Content="CPU" />
+            </ComboBox>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Text="llama backend" VerticalAlignment="Center" />
+            <ComboBox x:Name="LlamaBackendCombo" Width="200" SelectionChanged="OnLlamaBackendChanged">
+                <ComboBoxItem Content="Auto (recommended)" IsSelected="True" />
+                <ComboBoxItem Content="NVIDIA CUDA" />
+                <ComboBoxItem Content="Intel SYCL (Intel GPU)" />
                 <ComboBoxItem Content="Vulkan" />
                 <ComboBoxItem Content="CPU" />
             </ComboBox>

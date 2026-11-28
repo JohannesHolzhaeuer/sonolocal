@@ -186,8 +186,36 @@ public sealed class Provisioner
             return false;
         }
 
-        var backend = state.TryGetValue("backend", out var b) ? b as string : null;
-        return CheckAll(Tools.All, backend).All(s => s.Ok);
+        var machineBackend = state.TryGetValue("backend", out var b) ? b as string : null;
+        var ok = true;
+        foreach (var spec in Tools.All)
+        {
+            // each tool may be built for its own backend (whisper and llama do
+            // not share one); a tool entry without a recorded backend falls
+            // back to the machine-wide one
+            var toolBackend = ToolBackendFor(state, spec.Name) ?? machineBackend;
+            ok = Check(spec, toolBackend).Ok && ok;
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// The backend recorded for one tool in the environment state (schema 2
+    /// tool entries), or <see langword="null"/> when the state does not record
+    /// one (schema 1 files carry only the machine-wide backend).
+    /// </summary>
+    public static string? ToolBackendFor(Dictionary<string, object?> state, string toolName)
+    {
+        if (state.TryGetValue("tools", out var raw) is false
+            || raw is not Dictionary<string, object> tools
+            || tools.TryGetValue(toolName, out var entry) is false
+            || entry is not Dictionary<string, object> tool)
+        {
+            return null;
+        }
+
+        return tool.TryGetValue("backend", out var backend) ? backend as string : null;
     }
 
     // -- releases -----------------------------------------------------------
@@ -254,11 +282,33 @@ public sealed class Provisioner
         release.AssetList.FirstOrDefault(a => a.Name == assetName)?.BrowserDownloadUrl
         ?? throw new ProvisionException($"asset '{assetName}' not in release");
 
+    /// <summary>
+    /// Why the SYCL (Intel GPU) backend cannot be provisioned for one tool,
+    /// or <see langword="null"/> when it can: whisper.cpp has no SYCL build at
+    /// all, and llama.cpp's SYCL binaries are prebuilt only - the portable
+    /// MinGW toolchain cannot compile them (the Intel oneAPI DPC++ compiler
+    /// is required).
+    /// </summary>
+    public static string? SyclProblem(ToolSpec spec, bool hasPrebuilt) =>
+        spec.Name == "whisper"
+            ? "whisper.cpp has no Intel SYCL build - pick the Vulkan or CPU backend for whisper (Vulkan runs on Intel GPUs too)"
+            : hasPrebuilt
+                ? null
+                : "no prebuilt SYCL binary for this OS/architecture, and SYCL cannot be built from source with the portable toolchain (it needs the Intel oneAPI DPC++ compiler) - pick the Vulkan or CPU backend";
+
     /// <summary>What would be done for a missing tool (dry-run).</summary>
     public async Task<Plan?> PlanAsync(ToolSpec spec, string backend, string osName, string arch)
     {
         var (release, asset) = await FindReleaseAndAssetAsync(spec, backend, osName, arch).ConfigureAwait(false);
-        if (asset is null)
+        if (backend == "sycl")
+        {
+            var problem = SyclProblem(spec, asset is not null);
+            if (problem is not null)
+            {
+                return new Plan("not possible", problem);
+            }
+        }
+        else if (asset is null)
         {
             return new Plan(
                 "build from source",
@@ -308,6 +358,15 @@ public sealed class Provisioner
     {
         var (release, asset) = await FindReleaseAndAssetAsync(spec, backend, osName, arch).ConfigureAwait(false);
         var tag = release.TagName!;
+        if (backend == "sycl")
+        {
+            var problem = SyclProblem(spec, asset is not null);
+            if (problem is not null)
+            {
+                throw new ProvisionException(problem);
+            }
+        }
+
         if (asset is not null)
         {
             await InstallPrebuiltAsync(spec, tag, asset, release, backend).ConfigureAwait(false);
@@ -472,8 +531,16 @@ public sealed class Provisioner
             JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
-    /// <summary>Persists environment.json for the given (successful) statuses.</summary>
-    public Dictionary<string, object> RecordEnvironment(string backend, IEnumerable<ToolStatus> statuses)
+    /// <summary>
+    /// Persists environment.json for the given (successful) statuses.
+    /// <paramref name="backendsByTool"/> records each tool's own backend in
+    /// its entry (whisper and llama do not always share one); <see
+    /// langword="null"/> keeps the machine-wide <paramref name="backend"/> for
+    /// all of them.
+    /// </summary>
+    public Dictionary<string, object> RecordEnvironment(
+        string backend, IEnumerable<ToolStatus> statuses,
+        IReadOnlyDictionary<string, string>? backendsByTool = null)
     {
         var tools = new Dictionary<string, (string Binary, string Version)>();
         foreach (var status in statuses)
@@ -484,7 +551,7 @@ public sealed class Provisioner
             }
         }
 
-        return EnvironmentState.Save(BaseDir, backend, tools);
+        return EnvironmentState.Save(BaseDir, backend, tools, backendsByTool);
     }
 
     // -- file helpers -----------------------------------------------------------

@@ -274,8 +274,8 @@ public sealed partial class OutputPage : WorkbenchPage
         SummaryText.Text = totalSeconds > 0
             ? $"{context.Items.Count} recording(s), {Models.FormatMinutes(totalSeconds / 60.0)} of audio"
             : $"{context.Items.Count} recording(s)";
-        WhisperEstimate.Text = "estimated: " + Estimate(WhisperModel(), context.Backend, totalSeconds);
-        LlamaEstimate.Text = "estimated: " + Estimate(LlamaModel(), context.Backend, totalSeconds);
+        WhisperEstimate.Text = "estimated: " + Estimate(WhisperModel(), context.WhisperBackend, totalSeconds);
+        LlamaEstimate.Text = "estimated: " + Estimate(LlamaModel(), context.LlamaBackend, totalSeconds);
     }
 
     private static string Estimate(ModelInfo model, string backend, double totalSeconds)

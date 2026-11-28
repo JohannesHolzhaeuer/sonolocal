@@ -10,8 +10,18 @@ public sealed class SetupContext
 
     public SystemInfo? System { get; set; }
 
-    /// <summary>Backend to provision ("cuda" | "vulkan" | "cpu").</summary>
+    /// <summary>The machine-wide backend (for display; the per-tool ones are what gets provisioned).</summary>
     public string Backend { get; set; } = "cpu";
+
+    /// <summary>Backend whisper.cpp is provisioned for ("cuda" | "vulkan" | "cpu").</summary>
+    public string WhisperBackend { get; set; } = "cpu";
+
+    /// <summary>Backend llama.cpp is provisioned for ("cuda" | "sycl" | "vulkan" | "cpu").</summary>
+    public string LlamaBackend { get; set; } = "cpu";
+
+    /// <summary>The backends keyed by tool name (for provisioning).</summary>
+    public IReadOnlyDictionary<string, string> ToolBackends =>
+        new Dictionary<string, string> { ["whisper"] = WhisperBackend, ["llama"] = LlamaBackend };
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
 

@@ -22,6 +22,9 @@ permissions:
   # Required for the tokenless Codecov upload via GitHub OIDC. When a
   # CODECOV_TOKEN secret is configured it takes precedence over OIDC.
   id-token: write
+  # Deleting the previous transcribe-msix artifact so the (2 GB on the free
+  # plan) artifact storage never fills up - every run uploads a ~90 MB MSIX.
+  actions: write
 
 jobs:
   build-test-package:
@@ -92,7 +95,28 @@ jobs:
           }
           Write-Output "MSIX validation OK: $($msix[0].Name)"
 
+      # The previous runs' MSIX artifacts are pruned right before the upload:
+      # at most one is kept at any time, so the artifact storage (2 GB on the
+      # free plan for private repos) cannot fill up. Deleting an artifact of
+      # a still-running concurrent run is harmless (it uploads its own after
+      # the pruning step, which runs after the long build/test steps).
+      - name: Prune old MSIX artifacts
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ids = gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "transcribe-msix") | .id]'
+          foreach ($id in @($ids | ConvertFrom-Json)) {
+            gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts/$id" -X DELETE
+          }
+
+      # Best effort: when the artifact storage quota is exhausted (GitHub
+      # reclaims the space of deleted artifacts with a delay, so a burst of PR
+      # runs can hit the limit), the check must not fail - the gates above
+      # (build, tests, coverage, MSIX validation) are the quality signal.
       - name: Upload MSIX
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: transcribe-msix

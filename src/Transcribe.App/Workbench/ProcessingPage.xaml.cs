@@ -76,8 +76,8 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
         var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin");
         var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        WhisperEta.Text = "whisper " + whisper.Name + " — " + Estimate(whisper, context);
-        LlamaEta.Text = "llama " + llama.Name + " — " + Estimate(llama, context);
+        WhisperEta.Text = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context);
+        LlamaEta.Text = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
 
         _running = true;
         SetButtons();
@@ -100,7 +100,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
                 whisper, llama,
                 WhisperPrompt.Build(context.RecordingType, context.Dictionary),
                 context.SpeakerAttribution, context.HfToken,
-                system: context.System, backend: context.Backend);
+                system: context.System, backend: context.LlamaBackend);
             StatusText.Text = $"All done — {done} recording(s) processed. "
                 + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
@@ -128,14 +128,14 @@ public sealed partial class ProcessingPage : WorkbenchPage
         }
     }
 
-    private static string Estimate(ModelInfo model, WorkbenchContext context)
+    private static string Estimate(ModelInfo model, string backend, WorkbenchContext context)
     {
         var totalSeconds = context.Items.Count > 0
             && context.Items.All(i => i.DurationSeconds is { } d && d > 0)
             ? context.Items.Sum(i => i.DurationSeconds!.Value)
             : 0;
         double? minutes = totalSeconds > 0 ? totalSeconds / 60.0 : null;
-        var estimate = Models.EstimateRun(model, minutes, context.Backend) ?? model.Estimate(context.Backend);
+        var estimate = Models.EstimateRun(model, minutes, backend) ?? model.Estimate(backend);
         return minutes is null ? estimate : $"{estimate} for {Models.FormatMinutes(minutes.Value)} of audio";
     }
 

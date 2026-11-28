@@ -10,7 +10,16 @@ namespace Transcribe.Core;
 public static class EnvironmentState
 {
     public const string FileName = "environment.json";
-    public const int SchemaVersion = 1;
+
+    /// <summary>
+    /// Schema 2 records each tool's backend in its tool entry (whisper and
+    /// llama do not always share one - e.g. llama on an Intel GPU uses SYCL
+    /// while whisper runs Vulkan/CPU). Schema 1 files carry only the
+    /// machine-wide <c>backend</c> and load unchanged (the per-tool lookups
+    /// fall back to it).
+    /// </summary>
+    public const int SchemaVersion = 2;
+    private const int LegacySchemaVersion1 = 1;
 
     /// <summary>State file path for a base directory.</summary>
     public static string StateFile(string baseDir) => Path.Combine(baseDir, FileName);
@@ -33,7 +42,7 @@ public static class EnvironmentState
             if (root.ValueKind != JsonValueKind.Object
                 || root.TryGetProperty("schema", out var schema) is false
                 || schema.ValueKind != JsonValueKind.Number
-                || schema.GetInt32() != SchemaVersion)
+                || schema.GetInt32() is not (SchemaVersion or LegacySchemaVersion1))
             {
                 return null;
             }
@@ -70,15 +79,29 @@ public static class EnvironmentState
         };
     }
 
-    /// <summary>Writes the state file atomically and returns the stored document.</summary>
-    public static Dictionary<string, object> Save(string baseDir, string backend, IReadOnlyDictionary<string, (string Binary, string Version)> tools)
+    /// <summary>
+    /// Writes the state file atomically and returns the stored document.
+    /// <paramref name="backendsByTool"/> (schema 2) records each tool's own
+    /// backend in its entry; <see langword="null"/> (or a missing entry) keeps
+    /// the entry backend-free, and the machine-wide <paramref name="backend"/>
+    /// applies to it.
+    /// </summary>
+    public static Dictionary<string, object> Save(
+        string baseDir, string backend,
+        IReadOnlyDictionary<string, (string Binary, string Version)> tools,
+        IReadOnlyDictionary<string, string>? backendsByTool = null)
     {
         Directory.CreateDirectory(baseDir);
         var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         var toolDict = new Dictionary<string, object>();
         foreach (var (name, (binary, version)) in tools)
         {
-            toolDict[name] = new Dictionary<string, object> { ["binary"] = binary, ["version"] = version };
+            var entry = new Dictionary<string, object> { ["binary"] = binary, ["version"] = version };
+            if (backendsByTool is not null && backendsByTool.TryGetValue(name, out var toolBackend))
+            {
+                entry["backend"] = toolBackend;
+            }
+            toolDict[name] = entry;
         }
 
         var document = new Dictionary<string, object>

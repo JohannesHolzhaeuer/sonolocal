@@ -20,8 +20,12 @@ public sealed class SetupService
     /// <summary>Detects the host system (OS, CPU, RAM, GPUs, Vulkan).</summary>
     public SystemInfo DetectSystem(SystemDetector.Runner? runner = null) => SystemDetector.Detect(runner);
 
-    /// <summary>Picks the backend for this system (override wins).</summary>
+    /// <summary>Picks the machine-wide backend for this system (override wins).</summary>
     public string PickBackend(SystemInfo system, string? override_ = null) => Backends.Pick(system, override_);
+
+    /// <summary>Picks the backend for one tool (whisper or llama; override wins).</summary>
+    public string PickToolBackend(SystemInfo system, string tool, string? override_ = null) =>
+        Backends.PickForTool(system, tool, override_);
 
     /// <summary>
     /// True when the environment is fully configured: the state file is
@@ -49,11 +53,14 @@ public sealed class SetupService
 
     /// <summary>
     /// Ensures both tools are installed (download prebuilt or build source).
-    /// Reports milestone lines and current-download byte counts through the
-    /// callbacks.
+    /// <paramref name="backendsByTool"/> holds the backend per tool (the two
+    /// do not always share one - e.g. llama on an Intel GPU runs SYCL while
+    /// whisper runs Vulkan/CPU); a tool without an entry uses the CPU
+    /// backend. Reports milestone lines and current-download byte counts
+    /// through the callbacks.
     /// </summary>
     public async Task<IReadOnlyList<ToolStatus>> EnsureToolsAsync(
-        string backend,
+        IReadOnlyDictionary<string, string> backendsByTool,
         SystemInfo system,
         bool dryRun = false,
         Action<string>? milestone = null,
@@ -65,7 +72,8 @@ public sealed class SetupService
         var statuses = new List<ToolStatus>();
         foreach (var spec in Tools.All)
         {
-            milestone($"checking {spec.Name} ...");
+            var backend = backendsByTool.TryGetValue(spec.Name, out var b) ? b : "cpu";
+            milestone($"checking {spec.Name} ({backend}) ...");
             statuses.Add(
                 await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun)
                     .ConfigureAwait(false));
@@ -88,9 +96,14 @@ public sealed class SetupService
                         downloadProgress(bytes);
                     }));
 
-    /// <summary>Persists the environment state for the (successful) tool statuses.</summary>
-    public Dictionary<string, object> RecordEnvironment(string backend, IEnumerable<ToolStatus> statuses) =>
-        new Provisioner(BaseDir).RecordEnvironment(backend, statuses);
+    /// <summary>
+    /// Persists the environment state for the (successful) tool statuses,
+    /// recording each tool's own backend when <paramref name="backendsByTool"/> is given.
+    /// </summary>
+    public Dictionary<string, object> RecordEnvironment(
+        string backend, IEnumerable<ToolStatus> statuses,
+        IReadOnlyDictionary<string, string>? backendsByTool = null) =>
+        new Provisioner(BaseDir).RecordEnvironment(backend, statuses, backendsByTool);
 
     /// <summary>Recommends whisper + llama models for this machine (and the recording's language).</summary>
     public Recommendation RecommendModels(SystemInfo system, string backend, string language = "auto") =>

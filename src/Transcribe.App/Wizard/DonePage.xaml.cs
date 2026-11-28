@@ -34,7 +34,7 @@ public sealed partial class DonePage : WizardPage
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
             {
-                service.RecordEnvironment(context.Backend, context.ToolStatuses);
+                service.RecordEnvironment(context.Backend, context.ToolStatuses, context.ToolBackends);
             }
         }
 
@@ -47,7 +47,7 @@ public sealed partial class DonePage : WizardPage
         var lines = new List<string>();
         if (context.System is { } system)
         {
-            lines.Add($"backend:   {context.Backend}");
+            lines.Add($"backend:   whisper {context.WhisperBackend} / llama {context.LlamaBackend}");
             lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
             lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");

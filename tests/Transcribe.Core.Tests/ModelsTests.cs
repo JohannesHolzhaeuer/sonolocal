@@ -18,6 +18,7 @@ public class ModelsTests
         var model = new ModelInfo("whisper", "tiny", "ggerganov/whisper.cpp", "ggml-tiny.bin", 0.039f, 0.5f, 0.05f, 0.01f);
         Assert.Equal("CPU: 10-min audio ≈ 30 s", model.Estimate("cpu"));
         Assert.Equal("GPU: 10-min audio ≈ 6 s", model.Estimate("vulkan"));
+        Assert.Equal("GPU: 10-min audio ≈ 6 s", model.Estimate("sycl")); // the Intel GPU runtime
     }
 
     [Fact]
@@ -49,6 +50,7 @@ public class ModelsTests
     [InlineData("whisper", "ggml-large-v3.bin", "vulkan", 10.0, "≈ 15 s")]   // under a minute -> seconds
     [InlineData("llama", "Qwen3-14B-Q4_K_M.gguf", "cpu", 60.0, "≈ 37 min")]  // (60*160+500) / 4.5 tok/s
     [InlineData("llama", "Qwen3-14B-Q4_K_M.gguf", "cuda", 60.0, "≈ 4 min")]  // same at 40 tok/s
+    [InlineData("llama", "Qwen3-14B-Q4_K_M.gguf", "sycl", 60.0, "≈ 4 min")]  // SYCL is estimated like the other GPUs
     public void EstimateRun_ScalesWithTheAudioLength(string family, string file, string backend, double minutes, string expected)
     {
         Assert.Equal(expected, Models.EstimateRun(Models.Resolve(family, file), minutes, backend));

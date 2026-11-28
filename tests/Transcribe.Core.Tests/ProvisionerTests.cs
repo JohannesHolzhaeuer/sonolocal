@@ -341,6 +341,181 @@ public class ProvisionerTests
         Assert.Equal(hint, plan.Hint);
     }
 
+    // -- SYCL (Intel GPU) --------------------------------------------------------
+
+    private const string SyclReleaseJson = """
+        [
+          {"tag_name": "b12823", "draft": false, "assets": [
+             {"name": "llama-b12823-bin-win-sycl-x64.zip", "browser_download_url": "https://example.org/sycl.zip", "size": 50000000},
+             {"name": "llama-b12823-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/cpu.zip", "size": 20000000}
+          ]}
+        ]
+        """;
+
+    [Fact]
+    public void SyclProblem_WhisperHasNoSyclBuild()
+    {
+        Assert.Contains("whisper.cpp has no Intel SYCL build", Provisioner.SyclProblem(Tools.Whisper, hasPrebuilt: true));
+        Assert.Contains("whisper.cpp has no Intel SYCL build", Provisioner.SyclProblem(Tools.Whisper, hasPrebuilt: false));
+    }
+
+    [Fact]
+    public void SyclProblem_LlamaNeedsAPrebuilt()
+    {
+        Assert.Null(Provisioner.SyclProblem(Tools.Llama, hasPrebuilt: true));
+        Assert.Contains("no prebuilt SYCL binary", Provisioner.SyclProblem(Tools.Llama, hasPrebuilt: false));
+        Assert.Contains("Intel oneAPI DPC++ compiler", Provisioner.SyclProblem(Tools.Llama, hasPrebuilt: false));
+    }
+
+    [Fact]
+    public async Task PlanAsync_SyclWhisperIsNotPossible()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(SyclReleaseJson));
+        var plan = await provisioner.PlanAsync(Tools.Whisper, "sycl", "windows", "x86_64");
+        Assert.Equal("not possible", plan!.Action);
+        Assert.Contains("whisper.cpp has no Intel SYCL build", plan.Hint);
+    }
+
+    [Fact]
+    public async Task PlanAsync_SyclLlamaWithoutPrebuiltIsNotPossible()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(SyclReleaseJson));
+        var plan = await provisioner.PlanAsync(Tools.Llama, "sycl", "windows", "riscv64");
+        Assert.Equal("not possible", plan!.Action);
+        Assert.Contains("no prebuilt SYCL binary", plan.Hint);
+    }
+
+    [Fact]
+    public async Task PlanAsync_SyclLlamaWithPrebuiltPlansADownload()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(SyclReleaseJson));
+        var plan = await provisioner.PlanAsync(Tools.Llama, "sycl", "windows", "x86_64");
+        Assert.Equal("download", plan!.Action);
+        Assert.Equal("47.7 MB", plan.Hint);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_SyclLlamaDownloadsThePrebuilt()
+    {
+        using var dir = new TempDir();
+        var milestones = new List<string>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(SyclReleaseJson),
+            downloadFile: (uri, dest, progress) =>
+            {
+                Assert.Equal("https://example.org/sycl.zip", uri.ToString());
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("llama-cli.exe").Open().Close();
+                zip.CreateEntry("sycl9.dll").Open().Close(); // the prebuilt bundles the oneAPI runtime
+                return Task.FromResult("syclsha");
+            },
+            milestone: milestones.Add);
+
+        var status = await provisioner.EnsureAsync(Tools.Llama, "sycl", "windows", "x86_64");
+
+        Assert.True(status.Ok);
+        Assert.Equal("tools/llama/llama-cli.exe", status.Path);
+        var manifest = File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json"));
+        Assert.Contains("\"backend\": \"sycl\"", manifest);
+        Assert.Contains("downloading llama-b12823-bin-win-sycl-x64.zip", string.Join("\n", milestones));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_SyclWhisperFailsWithAClearMessage()
+    {
+        using var dir = new TempDir();
+        var milestones = new List<string>();
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(SyclReleaseJson), milestone: milestones.Add);
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "sycl", "windows", "x86_64");
+        Assert.False(status.Ok);
+        Assert.Contains("whisper.cpp has no Intel SYCL build", status.Detail);
+        Assert.Contains(milestones, m => m.StartsWith("ERROR whisper: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_SyclLlamaWithoutPrebuiltFailsInsteadOfBuilding()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(SyclReleaseJson));
+        var status = await provisioner.EnsureAsync(Tools.Llama, "sycl", "windows", "riscv64");
+        Assert.False(status.Ok);
+        Assert.Contains("no prebuilt SYCL binary", status.Detail);
+    }
+
+    [Fact]
+    public void ToolBackendFor_ReadsThePerToolBackend()
+    {
+        var state = new Dictionary<string, object?>
+        {
+            ["backend"] = "vulkan",
+            ["tools"] = new Dictionary<string, object>
+            {
+                ["whisper"] = new Dictionary<string, object> { ["backend"] = "vulkan" },
+                ["llama"] = new Dictionary<string, object> { ["binary"] = "b" },
+            },
+        };
+        Assert.Equal("vulkan", Provisioner.ToolBackendFor(state, "whisper"));
+        Assert.Null(Provisioner.ToolBackendFor(state, "llama")); // entry without a backend
+        Assert.Null(Provisioner.ToolBackendFor(state, "ffmpeg")); // unknown tool
+        Assert.Null(Provisioner.ToolBackendFor(new Dictionary<string, object?> { ["backend"] = "vulkan" }, "whisper")); // no tools key
+    }
+
+    [Fact]
+    public void RecordEnvironment_WithToolBackendsWritesThemPerTool()
+    {
+        using var dir = new TempDir();
+        var document = new Provisioner(dir.Path).RecordEnvironment("vulkan",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b520"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "b12823"),
+        ],
+        backendsByTool: new Dictionary<string, string> { ["whisper"] = "vulkan", ["llama"] = "sycl" });
+        var tools = (Dictionary<string, object>)document["tools"]!;
+        Assert.Equal("vulkan", (string)((Dictionary<string, object>)tools["whisper"])["backend"]!);
+        Assert.Equal("sycl", (string)((Dictionary<string, object>)tools["llama"])["backend"]!);
+    }
+
+    [Fact]
+    public void EnvironmentReady_TrueWhenEachToolMatchesItsOwnBackend()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path);
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520", "backend": "vulkan"}""");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b12823", "backend": "sycl"}""");
+        provisioner.RecordEnvironment("vulkan",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b520"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "b12823"),
+        ],
+        backendsByTool: new Dictionary<string, string> { ["whisper"] = "vulkan", ["llama"] = "sycl" });
+        Assert.True(provisioner.EnvironmentReady());
+    }
+
+    [Fact]
+    public void EnvironmentReady_FalseWhenAToolMissesItsOwnBackend()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(dir.Path);
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b520", "backend": "vulkan"}""");
+        dir.CreateFile("tools/llama/bin/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b12823", "backend": "vulkan"}"""); // built for vulkan, sycl recorded
+        provisioner.RecordEnvironment("vulkan",
+        [
+            new ToolStatus(Tools.Whisper, true, Path: "tools/whisper/bin/whisper-cli.exe", Version: "b520"),
+            new ToolStatus(Tools.Llama, true, Path: "tools/llama/bin/llama-cli.exe", Version: "b12823"),
+        ],
+        backendsByTool: new Dictionary<string, string> { ["whisper"] = "vulkan", ["llama"] = "sycl" });
+        Assert.False(provisioner.EnvironmentReady());
+    }
+
     // -- provisioning: prebuilt ---------------------------------------------------
 
     [Fact]
