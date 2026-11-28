@@ -47,13 +47,29 @@ public static class Diarization
         "\n" +
         "audio, rttm = sys.argv[1], sys.argv[2]\n" +
         "\n" +
+        "# pyannote 4.x reads audio *paths* through torchcodec, whose Windows wheels\n" +
+        "# need FFmpeg DLLs of one exact major version - the app's self-provisioned\n" +
+        "# ffmpeg is a moving target, so the driver decodes the audio itself (soundfile\n" +
+        "# bundles libsndfile) and hands the pipeline a waveform dict instead.\n" +
+        "import soundfile\n" +
+        "import torch\n" +
+        "\n" +
+        "frames, sample_rate = soundfile.read(audio, dtype=\"float32\", always_2d=True)\n" +
+        "waveform = torch.from_numpy(frames.T)  # (channel, time)\n" +
+        "if waveform.shape[0] > 1:\n" +
+        "    waveform = waveform.mean(dim=0, keepdim=True)\n" +
+        "if sample_rate != 16000:\n" +
+        "    import torchaudio\n" +
+        "    waveform = torchaudio.transforms.Resample(sample_rate, 16000)(waveform)\n" +
+        "    sample_rate = 16000\n" +
+        "\n" +
         "from pyannote.audio import Pipeline\n" +
         "\n" +
         "pipeline = Pipeline.from_pretrained(\n" +
         $"    \"{ModelId}\",\n" +
         "    token=os.environ[\"HF_TOKEN\"],\n" +
         ")\n" +
-        "output = pipeline(audio)\n" +
+        "output = pipeline({\"waveform\": waveform, \"sample_rate\": sample_rate})\n" +
         "# pyannote 4.x wraps the Annotation in a DiarizationOutput; 3.x returns it directly\n" +
         "annotation = getattr(output, \"speaker_diarization\", output)\n" +
         "with open(rttm, \"w\", encoding=\"utf-8\") as f:\n" +

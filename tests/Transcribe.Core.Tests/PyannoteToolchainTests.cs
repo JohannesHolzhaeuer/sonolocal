@@ -184,9 +184,12 @@ public class PyannoteToolchainTests
         Assert.Contains($"torch=={PyannoteToolchain.TorchVersion}", runner.Commands[2]);
         Assert.Contains($"torchaudio=={PyannoteToolchain.TorchaudioVersion}", runner.Commands[2]);
         Assert.Contains("https://download.pytorch.org/whl/cpu", runner.Commands[2]);
-        // 4: pyannote (and the pinned torchcodec)
+        // 4: pyannote (and the pinned torchcodec + soundfile; the driver decodes
+        // the audio with soundfile because the torchcodec path needs FFmpeg DLLs
+        // of one exact major version)
         Assert.Contains($"pyannote.audio=={PyannoteToolchain.PyannoteVersion}", runner.Commands[3]);
         Assert.Contains($"torchcodec=={PyannoteToolchain.TorchcodecVersion}", runner.Commands[3]);
+        Assert.Contains($"soundfile=={PyannoteToolchain.SoundfileVersion}", runner.Commands[3]);
         // the driver script and the manifest land in the tool directory
         Assert.Equal(Diarization.DriverScript, File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "diarize.py")));
         Assert.Contains("pyannote.audio", File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json")));

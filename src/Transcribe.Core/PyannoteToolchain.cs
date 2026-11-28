@@ -6,7 +6,7 @@ namespace Transcribe.Core;
 /// Self-provisions the speaker-attribution pipeline into
 /// <c>&lt;base&gt;/tools/pyannote/</c>: a pinned Python (python.org installer,
 /// quiet, per-user, into the tool directory), a virtual environment with the
-/// pinned pyannote.audio + CPU-only torch/torchaudio/torchcodec, and the
+/// pinned pyannote.audio + CPU-only torch/torchaudio/torchcodec + soundfile, and the
 /// driver script (<see cref="Diarization.DriverScript"/>). The Hugging Face
 /// models (gated) are downloaded on first use into the tool directory's
 /// <c>hf-cache</c> by the driver itself. All I/O dependencies are injectable,
@@ -26,6 +26,12 @@ public sealed class PyannoteToolchain
 
     /// <summary>Pinned torchcodec (the release matching torch 2.9; pins it so pip never pulls a newer codec demanding a newer torch).</summary>
     public const string TorchcodecVersion = "0.9.0";
+
+    /// <summary>
+    /// Pinned soundfile (bundles libsndfile; the driver decodes the audio with it
+    /// because the torchcodec path needs FFmpeg DLLs of one exact major version).
+    /// </summary>
+    public const string SoundfileVersion = "0.14.0";
 
     /// <summary>Pinned pyannote.audio.</summary>
     public const string PyannoteVersion = "4.1.1";
@@ -252,6 +258,7 @@ public sealed class PyannoteToolchain
         [
             VenvPython, "-m", "pip", "install", "--no-cache-dir",
             $"pyannote.audio=={PyannoteVersion}", $"torchcodec=={TorchcodecVersion}",
+            $"soundfile=={SoundfileVersion}",
         ],
             null,
             PyannoteTimeoutMs);
@@ -275,7 +282,7 @@ public sealed class PyannoteToolchain
             ["tool"] = Tools.Pyannote.Name,
             ["version"] = PyannoteVersion,
             ["source"] =
-                $"python:{PythonVersion} + pypi:pyannote.audio=={PyannoteVersion},torchcodec=={TorchcodecVersion}"
+                $"python:{PythonVersion} + pypi:pyannote.audio=={PyannoteVersion},torchcodec=={TorchcodecVersion},soundfile=={SoundfileVersion}"
                 + $" + pytorch-cpu:torch=={TorchVersion},torchaudio=={TorchaudioVersion}",
             ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
         };
