@@ -37,6 +37,11 @@
                 </StackPanel>
             </StackPanel>
         </Border>
+        <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Content="Manage profiles ..." Click="OnManageProfiles" />
+            <TextBlock FontSize="12" Opacity="0.7" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Text="A profile bundles the settings for one kind of recording (models, language, whisper hint, speaker names); each recording below can pick one." />
+        </StackPanel>
         <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="10">
                 <TextBlock Text="Speaker attribution (optional)" FontWeight="SemiBold" />
@@ -80,6 +85,13 @@
                                         <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <StackPanel Orientation="Horizontal" Spacing="24">
+                                        <StackPanel Spacing="2" Width="260">
+                                            <TextBlock Text="Profile" FontSize="12" Opacity="0.7" />
+                                            <ComboBox ItemsSource="{Binding ProfileChoices}"
+                                                      SelectedValuePath="Name"
+                                                      SelectedValue="{Binding Settings.Profile, Mode=TwoWay}"
+                                                      SelectionChanged="OnFileProfileChanged" />
+                                        </StackPanel>
                                         <StackPanel Spacing="2" Width="220">
                                             <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
                                             <ComboBox ItemsSource="{Binding Languages}" DisplayMemberPath="Name"

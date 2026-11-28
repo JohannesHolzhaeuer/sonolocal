@@ -45,6 +45,9 @@ public sealed record PlaudSettings(
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
         new Dictionary<string, FileSettings>(StringComparer.Ordinal);
+
+    /// <summary>The saved profiles (see <see cref="Profile"/>); empty when none saved.</summary>
+    public IReadOnlyList<Profile> Profiles { get; init; } = [];
 }
 
 /// <summary>
@@ -55,15 +58,195 @@ public sealed record PlaudSettings(
 /// loads as the defaults: auto-detect the language, VAD on with the
 /// whisper.cpp Silero values.
 /// </summary>
-public sealed record FileSettings(
+public sealed record FileSettings
+{
+    // The parameter names match the properties (the positional record had
+    // them too), so the named-argument call sites keep working.
+    public FileSettings(
+        string Language = "auto",
+        bool VadEnabled = true,
+        double VadThreshold = 0.50,
+        int VadMinSpeechMs = 200,
+        int VadMinSilenceMs = 500,
+        int VadSpeechPadMs = 200,
+        double VadOverlap = 0.20,
+        IReadOnlyDictionary<string, string>? Speakers = null,
+        string? Profile = null)
+    {
+        this.Language = Language;
+        this.VadEnabled = VadEnabled;
+        this.VadThreshold = VadThreshold;
+        this.VadMinSpeechMs = VadMinSpeechMs;
+        this.VadMinSilenceMs = VadMinSilenceMs;
+        this.VadSpeechPadMs = VadSpeechPadMs;
+        this.VadOverlap = VadOverlap;
+        this.Speakers = Speakers;
+        this.Profile = Profile;
+    }
+
+    /// <summary>Settable (not positional) so the workbench can seed the values from a profile.</summary>
+    public string Language { get; set; }
+
+    public bool VadEnabled { get; set; }
+
+    public double VadThreshold { get; set; }
+
+    public int VadMinSpeechMs { get; set; }
+
+    public int VadMinSilenceMs { get; set; }
+
+    public int VadSpeechPadMs { get; set; }
+
+    public double VadOverlap { get; set; }
+
+    /// <summary>The speaker names (keyed by the raw diarization id); <see langword="null"/> = none named.</summary>
+    public IReadOnlyDictionary<string, string>? Speakers { get; set; }
+
+    /// <summary>The profile applied to this recording (by name); <see langword="null"/> = none.</summary>
+    public string? Profile { get; set; }
+}
+
+/// <summary>
+/// A named settings bundle the user can apply to individual recordings
+/// (saved in <c>plaud.json</c> under <c>profiles</c>): the whisper/llama
+/// models (<see langword="null"/> = the workbench's choice for the run), the
+/// recording's language, the whisper hint (recording type + dictionary), the
+/// speaker attribution, and the speaker names in diarization order (the
+/// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none named).
+/// A recording whose <see cref="FileSettings.Profile"/> matches <see
+/// cref="Name"/> is processed with this profile's settings instead of the
+/// run-wide ones (<see cref="Resolve"/>).
+/// </summary>
+public sealed record Profile(
+    string Name,
+    string? WhisperModel = null,
+    string? LlamaModel = null,
     string Language = "auto",
-    bool VadEnabled = true,
-    double VadThreshold = 0.50,
-    int VadMinSpeechMs = 200,
-    int VadMinSilenceMs = 500,
-    int VadSpeechPadMs = 200,
-    double VadOverlap = 0.20,
-    IReadOnlyDictionary<string, string>? Speakers = null);
+    string RecordingType = "general",
+    string? Dictionary = null,
+    bool SpeakerAttribution = false,
+    IReadOnlyList<string>? Speakers = null)
+{
+    /// <summary>
+    /// The profile's speaker names keyed by the raw diarization id
+    /// (<c>SPEAKER_00</c>, <c>SPEAKER_01</c>, ...) - the i-th name in
+    /// <see cref="Speakers"/> is for the i-th speaker (blank entries leave
+    /// that speaker unnamed); <see langword="null"/> when none.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? SpeakerNames
+    {
+        get
+        {
+            if (Speakers is null)
+            {
+                return null;
+            }
+
+            var names = new Dictionary<string, string>(StringComparer.Ordinal);
+            var index = 0;
+            foreach (var name in Speakers)
+            {
+                if (string.IsNullOrWhiteSpace(name) is false)
+                {
+                    names[$"SPEAKER_{index:00}"] = name.Trim();
+                }
+
+                index++;
+            }
+
+            return names.Count > 0 ? names : null;
+        }
+    }
+
+    /// <summary>
+    /// The whisper initial prompt this profile implies (<see
+    /// langword="null"/> = no hint) - it fully determines the hint for the
+    /// recordings it is applied to, it does not fall back to the run-wide
+    /// one.
+    /// </summary>
+    public string? Prompt => WhisperPrompt.Build(RecordingType, Dictionary);
+
+    /// <summary>A short, human summary of the profile's content (for the profile list).</summary>
+    public string Summary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (WhisperModel is not null)
+            {
+                parts.Add("whisper " + Models.Resolve("whisper", WhisperModel).Name);
+            }
+
+            if (LlamaModel is not null)
+            {
+                parts.Add("llama " + Models.Resolve("llama", LlamaModel).Name);
+            }
+
+            parts.Add(Models.Languages.FirstOrDefault(l => l.Code == Language)?.Name ?? Language);
+            parts.Add(WhisperPrompt.Types.FirstOrDefault(t => t.Value == RecordingType)?.Name ?? RecordingType);
+            var speakerCount = Speakers is null
+                ? 0
+                : Speakers.Count(s => string.IsNullOrWhiteSpace(s) is false);
+            if (speakerCount > 0)
+            {
+                parts.Add($"{speakerCount} speaker name{(speakerCount == 1 ? "" : "s")}");
+            }
+
+            if (SpeakerAttribution)
+            {
+                parts.Add("attribution");
+            }
+
+            return string.Join(" - ", parts);
+        }
+    }
+
+    /// <summary>
+    /// The processing settings one recording gets: the file's profile
+    /// (matched by name against <paramref name="profiles"/>), or the
+    /// run-wide values when the file has no profile (or it no longer
+    /// exists). With a profile: its models when set, its speaker
+    /// attribution always, and its whisper hint always - a profile without
+    /// a hint means no hint, the run-wide hint only applies to recordings
+    /// without a profile. The result is final: the values are what the
+    /// run passes to the service for the recording.
+    /// </summary>
+    public static ResolvedProfile Resolve(
+        FileSettings? file, IReadOnlyList<Profile> profiles,
+        ModelInfo runWhisper, string? runPrompt, bool runAttribution)
+    {
+        var profile = file?.Profile is { } name
+            ? profiles.FirstOrDefault(p => p.Name == name)
+            : null;
+        if (profile is null)
+        {
+            return new ResolvedProfile(null, runWhisper, null, runPrompt, runAttribution);
+        }
+
+        return new ResolvedProfile(
+            profile,
+            profile.WhisperModel is { } whisper ? Models.Resolve("whisper", whisper) : runWhisper,
+            profile.LlamaModel is { } llama ? Models.Resolve("llama", llama) : null,
+            profile.Prompt ?? "", // explicit: a profile without a hint means no hint
+            profile.SpeakerAttribution);
+    }
+}
+
+/// <summary>
+/// The resolved processing settings for one recording (see <see
+/// cref="Profile.Resolve"/>): final, ready to pass to the service.
+/// <see cref="LlamaModel"/> of <see langword="null"/> keeps the run's
+/// selection (including the language-based one); <see
+/// cref="InitialPrompt"/> of <see langword="null"/> means no prompt, the
+/// empty string is an explicit "no hint" on a profile (whisper runs
+/// without <c>--prompt</c> either way).
+/// </summary>
+public sealed record ResolvedProfile(
+    Profile? Profile,
+    ModelInfo WhisperModel,
+    ModelInfo? LlamaModel,
+    string? InitialPrompt,
+    bool AttributeSpeakers);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
@@ -74,19 +257,20 @@ public sealed record FileSettings(
 /// (language + VAD + speaker names), so later starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
-/// per-recording settings) and schema 6 (no speaker names) files load with
-/// the defaults filled in.
+/// per-recording settings), schema 6 (no speaker names) and schema 7 (no
+/// profiles) files load with the defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 7;
+    public const int SchemaVersion = 8;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
     private const int LegacySchemaVersion4 = 4;
     private const int LegacySchemaVersion5 = 5;
     private const int LegacySchemaVersion6 = 6;
+    private const int LegacySchemaVersion7 = 7;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -108,7 +292,8 @@ public static class PlaudState
                 || root.TryGetProperty("schema", out var schema) is false
                 || (schema.GetInt32() is not
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
-                        or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6)))
+                        or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
+                        or LegacySchemaVersion7)))
             {
                 return null;
             }
@@ -130,6 +315,7 @@ public static class PlaudState
                 language = "auto"; // a code the catalog does not know must not break the run
             }
 
+            var profiles = ParseProfiles(root, out var profileNames);
             var files = new Dictionary<string, FileSettings>(StringComparer.Ordinal);
             if (root.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.Object)
             {
@@ -137,7 +323,14 @@ public static class PlaudState
                 {
                     if (entry.Value.ValueKind == JsonValueKind.Object)
                     {
-                        files[entry.Name] = ParseFileSettings(entry.Value);
+                        var file = ParseFileSettings(entry.Value);
+                        // a profile that no longer exists must not break the run
+                        if (file.Profile is not null && profileNames.Contains(file.Profile) is false)
+                        {
+                            file = file with { Profile = null };
+                        }
+
+                        files[entry.Name] = file;
                     }
                 }
             }
@@ -155,6 +348,7 @@ public static class PlaudState
                 language ?? "auto")
             {
                 Files = files,
+                Profiles = profiles,
             };
         }
         catch (Exception)
@@ -209,7 +403,110 @@ public static class PlaudState
             GetInt(element, "vad_min_silence_ms", 500),
             GetInt(element, "vad_speech_pad_ms", 200),
             GetDouble(element, "vad_overlap", 0.20),
-            speakers.Count > 0 ? speakers : null);
+            speakers.Count > 0 ? speakers : null,
+            GetString(element, "profile"));
+    }
+
+    /// <summary>
+    /// The saved profiles (skipping entries without a non-blank name and
+    /// duplicate names, keeping the first); <paramref name="profileNames"/>
+    /// gets the surviving names (for validating the per-file references).
+    /// </summary>
+    private static List<Profile> ParseProfiles(JsonElement root, out HashSet<string> profileNames)
+    {
+        profileNames = new HashSet<string>(StringComparer.Ordinal);
+        var profiles = new List<Profile>();
+        if (root.TryGetProperty("profiles", out var element) is false || element.ValueKind != JsonValueKind.Array)
+        {
+            return profiles;
+        }
+
+        foreach (var entry in element.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
+            var name = GetString(entry, "name")?.Trim();
+            if (string.IsNullOrWhiteSpace(name) || profileNames.Contains(name!))
+            {
+                continue; // no name (or a duplicate) - the entry is unusable
+            }
+
+            var language = GetString(entry, "language");
+            if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
+            {
+                language = "auto"; // a code the catalog does not know must not break the run
+            }
+
+            var recordingType = GetString(entry, "recording_type");
+            if (recordingType is not null
+                && WhisperPrompt.Types.Any(t => t.Value == recordingType) is false)
+            {
+                recordingType = "general";
+            }
+
+            // the i-th entry is the i-th speaker: blank entries stay (they
+            // keep the positions), non-strings count as a blank speaker
+            var speakers = new List<string>();
+            if (entry.TryGetProperty("speakers", out var speakersElement) && speakersElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var speaker in speakersElement.EnumerateArray())
+                {
+                    var value = speaker.ValueKind == JsonValueKind.String
+                        ? speaker.GetString()!
+                        : "";
+                    speakers.Add(value.Trim());
+                }
+            }
+
+            profileNames.Add(name);
+            profiles.Add(new Profile(
+                name,
+                GetString(entry, "whisper_model"),
+                GetString(entry, "llama_model"),
+                language ?? "auto",
+                recordingType ?? "general",
+                GetString(entry, "dictionary"),
+                GetBool(entry, "speaker_attribution"),
+                speakers.Count > 0 ? speakers : null));
+        }
+
+        return profiles;
+    }
+
+    /// <summary>One profile entry of <c>plaud.json</c> (the nulls/defaults are omitted).</summary>
+    private static object WriteProfile(Profile profile)
+    {
+        var entry = new Dictionary<string, object>
+        {
+            ["name"] = profile.Name,
+            ["language"] = profile.Language,
+            ["recording_type"] = profile.RecordingType,
+            ["speaker_attribution"] = profile.SpeakerAttribution,
+        };
+        if (profile.WhisperModel is not null)
+        {
+            entry["whisper_model"] = profile.WhisperModel;
+        }
+
+        if (profile.LlamaModel is not null)
+        {
+            entry["llama_model"] = profile.LlamaModel;
+        }
+
+        if (profile.Dictionary is not null)
+        {
+            entry["dictionary"] = profile.Dictionary;
+        }
+
+        if (profile.Speakers is { Count: > 0 } speakers)
+        {
+            entry["speakers"] = speakers.ToList();
+        }
+
+        return entry;
     }
 
     private static string? GetString(JsonElement root, string name) =>
@@ -252,6 +549,7 @@ public static class PlaudState
             ["speaker_attribution"] = settings.SpeakerAttribution,
             ["hf_token"] = settings.HfToken,
             ["language"] = settings.Language,
+            ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
                 f =>
@@ -270,6 +568,11 @@ public static class PlaudState
                     {
                         // the speaker names (keyed by the raw diarization id)
                         file["speakers"] = names.ToDictionary(n => n.Key, n => n.Value);
+                    }
+
+                    if (f.Value.Profile is not null)
+                    {
+                        file["profile"] = f.Value.Profile;
                     }
 
                     return file;

@@ -1,0 +1,78 @@
+<ContentDialog
+    x:Class="Transcribe.App.ProfilesDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Profiles"
+    Width="860"
+    MinHeight="280"
+    CloseButtonText="Cancel"
+    PrimaryButtonText="Save"
+    PrimaryButtonClick="OnPrimaryClick">
+    <Grid ColumnSpacing="16">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="280" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Spacing="8">
+            <TextBlock Text="Profiles" FontWeight="SemiBold" />
+            <ListView x:Name="ProfileList" SelectionChanged="OnProfileSelected" MaxHeight="420">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Spacing="2" AutomationProperties.Name="{Binding Name}">
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="NewButton" Content="New" Click="OnNew" />
+                <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" IsEnabled="False" />
+            </StackPanel>
+            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                       Text="A profile bundles the settings for one kind of recording. On the Output page, each recording can pick a profile; without one, the run-wide settings apply." />
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Grid.Column="1">
+            <StackPanel x:Name="EditPanel" Spacing="10">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Name" FontSize="12" Opacity="0.7" />
+                    <TextBox x:Name="NameBox" Height="32" FontSize="13" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <StackPanel Spacing="2" Width="210">
+                        <TextBlock Text="whisper model" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="WhisperBox" Width="210" />
+                    </StackPanel>
+                    <StackPanel Spacing="2" Width="210">
+                        <TextBlock Text="llama model" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="LlamaBox" Width="210" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="16">
+                    <StackPanel Spacing="2" Width="210">
+                        <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="LanguageBox" Width="210" DisplayMemberPath="Name" />
+                    </StackPanel>
+                    <StackPanel Spacing="2" Width="210">
+                        <TextBlock Text="Recording type (whisper hint)" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="RecordingTypeBox" Width="210" DisplayMemberPath="Name" />
+                    </StackPanel>
+                </StackPanel>
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Dictionary (words whisper should prefer, comma-separated)" FontSize="12" Opacity="0.7" />
+                    <TextBox x:Name="DictionaryBox" Height="32" FontSize="13" />
+                </StackPanel>
+                <ToggleSwitch x:Name="AttributionSwitch"
+                              Header="Speaker attribution (label the transcript lines with the speaker)"
+                              OnContent="On" OffContent="Off" />
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Speaker names (comma-separated, in the order the speakers appear: 1st, 2nd, 3rd, ...)"
+                               FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                    <TextBox x:Name="SpeakersBox" Height="32" FontSize="13" />
+                </StackPanel>
+                <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
+                           TextWrapping="Wrap" Visibility="Collapsed" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</ContentDialog>

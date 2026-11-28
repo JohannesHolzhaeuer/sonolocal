@@ -87,18 +87,31 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
         try
         {
+            // the per-file settings (language, VAD) and the recording's
+            // profile (models, whisper hint, speaker attribution) override
+            // the run-wide values (see Profile.Resolve)
+            var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
             var done = await _recordings.ProcessItemsAsync(
-                context.Items.Select(i => i.Item with
+                context.Items.Select(i =>
                 {
-                    Language = i.Settings.Language,
-                    Vad = i.Settings.VadEnabled
-                        ? new VadSettings(
-                            i.Settings.VadThreshold, i.Settings.VadMinSpeechMs, i.Settings.VadMinSilenceMs,
-                            i.Settings.VadSpeechPadMs, i.Settings.VadOverlap)
-                        : null,
+                    var resolved = Profile.Resolve(
+                        i.Settings, context.Profiles, whisper, runPrompt, context.SpeakerAttribution);
+                    return i.Item with
+                    {
+                        Language = i.Settings.Language,
+                        Vad = i.Settings.VadEnabled
+                            ? new VadSettings(
+                                i.Settings.VadThreshold, i.Settings.VadMinSpeechMs, i.Settings.VadMinSilenceMs,
+                                i.Settings.VadSpeechPadMs, i.Settings.VadOverlap)
+                            : null,
+                        WhisperModel = resolved.WhisperModel,
+                        LlamaModel = resolved.LlamaModel,
+                        InitialPrompt = resolved.InitialPrompt,
+                        AttributeSpeakers = resolved.AttributeSpeakers,
+                    };
                 }).ToList(),
                 whisper, llama,
-                WhisperPrompt.Build(context.RecordingType, context.Dictionary),
+                runPrompt,
                 context.SpeakerAttribution, context.HfToken,
                 system: context.System, backend: context.LlamaBackend);
             StatusText.Text = $"All done — {done} recording(s) processed. "
