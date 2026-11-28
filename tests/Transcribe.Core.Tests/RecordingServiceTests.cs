@@ -56,7 +56,7 @@ public class RecordingServiceTests : IDisposable
 
         /// <summary>What the faked pyannote driver writes as RTTM.</summary>
         public string PyannoteRttm { get; set; } =
-            "SPEAKER_00 rec 1 0.000 2.000 0.0 0.0 <NA> <NA>\nSPEAKER_01 rec 1 2.000 2.000 0.0 0.0 <NA> <NA>\n";
+            "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\nSPEAKER rec 1 2.000 2.000 <NA> <NA> SPEAKER_01 <NA> <NA>\n";
 
         public (int, string) Run(string[] command, IDictionary<string, string>? environment, int timeoutMs)
         {
