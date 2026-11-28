@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.2...v0.14.0) (2026-11-28)
+
+
+### Features
+
+* drag and drop audio files onto the local source page ([#64](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/64)) ([8251ebd](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/8251ebda897938a158db99cafaf27ed3ab2cf6f9))
+* icon header buttons and a usable minimum window size ([#63](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/63)) ([3647c32](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/3647c3221365ec7bfc86457610e3e2c74a4f320b))
+* let the user name the speakers of an attributed recording ([#65](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/65)) ([1b07d60](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/1b07d60784d50fd53e604061da729e2526403fdb))
+
+
+### Bug Fixes
+
+* use the app icon for the unpackaged executable ([#62](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/62)) ([3b836cf](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/3b836cf77724ebaee1ce98a6dfe1dcf1768a93d6))
+
 ## [0.13.2](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.13.1...v0.13.2) (2026-11-28)
 
 
