@@ -385,6 +385,15 @@ public static class Plaud
     public static string TranscriptPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.txt");
 
+    /// <summary>
+    /// Path of the uncorrected transcript copy the optional spelling
+    /// correction works from (<c>transcript.raw.txt</c>). It is what makes
+    /// the step idempotent: a transcript no newer than its raw copy has
+    /// already been corrected (see <c>RecordingService.CorrectTranscriptAsync</c>).
+    /// </summary>
+    public static string RawTranscriptPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.raw.txt");
+
     /// <summary>Path of the llama summary, next to the audio.</summary>
     public static string SummaryPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.md");

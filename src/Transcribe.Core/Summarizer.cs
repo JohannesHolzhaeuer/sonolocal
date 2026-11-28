@@ -171,15 +171,21 @@ public static class Summarizer
     }
 
     /// <summary>
+    /// Extracts the summarization generation from llama-cli's one-shot stdout
+    /// (see <see cref="ExtractAfterMarker"/>).
+    /// </summary>
+    public static string ExtractSummary(string output) => ExtractAfterMarker(output, Marker);
+
+    /// <summary>
     /// Extracts the model's generation from llama-cli's one-shot stdout:
-    /// everything after the last <see cref="Marker"/> line and before the
-    /// trailing <c>[ Prompt: ... | Generation: ... ]</c> timing line. The
+    /// everything after the last <paramref name="marker"/> line and before
+    /// the trailing <c>[ Prompt: ... | Generation: ... ]</c> timing line. The
     /// banner, the echoed prompt and the trailing blank lines are dropped.
     /// For long prompts llama-cli truncates the echoed prompt ("... (truncated)"),
     /// so the marker is missing from the output; then the generation follows the
     /// truncation line instead.
     /// </summary>
-    public static string ExtractSummary(string output)
+    public static string ExtractAfterMarker(string output, string marker)
     {
         var lines = output.Split('\n');
         var end = lines.Length;
@@ -193,10 +199,10 @@ public static class Summarizer
         }
 
         var body = string.Join('\n', lines[..end]);
-        var index = body.LastIndexOf(Marker, StringComparison.Ordinal);
+        var index = body.LastIndexOf(marker, StringComparison.Ordinal);
         if (index >= 0)
         {
-            return body[(index + Marker.Length)..].Trim();
+            return body[(index + marker.Length)..].Trim();
         }
 
         // the echoed prompt was truncated by llama-cli: the generation starts

@@ -110,6 +110,13 @@ public sealed partial class ProcessingPage : WorkbenchPage
                         InitialPrompt = resolved.InitialPrompt,
                         AttributeSpeakers = resolved.AttributeSpeakers,
                         AudioEnhance = resolved.AudioEnhance,
+                        // the profile's correction model, or the effective
+                        // summarization model (profile's, else the run's)
+                        Spelling = resolved.SpellingCorrection
+                            ? new RecordingService.SpellingSettings(
+                                resolved.CorrectModel ?? resolved.LlamaModel ?? llama,
+                                resolved.Profile?.Dictionary ?? context.Dictionary)
+                            : null,
                     };
                 }).ToList(),
                 whisper, llama,

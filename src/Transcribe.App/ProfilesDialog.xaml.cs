@@ -7,10 +7,11 @@ namespace Transcribe.App;
 /// <summary>
 /// The profile management: named settings bundles (whisper/llama model,
 /// language, recording type, dictionary, speaker attribution, speaker
-/// names in diarization order, and the tri-state audio enhancement).
-/// Saving persists the list to <c>plaud.json</c> and raises
-/// <see cref="ProfilesSaved"/> with the new list. The in-memory list is
-/// the single source of truth while the dialog is open.
+/// names in diarization order, the tri-state audio enhancement, and the
+/// optional spelling correction with its model). Saving persists the list
+/// to <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the
+/// new list. The in-memory list is the single source of truth while the
+/// dialog is open.
 /// </summary>
 public sealed partial class ProfilesDialog : ContentDialog
 {
@@ -51,6 +52,16 @@ public sealed partial class ProfilesDialog : ContentDialog
             LlamaBox.Items.Add(new Choice(model.File, model.Name));
         }
 
+        // the correction model box mirrors the llama box; "(the summarization
+        // model)" = whatever model summarizes the recording
+        CorrectBox.Items.Add(new Choice(null, "(the summarization model)"));
+        foreach (var model in Models.LlamaModels)
+        {
+            CorrectBox.Items.Add(new Choice(model.File, model.Name));
+        }
+
+        CorrectBox.SelectedItem = CorrectBox.Items[0];
+
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
 
@@ -76,26 +87,41 @@ public sealed partial class ProfilesDialog : ContentDialog
 
     private void OnProfileSelected(object sender, SelectionChangedEventArgs e)
     {
-        _selected = ProfileList.SelectedItem as Profile;
-        DeleteButton.IsEnabled = _selected is not null;
-        if (_selected is null)
+        var selected = ProfileList.SelectedItem as Profile;
+        DeleteButton.IsEnabled = selected is not null;
+        if (selected is null)
         {
             return;
         }
 
+        _selected = selected;
+        SeedPanel(selected);
+    }
+
+    /// <summary>Fills the edit panel with <paramref name="profile"/>'s values.</summary>
+    private void SeedPanel(Profile profile)
+    {
         ErrorText.Visibility = Visibility.Collapsed;
-        NameBox.Text = _selected.Name;
-        Select(WhisperBox, _selected.WhisperModel);
-        Select(LlamaBox, _selected.LlamaModel);
-        LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == _selected.Language)
+        NameBox.Text = profile.Name;
+        Select(WhisperBox, profile.WhisperModel);
+        Select(LlamaBox, profile.LlamaModel);
+        LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == profile.Language)
             ?? Models.Languages[0];
-        RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == _selected.RecordingType)
+        RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == profile.RecordingType)
             ?? WhisperPrompt.Types[0];
-        DictionaryBox.Text = _selected.Dictionary ?? "";
-        AttributionSwitch.IsOn = _selected.SpeakerAttribution;
-        SpeakersBox.Text = _selected.Speakers is null ? "" : string.Join(", ", _selected.Speakers);
+        DictionaryBox.Text = profile.Dictionary ?? "";
+        AttributionSwitch.IsOn = profile.SpeakerAttribution;
+        SpeakersBox.Text = profile.Speakers is null ? "" : string.Join(", ", profile.Speakers);
         EnhanceBox.SelectedItem = EnhanceBox.Items
-            .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == _selected.AudioEnhance);
+            .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == profile.AudioEnhance);
+        SpellingSwitch.IsOn = profile.SpellingCorrection;
+        Select(CorrectBox, profile.CorrectModel);
+        CorrectBox.IsEnabled = profile.SpellingCorrection;
+    }
+
+    private void OnSpellingToggled(object sender, RoutedEventArgs e)
+    {
+        CorrectBox.IsEnabled = SpellingSwitch.IsOn;
     }
 
     private static void Select(ComboBox box, string? file)
@@ -118,8 +144,11 @@ public sealed partial class ProfilesDialog : ContentDialog
         _selected = new Profile(name);
         _profiles.Add(_selected);
         RefreshList();
-        ProfileList.SelectedItem = _selected;
-        OnProfileSelected(sender, null!);
+        // re-applying the item source resets the ListView's selection (the
+        // programmatic select does not stick), so the panel is seeded from
+        // _selected - the source of truth - instead of the list's selection
+        ProfileList.SelectedIndex = _profiles.Count - 1;
+        SeedPanel(_selected);
     }
 
     private void OnDelete(object sender, RoutedEventArgs e)
@@ -176,7 +205,9 @@ public sealed partial class ProfilesDialog : ContentDialog
             dictionary.Length == 0 ? null : dictionary,
             AttributionSwitch.IsOn,
             speakers,
-            (EnhanceBox.SelectedItem as EnhanceChoice)?.Value);
+            (EnhanceBox.SelectedItem as EnhanceChoice)?.Value,
+            SpellingSwitch.IsOn ? (CorrectBox.SelectedItem as Choice)?.File : null,
+            SpellingSwitch.IsOn);
 
         var index = _profiles.IndexOf(_selected);
         _profiles[index] = profile;

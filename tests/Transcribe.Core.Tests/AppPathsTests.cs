@@ -53,7 +53,8 @@ public class PlaudStateTests
             [
                 new Profile(
                     "German doctors", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor",
-                    "osteochondroma", true, ["Mutter", "Dr. Weber"], true),
+                    "osteochondroma", true, ["Mutter", "Dr. Weber"], true,
+                    CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf", SpellingCorrection: true),
             ],
         }, dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
@@ -80,6 +81,8 @@ public class PlaudStateTests
         Assert.True(profile.SpeakerAttribution);
         Assert.Equal(["Mutter", "Dr. Weber"], profile.Speakers);
         Assert.True(profile.AudioEnhance);
+        Assert.True(profile.SpellingCorrection);
+        Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", profile.CorrectModel);
         Assert.Equal(9, PlaudState.SchemaVersion);
     }
 
@@ -308,7 +311,7 @@ public class PlaudStateTests
                 {"name": "  ", "whisper_model": "ggml-base.bin"},
                 {"name": "Doctor", "whisper_model": "ggml-small.bin", "audio_enhance": false},
                 {"name": "Doctor"},
-                {"name": "Meeting", "language": "xx", "recording_type": "nonsense", "speakers": ["a", 42, "  ", "b"], "dictionary": "word", "speaker_attribution": true, "audio_enhance": "yes"},
+                {"name": "Meeting", "language": "xx", "recording_type": "nonsense", "speakers": ["a", 42, "  ", "b"], "dictionary": "word", "speaker_attribution": true, "audio_enhance": "yes", "correct_model": 42, "spelling_correction": "yes"},
                 "notanobject"
              ],
              "files": {
@@ -333,6 +336,11 @@ public class PlaudStateTests
         Assert.True(meeting.SpeakerAttribution);
         Assert.False(doctor.AudioEnhance); // an explicit false is kept
         Assert.Null(meeting.AudioEnhance); // a non-boolean is ignored (follow the run)
+        Assert.Null(meeting.CorrectModel); // a non-string is ignored (summarization model)
+        Assert.False(meeting.SpellingCorrection); // a non-boolean is ignored (off)
+        // the pre-correction state has no keys at all: off + summarization model
+        Assert.False(doctor.SpellingCorrection);
+        Assert.Null(doctor.CorrectModel);
         Assert.Equal("Doctor", loaded.Files["withprofile"].Profile);
         Assert.Null(loaded.Files["dangling"].Profile); // the profile no longer exists
         Assert.Null(loaded.Files["noname"].Profile);
@@ -364,6 +372,33 @@ public class PlaudStateTests
         Assert.False(entry.TryGetProperty("speakers", out _));
         // the tri-state audio enhancement: null (follow the run) is omitted
         Assert.False(entry.TryGetProperty("audio_enhance", out _));
+        // the off spelling correction (with its default model) is omitted
+        Assert.False(entry.TryGetProperty("spelling_correction", out _));
+        Assert.False(entry.TryGetProperty("correct_model", out _));
+    }
+
+    [Fact]
+    public void Save_ProfilesWriteTheSpellingCorrectionWhenSet()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles =
+            [
+                new Profile("WithModel", SpellingCorrection: true,
+                    CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf"),
+                new Profile("DefaultModel", SpellingCorrection: true),
+            ],
+        }, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+        var entries = document.RootElement.GetProperty("profiles");
+        Assert.True(entries[0].GetProperty("spelling_correction").GetBoolean());
+        Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+            entries[0].GetProperty("correct_model").GetString());
+        // on, but the summarization model: no correct_model key
+        Assert.True(entries[1].GetProperty("spelling_correction").GetBoolean());
+        Assert.False(entries[1].TryGetProperty("correct_model", out _));
     }
 
     [Fact]
@@ -445,6 +480,11 @@ public class PlaudStateTests
         var untouched = new Profile("p", AudioEnhance: false);
         Assert.Contains("original audio", untouched.Summary);
 
+        Assert.Contains("spelling correction", new Profile("p", SpellingCorrection: true).Summary);
+        var withModel = new Profile(
+            "p", SpellingCorrection: true, CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
+        Assert.Contains("spelling correction (Llama 3.2 1B)", withModel.Summary);
+
         var minimal = new Profile("Minimal");
         Assert.DoesNotContain("whisper", minimal.Summary);
         Assert.DoesNotContain("llama", minimal.Summary);
@@ -473,6 +513,9 @@ public class PlaudStateTests
         Assert.Equal("run prompt", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance);
+        // the run has no spelling correction of its own
+        Assert.False(resolved.SpellingCorrection);
+        Assert.Null(resolved.CorrectModel);
         // no file at all is the same
         Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", true, false).Profile);
     }
@@ -491,6 +534,8 @@ public class PlaudStateTests
         Assert.Contains("word", resolved.InitialPrompt);
         Assert.True(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance); // the profile does not set one: the run's value
+        Assert.False(resolved.SpellingCorrection); // the profile does not set one
+        Assert.Null(resolved.CorrectModel);
     }
 
     [Fact]
@@ -530,6 +575,38 @@ public class PlaudStateTests
         var profile = new Profile("p", AudioEnhance: profileEnhance);
         var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, runEnhance);
         Assert.Equal(expected, resolved.AudioEnhance);
+    }
+
+    [Fact]
+    public void Profile_ResolveAppliesTheSpellingCorrection()
+    {
+        var withModel = new Profile("p", SpellingCorrection: true,
+            CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [withModel], RunWhisper, null, false, false);
+        Assert.True(resolved.SpellingCorrection);
+        Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", resolved.CorrectModel!.File);
+
+        // on, but no model of its own: the UI falls back to the summarization model
+        var defaultModel = new Profile("p", SpellingCorrection: true);
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [defaultModel], RunWhisper, null, false, false);
+        Assert.True(resolved.SpellingCorrection);
+        Assert.Null(resolved.CorrectModel);
+
+        // off: the model is irrelevant
+        var off = new Profile("p", SpellingCorrection: false,
+            CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], RunWhisper, null, false, false);
+        Assert.False(resolved.SpellingCorrection);
+        Assert.Null(resolved.CorrectModel);
+    }
+
+    [Fact]
+    public void Profile_ResolveSpellingCorrectionWithAModelNotInTheCatalogFallsBackToLocal()
+    {
+        var profile = new Profile("p", SpellingCorrection: true, CorrectModel: "custom-llama.gguf");
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, false);
+        Assert.Equal("custom-llama.gguf", resolved.CorrectModel!.File);
+        Assert.Equal("local", resolved.CorrectModel.Repo);
     }
 
     [Fact]
