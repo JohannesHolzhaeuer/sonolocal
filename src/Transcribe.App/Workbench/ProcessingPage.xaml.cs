@@ -95,7 +95,8 @@ public sealed partial class ProcessingPage : WorkbenchPage
                 context.Items.Select(i =>
                 {
                     var resolved = Profile.Resolve(
-                        i.Settings, context.Profiles, whisper, runPrompt, context.SpeakerAttribution);
+                        i.Settings, context.Profiles, whisper, runPrompt,
+                        context.SpeakerAttribution, context.AudioEnhance);
                     return i.Item with
                     {
                         Language = i.Settings.Language,
@@ -108,6 +109,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
                         LlamaModel = resolved.LlamaModel,
                         InitialPrompt = resolved.InitialPrompt,
                         AttributeSpeakers = resolved.AttributeSpeakers,
+                        AudioEnhance = resolved.AudioEnhance,
                     };
                 }).ToList(),
                 whisper, llama,

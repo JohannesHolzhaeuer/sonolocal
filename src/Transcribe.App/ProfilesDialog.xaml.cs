@@ -7,14 +7,20 @@ namespace Transcribe.App;
 /// <summary>
 /// The profile management: named settings bundles (whisper/llama model,
 /// language, recording type, dictionary, speaker attribution, speaker
-/// names in diarization order). Saving persists the list to
-/// <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the new
-/// list. The in-memory list is the single source of truth while the
-/// dialog is open.
+/// names in diarization order, and the tri-state audio enhancement).
+/// Saving persists the list to <c>plaud.json</c> and raises
+/// <see cref="ProfilesSaved"/> with the new list. The in-memory list is
+/// the single source of truth while the dialog is open.
 /// </summary>
 public sealed partial class ProfilesDialog : ContentDialog
 {
     private sealed record Choice(string? File, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    /// <summary>One option of the tri-state audio-enhance box (null = follow the run).</summary>
+    private sealed record EnhanceChoice(bool? Value, string Name)
     {
         public override string ToString() => Name;
     }
@@ -47,6 +53,12 @@ public sealed partial class ProfilesDialog : ContentDialog
 
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
+
+        // the tri-state: null = follow the workbench's setting for the run
+        EnhanceBox.Items.Add(new EnhanceChoice(null, "Follow the default"));
+        EnhanceBox.Items.Add(new EnhanceChoice(true, "On (improve the audio)"));
+        EnhanceBox.Items.Add(new EnhanceChoice(false, "Off (original audio)"));
+        EnhanceBox.SelectedItem = EnhanceBox.Items[0];
 
         RefreshList();
         if (_profiles.Count > 0)
@@ -82,6 +94,8 @@ public sealed partial class ProfilesDialog : ContentDialog
         DictionaryBox.Text = _selected.Dictionary ?? "";
         AttributionSwitch.IsOn = _selected.SpeakerAttribution;
         SpeakersBox.Text = _selected.Speakers is null ? "" : string.Join(", ", _selected.Speakers);
+        EnhanceBox.SelectedItem = EnhanceBox.Items
+            .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == _selected.AudioEnhance);
     }
 
     private static void Select(ComboBox box, string? file)
@@ -161,7 +175,8 @@ public sealed partial class ProfilesDialog : ContentDialog
             (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general",
             dictionary.Length == 0 ? null : dictionary,
             AttributionSwitch.IsOn,
-            speakers);
+            speakers,
+            (EnhanceBox.SelectedItem as EnhanceChoice)?.Value);
 
         var index = _profiles.IndexOf(_selected);
         _profiles[index] = profile;

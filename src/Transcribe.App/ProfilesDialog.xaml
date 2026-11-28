@@ -70,6 +70,10 @@
                                FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
                     <TextBox x:Name="SpeakersBox" Height="32" FontSize="13" />
                 </StackPanel>
+                <StackPanel Spacing="2" Width="260">
+                    <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="EnhanceBox" Width="260" />
+                </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>

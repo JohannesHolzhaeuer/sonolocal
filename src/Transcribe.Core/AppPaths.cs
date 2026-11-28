@@ -40,7 +40,8 @@ public sealed record PlaudSettings(
     string? WhisperDictionary = null,
     bool SpeakerAttribution = false,
     string? HfToken = null,
-    string Language = "auto")
+    string Language = "auto",
+    bool AudioEnhance = false)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -111,11 +112,12 @@ public sealed record FileSettings
 /// (saved in <c>plaud.json</c> under <c>profiles</c>): the whisper/llama
 /// models (<see langword="null"/> = the workbench's choice for the run), the
 /// recording's language, the whisper hint (recording type + dictionary), the
-/// speaker attribution, and the speaker names in diarization order (the
-/// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none named).
-/// A recording whose <see cref="FileSettings.Profile"/> matches <see
-/// cref="Name"/> is processed with this profile's settings instead of the
-/// run-wide ones (<see cref="Resolve"/>).
+/// speaker attribution, the speaker names in diarization order (the
+/// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none
+/// named), and the audio enhancement (<see langword="null"/> = follow the
+/// run-wide setting). A recording whose <see cref="FileSettings.Profile"/>
+/// matches <see cref="Name"/> is processed with this profile's settings
+/// instead of the run-wide ones (<see cref="Resolve"/>).
 /// </summary>
 public sealed record Profile(
     string Name,
@@ -125,7 +127,8 @@ public sealed record Profile(
     string RecordingType = "general",
     string? Dictionary = null,
     bool SpeakerAttribution = false,
-    IReadOnlyList<string>? Speakers = null)
+    IReadOnlyList<string>? Speakers = null,
+    bool? AudioEnhance = null)
 {
     /// <summary>
     /// The profile's speaker names keyed by the raw diarization id
@@ -197,6 +200,11 @@ public sealed record Profile(
                 parts.Add("attribution");
             }
 
+            if (AudioEnhance is not null)
+            {
+                parts.Add(AudioEnhance.Value ? "audio enhanced" : "original audio");
+            }
+
             return string.Join(" - ", parts);
         }
     }
@@ -206,21 +214,23 @@ public sealed record Profile(
     /// (matched by name against <paramref name="profiles"/>), or the
     /// run-wide values when the file has no profile (or it no longer
     /// exists). With a profile: its models when set, its speaker
-    /// attribution always, and its whisper hint always - a profile without
-    /// a hint means no hint, the run-wide hint only applies to recordings
-    /// without a profile. The result is final: the values are what the
-    /// run passes to the service for the recording.
+    /// attribution always, its whisper hint always (a profile without a
+    /// hint means no hint; the run-wide hint only applies to recordings
+    /// without a profile), and its audio enhancement when it is not
+    /// <see langword="null"/> (else the run-wide one). The result is
+    /// final: the values are what the run passes to the service for the
+    /// recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
-        ModelInfo runWhisper, string? runPrompt, bool runAttribution)
+        ModelInfo runWhisper, string? runPrompt, bool runAttribution, bool runEnhance)
     {
         var profile = file?.Profile is { } name
             ? profiles.FirstOrDefault(p => p.Name == name)
             : null;
         if (profile is null)
         {
-            return new ResolvedProfile(null, runWhisper, null, runPrompt, runAttribution);
+            return new ResolvedProfile(null, runWhisper, null, runPrompt, runAttribution, runEnhance);
         }
 
         return new ResolvedProfile(
@@ -228,7 +238,8 @@ public sealed record Profile(
             profile.WhisperModel is { } whisper ? Models.Resolve("whisper", whisper) : runWhisper,
             profile.LlamaModel is { } llama ? Models.Resolve("llama", llama) : null,
             profile.Prompt ?? "", // explicit: a profile without a hint means no hint
-            profile.SpeakerAttribution);
+            profile.SpeakerAttribution,
+            profile.AudioEnhance ?? runEnhance);
     }
 }
 
@@ -246,7 +257,8 @@ public sealed record ResolvedProfile(
     ModelInfo WhisperModel,
     ModelInfo? LlamaModel,
     string? InitialPrompt,
-    bool AttributeSpeakers);
+    bool AttributeSpeakers,
+    bool AudioEnhance);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
@@ -257,13 +269,14 @@ public sealed record ResolvedProfile(
 /// (language + VAD + speaker names), so later starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
-/// per-recording settings), schema 6 (no speaker names) and schema 7 (no
-/// profiles) files load with the defaults filled in.
+/// per-recording settings), schema 6 (no speaker names), schema 7 (no
+/// profiles) and schema 8 (no audio enhancement) files load with the
+/// defaults filled in.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 8;
+    public const int SchemaVersion = 9;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -271,6 +284,7 @@ public static class PlaudState
     private const int LegacySchemaVersion5 = 5;
     private const int LegacySchemaVersion6 = 6;
     private const int LegacySchemaVersion7 = 7;
+    private const int LegacySchemaVersion8 = 8;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -293,7 +307,7 @@ public static class PlaudState
                 || (schema.GetInt32() is not
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
-                        or LegacySchemaVersion7)))
+                        or LegacySchemaVersion7 or LegacySchemaVersion8)))
             {
                 return null;
             }
@@ -345,7 +359,8 @@ public static class PlaudState
                 GetString(root, "whisper_dictionary"),
                 GetBool(root, "speaker_attribution"),
                 GetString(root, "hf_token"),
-                language ?? "auto")
+                language ?? "auto",
+                GetBool(root, "audio_enhance"))
             {
                 Files = files,
                 Profiles = profiles,
@@ -470,7 +485,8 @@ public static class PlaudState
                 recordingType ?? "general",
                 GetString(entry, "dictionary"),
                 GetBool(entry, "speaker_attribution"),
-                speakers.Count > 0 ? speakers : null));
+                speakers.Count > 0 ? speakers : null,
+                GetBoolOrNull(entry, "audio_enhance")));
         }
 
         return profiles;
@@ -506,6 +522,12 @@ public static class PlaudState
             entry["speakers"] = speakers.ToList();
         }
 
+        // the 3-state: null (follow the run-wide setting) is omitted
+        if (profile.AudioEnhance is { } enhance)
+        {
+            entry["audio_enhance"] = enhance;
+        }
+
         return entry;
     }
 
@@ -518,6 +540,12 @@ public static class PlaudState
         root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? value.GetBoolean()
             : fallback;
+
+    /// <summary>A tri-state boolean: <see langword="null"/> when the key is missing (or not a boolean).</summary>
+    private static bool? GetBoolOrNull(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : null;
 
     private static double GetDouble(JsonElement root, string name, double fallback) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
@@ -549,6 +577,7 @@ public static class PlaudState
             ["speaker_attribution"] = settings.SpeakerAttribution,
             ["hf_token"] = settings.HfToken,
             ["language"] = settings.Language,
+            ["audio_enhance"] = settings.AudioEnhance,
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,

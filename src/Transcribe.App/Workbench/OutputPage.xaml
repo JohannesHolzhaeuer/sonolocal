@@ -44,6 +44,17 @@
         </StackPanel>
         <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="10">
+                <TextBlock Text="Audio preprocessing (optional)" FontWeight="SemiBold" />
+                <ToggleSwitch x:Name="AudioSwitch"
+                              Header="Improve the audio before transcribing (high-pass filter + loudness normalization, with ffmpeg)"
+                              OnContent="On" OffContent="Off"
+                              Toggled="OnAudioToggled" />
+                <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                           Text="The enhanced copy is written next to the audio (&lt;name&gt;.enhanced.flac) and is what whisper and the speaker attribution then use. A profile can override this per recording." />
+            </StackPanel>
+        </Border>
+        <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="10">
                 <TextBlock Text="Speaker attribution (optional)" FontWeight="SemiBold" />
                 <ToggleSwitch x:Name="SpeakerSwitch"
                               Header="Label the transcript lines with the speaker (Speaker 1: ...)"

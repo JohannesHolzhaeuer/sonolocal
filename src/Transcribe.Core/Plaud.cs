@@ -347,6 +347,16 @@ public static class Plaud
         Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.wav");
 
     /// <summary>
+    /// Path of the enhanced (improved) copy of the recording's audio, written
+    /// by the optional preprocessing step (see <c>Ffmpeg.Enhance</c>).
+    /// <see cref="FindAudio"/> never matches it (it only looks for
+    /// <c>&lt;id&gt;&lt;ext&gt;</c>), so the original stays the recording's
+    /// audio and the enhanced file is purely an intermediate.
+    /// </summary>
+    public static string EnhancedAudioPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.enhanced.flac");
+
+    /// <summary>
     /// The recording's audio file, whatever its source: device pulls deliver
     /// <c>&lt;id&gt;.wav</c>, imports <c>&lt;id&gt;.flac</c>, the cloud delivers
     /// the format Plaud stored (usually <c>.flac</c>). <see langword="null"/>
