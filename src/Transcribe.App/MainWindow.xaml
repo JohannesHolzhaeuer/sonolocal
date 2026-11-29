@@ -51,20 +51,30 @@
 
         <!-- the settings pages (profiles, environment) shown over the current
              page instead of a modal dialog: declared after the page card so
-             it renders above it, same card look, the page below stays alive
-             (a workbench's file rows, a run in progress) -->
+             it renders above it, the page below stays alive (a workbench's
+             file rows, a run in progress). The card's brush is translucent
+             (it is meant to sit on the window background), so the outer
+             border is an OPAQUE window-background mask: the card renders
+             exactly like the page card and nothing below shows through.
+             SolidBackgroundFillColorBaseBrush is the WinUI 3 window
+             background (the UWP-era SolidFillColorDefaultBrush does not
+             exist in WinUI 3; a missing ThemeResource fail-fasts the app
+             on XAML load) -->
         <Border
             x:Name="SettingsCard"
             Grid.Row="1"
-            Padding="24"
-            CornerRadius="8"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
             Visibility="Collapsed">
-            <ScrollViewer
-                VerticalScrollBarVisibility="Auto"
-                HorizontalScrollBarVisibility="Disabled">
-                <ContentControl x:Name="SettingsHost" />
-            </ScrollViewer>
+            <Border
+                Padding="24"
+                CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                <ScrollViewer
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <ContentControl x:Name="SettingsHost" />
+                </ScrollViewer>
+            </Border>
         </Border>
 
         <StackPanel

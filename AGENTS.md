@@ -221,7 +221,12 @@ Test-suite conventions (keep them when adding tests):
   Any CPU. Build the solution without `-p:Platform`.
 * WinUI 3 XAML gotchas: `Window` has no Width/Height/MinWidth/MinHeight; a
   XAML root must match its code-behind base class (wizard pages derive from
-  `WizardPage`, so the XAML root is `<wz:WizardPage>`).
+  `WizardPage`, so the XAML root is `<wz:WizardPage>`). A `{ThemeResource}`
+  that does not exist in WinUI 3 fail-fasts the app at XAML load with
+  0xC0000409 and NO stderr (build succeeds; the app dies within a second of
+  start) — verify brush names against the WinUI 3 token list, not UWP (e.g.
+  the opaque window background is `SolidBackgroundFillColorBaseBrush`;
+  `SolidFillColorDefaultBrush` is UWP-only).
 * The main window is created from `AppInstance.Activated` (packaged, single
   instance) **and** from `OnLaunched` (unpackaged dev runs never fire the
   activation event); `App.CreateWindow`'s null guard keeps both paths from
