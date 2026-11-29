@@ -5,13 +5,13 @@
     xmlns:sp="using:Transcribe.App.Settings">
     <!-- the page lives in the window's page host (which scrolls), so the
          content only needs the window's width: 280 DIU list column + the
-         edit column, which the host caps at 720 DIU like the other pages.
-         The VAD parameter boxes and the correction model stay hidden while
-         their switches are off, so the panel stays short. -->
-    <!-- the panel is tall (all switches on) and scrolls in the page host's
-         ScrollViewer; the "Save" action is the nav bar's action button,
-         pinned at the window's bottom, so it is always reachable -->
-    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+         edit column, which takes the rest. The VAD parameter boxes and the
+         correction model stay hidden while their switches are off, so the
+         panel stays short. The panel is tall (all switches on) and scrolls
+         in the page host's ScrollViewer; the "Save" action is the nav bar's
+         action button, pinned at the window's bottom, so it is always
+         reachable -->
+    <StackPanel Spacing="16">
         <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" />
         <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
                    Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
@@ -48,11 +48,11 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
                         <TextBlock Text="whisper model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="WhisperBox" />
+                        <ComboBox x:Name="WhisperBox" HorizontalAlignment="Stretch" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="2">
                         <TextBlock Text="llama model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LlamaBox" />
+                        <ComboBox x:Name="LlamaBox" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Grid>
                 <Grid ColumnSpacing="16">
@@ -62,11 +62,11 @@
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
                         <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" />
+                        <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="2">
                         <TextBlock Text="Recording type (whisper hint)" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" />
+                        <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Grid>
                 <StackPanel Spacing="2">
@@ -157,7 +157,7 @@
                         <!-- hidden while the switch is off (OnSpellingToggled) -->
                         <StackPanel x:Name="CorrectModelPanel" Spacing="2">
                             <TextBlock Text="Correction model" FontSize="12" Opacity="0.7" />
-                            <ComboBox x:Name="CorrectBox" IsEnabled="False" />
+                            <ComboBox x:Name="CorrectBox" IsEnabled="False" HorizontalAlignment="Stretch" />
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="8">
@@ -169,7 +169,7 @@
                         </StackPanel>
                         <StackPanel Spacing="2">
                             <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
-                            <ComboBox x:Name="EnhanceBox" />
+                            <ComboBox x:Name="EnhanceBox" HorizontalAlignment="Stretch" />
                         </StackPanel>
                     </StackPanel>
                 </Grid>

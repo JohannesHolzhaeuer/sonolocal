@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wb="using:Transcribe.App.Workbench">
-    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+    <StackPanel Spacing="16">
         <TextBlock Text="Source" FontSize="24" FontWeight="SemiBold" />
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                    Text="Where do the recordings for this run come from?" />

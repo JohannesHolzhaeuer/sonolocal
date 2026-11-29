@@ -41,11 +41,16 @@
             <!-- The pages are fixed-size stacks; on a small screen (or at the
                  minimum window size) the taller ones (Output with the speaker
                  attribution panel) do not all fit. The ScrollViewer keeps every
-                 element reachable instead of clipping the bottom of the page. -->
+                 element reachable instead of clipping the bottom of the page.
+                 Horizontal scrolling stays disabled: the pages wrap instead of
+                 overflowing. The full-width stretching happens one level down
+                 (the PageHost's HorizontalContentAlignment, see below). -->
             <ScrollViewer
                 VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled">
-                <ContentControl x:Name="PageHost" />
+                <!-- HorizontalContentAlignment must be Stretch: a ContentControl's
+                     default (Left) would left-pin the page at its desired width -->
+                <ContentControl x:Name="PageHost" HorizontalContentAlignment="Stretch" />
             </ScrollViewer>
         </Border>
 
@@ -72,7 +77,8 @@
                 <ScrollViewer
                     VerticalScrollBarVisibility="Auto"
                     HorizontalScrollBarVisibility="Disabled">
-                    <ContentControl x:Name="SettingsHost" />
+                    <!-- same HorizontalContentAlignment fix as the PageHost -->
+                    <ContentControl x:Name="SettingsHost" HorizontalContentAlignment="Stretch" />
                 </ScrollViewer>
             </Border>
         </Border>
