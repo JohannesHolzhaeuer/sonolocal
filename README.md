@@ -138,7 +138,12 @@ the start skips the wizard and opens the recordings workbench directly. The
 workbench is a short wizard-like flow — source, file list, run:
 
 1. **Source** — where do the recordings of this run come from: the Plaud
-   Note device, the Plaud cloud, or audio files on this machine.
+   Note device, the Plaud cloud, or audio files on this machine. With
+   "Remember this source, skip this step on the next start" ticked, the
+   choice is remembered (in `plaud.json`): the next start — and "Start
+   again" after a run — opens the remembered source's file list directly,
+   and the source page is reached with the back button (where the tick can
+   be removed again).
 2. **The file list** — for the *device*: the connection (BLE or USB) and
    the recordings on the device (over BLE only *unsynced* ones are
    reported; USB shows the complete list), pulled with the `plaude` CLI.

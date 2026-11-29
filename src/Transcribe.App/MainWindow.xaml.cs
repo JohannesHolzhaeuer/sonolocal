@@ -179,10 +179,28 @@ public sealed partial class MainWindow : Window
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";
         _workbenchContext.Mount = settings?.Mount;
         _workbenchContext.RecordingsDir = settings?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
+        // the remembered input source: the start skips the source page and
+        // opens the file list of the remembered source directly
+        _workbenchContext.Source = settings?.Source ?? "device";
+        _workbenchContext.RememberSource = settings?.Source is not null;
         _recordings.RecordingsDir = _workbenchContext.RecordingsDir;
 
-        await EnterWorkbench(0);
+        await EnterWorkbench(WorkbenchEntryPage());
     }
+
+    /// <summary>
+    /// The page a new run starts on: the remembered source's file list when a
+    /// source is remembered (the source page is skipped), the source page
+    /// otherwise.
+    /// </summary>
+    private int WorkbenchEntryPage() => _workbenchContext.RememberSource
+        ? _workbenchContext.Source switch
+        {
+            "cloud" => 2,
+            "local" => 3,
+            _ => 1,
+        }
+        : 0;
 
     private async Task EnterWorkbench(int index)
     {
@@ -262,7 +280,8 @@ public sealed partial class MainWindow : Window
     {
         _workbenchContext.Items.Clear();
         ((ProcessingPage)_workbenchPages[4]).Reset();
-        _ = EnterWorkbench(0);
+        // like the start: a remembered source skips the source page
+        _ = EnterWorkbench(WorkbenchEntryPage());
     }
 
     // -- navigation bar -----------------------------------------------------------
@@ -316,6 +335,9 @@ public sealed partial class MainWindow : Window
         switch (_workbenchIndex)
         {
             case 0:
+                // the source page's commit: remembers (or forgets) the choice
+                // for the next start
+                _workbenchCurrent?.CommitSelection(_workbenchContext);
                 _ = EnterWorkbench(_workbenchContext.Source switch
                 {
                     "cloud" => 2,

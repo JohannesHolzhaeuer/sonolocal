@@ -28,7 +28,9 @@ public static class AppPaths
 /// labels, <see cref="HfToken"/> is the Hugging Face token they need
 /// (<see langword="null"/> = not set); <see cref="Language"/> is the recording's
 /// language (whisper's <c>-l</c> code, <c>auto</c> = auto-detect) - it is also
-/// what the model recommendation considers.
+/// what the model recommendation considers; <see cref="Source"/> is the
+/// remembered input source the workbench skips to on the start (<see
+/// langword="null"/> = ask on the source page).
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -41,7 +43,8 @@ public sealed record PlaudSettings(
     bool SpeakerAttribution = false,
     string? HfToken = null,
     string Language = "auto",
-    bool AudioEnhance = false)
+    bool AudioEnhance = false,
+    string? Source = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -258,20 +261,22 @@ public sealed record ResolvedProfile(
 /// where Plaud Note recordings are saved, how they are pulled (backend + USB
 /// mount point), which models the workbench should use, the optional whisper
 /// initial-prompt settings, the optional speaker attribution (Hugging Face
-/// token), the default recording language, and the per-recording settings
-/// (the applied profile + the speaker names), so later starts do not ask
-/// again.
+/// token), the default recording language, the remembered input source (the
+/// workbench's source step is skipped on the start when one is remembered),
+/// and the per-recording settings (the applied profile + the speaker names),
+/// so later starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
-/// profiles) and schema 8 (no audio enhancement) files load with the
-/// defaults filled in. Older files may still carry per-file language / VAD
-/// settings that predate their move into the profile; those are ignored.
+/// profiles), schema 8 (no audio enhancement) and schema 9 (no remembered
+/// input source) files load with the defaults filled in. Older files may
+/// still carry per-file language / VAD settings that predate their move into
+/// the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 9;
+    public const int SchemaVersion = 10;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -280,6 +285,7 @@ public static class PlaudState
     private const int LegacySchemaVersion6 = 6;
     private const int LegacySchemaVersion7 = 7;
     private const int LegacySchemaVersion8 = 8;
+    private const int LegacySchemaVersion9 = 9;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -302,7 +308,7 @@ public static class PlaudState
                 || (schema.GetInt32() is not
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
-                        or LegacySchemaVersion7 or LegacySchemaVersion8)))
+                        or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9)))
             {
                 return null;
             }
@@ -322,6 +328,12 @@ public static class PlaudState
             if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
             {
                 language = "auto"; // a code the catalog does not know must not break the run
+            }
+
+            var source = GetString(root, "source");
+            if (source is not null && source is not ("device" or "cloud" or "local"))
+            {
+                source = null; // an unknown source must not skip to a page that does not exist
             }
 
             var profiles = ParseProfiles(root, out var profileNames);
@@ -355,7 +367,8 @@ public static class PlaudState
                 GetBool(root, "speaker_attribution"),
                 GetString(root, "hf_token"),
                 language ?? "auto",
-                GetBool(root, "audio_enhance"))
+                GetBool(root, "audio_enhance"),
+                source)
             {
                 Files = files,
                 Profiles = profiles,
@@ -611,6 +624,7 @@ public static class PlaudState
             ["hf_token"] = settings.HfToken,
             ["language"] = settings.Language,
             ["audio_enhance"] = settings.AudioEnhance,
+            ["source"] = settings.Source,
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
@@ -648,5 +662,17 @@ public static class PlaudState
         var current = Load(baseDir) ?? new PlaudSettings(
             AppPaths.DefaultRecordingsDir, "ble", null, null, null);
         Save(current with { RecordingsDir = recordingsDir }, baseDir);
+    }
+
+    /// <summary>
+    /// Convenience: remembers the workbench's input source ("device" |
+    /// "cloud" | "local"), keeping the other settings; <see langword="null"/>
+    /// forgets it (the source page is shown on the start).
+    /// </summary>
+    public static void SaveSource(string? source, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new PlaudSettings(
+            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        Save(current with { Source = source }, baseDir);
     }
 }

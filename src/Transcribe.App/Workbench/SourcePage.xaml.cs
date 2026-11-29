@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Transcribe.Core;
 using Windows.UI;
 
 namespace Transcribe.App.Workbench;
@@ -20,8 +21,18 @@ public sealed partial class SourcePage : WorkbenchPage
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
+        // the remembered state (a start that skipped to the file list comes
+        // back here with Back; the choice made so far is pre-selected)
+        RememberCheckBox.IsChecked = context.RememberSource;
         ShowSelected();
         return Task.CompletedTask;
+    }
+
+    public override void CommitSelection(WorkbenchContext context)
+    {
+        // the choice the run goes on with: remembered (the next start skips
+        // this step) or forgotten (the source page is shown on the start)
+        PlaudState.SaveSource(context.RememberSource ? context.Source : null, context.BaseDir);
     }
 
     private void OnPick(object sender, RoutedEventArgs e)
@@ -29,6 +40,14 @@ public sealed partial class SourcePage : WorkbenchPage
         _context?.Source = (sender as Button) == CloudButton ? "cloud"
             : (sender as Button) == LocalButton ? "local" : "device";
         ShowSelected();
+    }
+
+    private void OnRememberToggled(object sender, RoutedEventArgs e)
+    {
+        if (_context is { } context)
+        {
+            context.RememberSource = RememberCheckBox.IsChecked == true;
+        }
     }
 
     private void ShowSelected()
