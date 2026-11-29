@@ -258,11 +258,22 @@ public sealed partial class ProcessingPage : WorkbenchPage
         }
 
         var sections = context.Items
-            .Select(i => new SpeakerNamesSection(
-                i.Item.Id,
-                _recordings.SpeakerProfiles(i.Item.Id),
-                PlaudState.LoadFileSettings(i.Item.Id, context.BaseDir)?.Speakers
-                    ?? new Dictionary<string, string>(StringComparer.Ordinal)))
+            .Select(i =>
+            {
+                var file = PlaudState.LoadFileSettings(i.Item.Id, context.BaseDir);
+                var saved = file?.Speakers
+                    ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                // the suggestions: the recording's profile pool (when it has
+                // one) plus the names the recording already has
+                var profile = i.Settings.Profile is { } name
+                    ? context.Profiles.FirstOrDefault(p => p.Name == name)
+                    : null;
+                return new SpeakerNamesSection(
+                    i.Item.Id,
+                    _recordings.SpeakerProfiles(i.Item.Id),
+                    saved,
+                    SpeakerNaming.Options(profile?.Speakers, saved));
+            })
             .Where(s => s.Profiles.Count > 0)
             .ToList();
         if (sections.Count == 0)

@@ -83,9 +83,9 @@ public sealed record FileSettings
 /// (saved in <c>plaud.json</c> under <c>profiles</c>): the whisper/llama
 /// models (<see langword="null"/> = the workbench's choice for the run), the
 /// recording's language, the whisper hint (recording type + dictionary), the
-/// speaker attribution, the speaker names in diarization order (the
-/// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none
-/// named), the audio enhancement (<see langword="null"/> = follow the
+/// speaker attribution, the pool of speaker names (the suggestions the
+/// naming dialog offers after the diarization; <see langword="null"/> =
+/// none), the audio enhancement (<see langword="null"/> = follow the
 /// run-wide setting), the optional spelling correction of the transcript
 /// (with its llama model, <see langword="null"/> = the effective
 /// summarization model), and the Voice Activity Detection settings (on by
@@ -102,6 +102,14 @@ public sealed record Profile(
     string RecordingType = "general",
     string? Dictionary = null,
     bool SpeakerAttribution = false,
+    /// <summary>
+    /// The pool of speaker names the naming dialog offers when the speakers
+    /// of one of the profile's recordings are named (after the run). The
+    /// order is not meaningful: a name is assigned to a concrete speaker
+    /// only in the naming dialog, the pool is just the set of names offered
+    /// there (plus the names the recording already has). <see
+    /// langword="null"/> (or empty) = no suggestions.
+    /// </summary>
     IReadOnlyList<string>? Speakers = null,
     bool? AudioEnhance = null,
     string? CorrectModel = null,
@@ -120,37 +128,6 @@ public sealed record Profile(
     public VadSettings? Vad => VadEnabled
         ? new VadSettings(VadThreshold, VadMinSpeechMs, VadMinSilenceMs, VadSpeechPadMs, VadOverlap)
         : null;
-    /// <summary>
-    /// The profile's speaker names keyed by the raw diarization id
-    /// (<c>SPEAKER_00</c>, <c>SPEAKER_01</c>, ...) - the i-th name in
-    /// <see cref="Speakers"/> is for the i-th speaker (blank entries leave
-    /// that speaker unnamed); <see langword="null"/> when none.
-    /// </summary>
-    public IReadOnlyDictionary<string, string>? SpeakerNames
-    {
-        get
-        {
-            if (Speakers is null)
-            {
-                return null;
-            }
-
-            var names = new Dictionary<string, string>(StringComparer.Ordinal);
-            var index = 0;
-            foreach (var name in Speakers)
-            {
-                if (string.IsNullOrWhiteSpace(name) is false)
-                {
-                    names[$"SPEAKER_{index:00}"] = name.Trim();
-                }
-
-                index++;
-            }
-
-            return names.Count > 0 ? names : null;
-        }
-    }
-
     /// <summary>
     /// The whisper initial prompt this profile implies (<see
     /// langword="null"/> = no hint) - it fully determines the hint for the
@@ -177,12 +154,9 @@ public sealed record Profile(
 
             parts.Add(Models.Languages.FirstOrDefault(l => l.Code == Language)?.Name ?? Language);
             parts.Add(WhisperPrompt.Types.FirstOrDefault(t => t.Value == RecordingType)?.Name ?? RecordingType);
-            var speakerCount = Speakers is null
-                ? 0
-                : Speakers.Count(s => string.IsNullOrWhiteSpace(s) is false);
-            if (speakerCount > 0)
+            if (Speakers is { Count: > 0 })
             {
-                parts.Add($"{speakerCount} speaker name{(speakerCount == 1 ? "" : "s")}");
+                parts.Add($"{Speakers.Count} speaker name{(Speakers.Count == 1 ? "" : "s")}");
             }
 
             if (SpeakerAttribution)
@@ -472,17 +446,17 @@ public static class PlaudState
                 recordingType = "general";
             }
 
-            // the i-th entry is the i-th speaker: blank entries stay (they
-            // keep the positions), non-strings count as a blank speaker
+            // the pool of speaker names: blanks are dropped (they only made
+            // sense in the old positional layout), non-strings count as blank
             var speakers = new List<string>();
             if (entry.TryGetProperty("speakers", out var speakersElement) && speakersElement.ValueKind == JsonValueKind.Array)
             {
                 foreach (var speaker in speakersElement.EnumerateArray())
                 {
-                    var value = speaker.ValueKind == JsonValueKind.String
-                        ? speaker.GetString()!
-                        : "";
-                    speakers.Add(value.Trim());
+                    if (speaker.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(speaker.GetString()) is false)
+                    {
+                        speakers.Add(speaker.GetString()!.Trim());
+                    }
                 }
             }
 

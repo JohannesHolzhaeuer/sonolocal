@@ -7,23 +7,28 @@ namespace Transcribe.App;
 
 /// <summary>
 /// One recording of the naming dialog: its speakers (label, speaking time and
-/// sample lines) and the names saved so far (pre-filled into the boxes).
+/// sample lines), the name options each name box offers (the profile's pool
+/// plus the names the recording already has), and the names saved so far
+/// (pre-filled into the boxes).
 /// </summary>
 public sealed record SpeakerNamesSection(
     string RecordingId,
     IReadOnlyList<Diarization.SpeakerProfile> Profiles,
-    IReadOnlyDictionary<string, string> CurrentNames);
+    IReadOnlyDictionary<string, string> CurrentNames,
+    IReadOnlyList<string> Options);
 
 /// <summary>
 /// The speaker naming dialog: per recording and per speaker the default label,
 /// the total speaking time and up to three of the speaker's lines (so the user
-/// can recognize who is who), each with a name box. Saving raises
+/// can recognize who is who), each with a name box: the dropdown offers the
+/// pool of speaker names (the profile's suggestions plus the names the
+/// recording already has), and a new name can be typed as well. Saving raises
 /// <see cref="NamesSaved"/> with the non-blank names, keyed by the raw
 /// diarization speaker id.
 /// </summary>
 public sealed partial class SpeakerNamesDialog : ContentDialog
 {
-    private sealed record SpeakerBox(string RecordingId, string SpeakerId, TextBox Box);
+    private sealed record SpeakerBox(string RecordingId, string SpeakerId, ComboBox Box);
 
     private readonly List<SpeakerBox> _boxes = [];
 
@@ -64,11 +69,28 @@ public sealed partial class SpeakerNamesDialog : ContentDialog
                     });
                 }
 
-                var box = new TextBox
+                speakerPanel.Children.Add(new TextBlock
                 {
-                    PlaceholderText = "name (e.g. Dr. Weber)",
+                    Text = "name (pick from the list, or type a new one, e.g. Dr. Weber)",
+                    FontSize = 11,
+                    Opacity = 0.6,
+                });
+
+                // editable: the dropdown offers the pool (the profile's
+                // suggestions + the names the recording already has), and a
+                // new name can be typed instead
+                var box = new ComboBox
+                {
+                    IsEditable = true,
                     FontSize = 13,
+                    Width = 280,
+                    HorizontalAlignment = HorizontalAlignment.Left,
                 };
+                foreach (var option in section.Options)
+                {
+                    box.Items.Add(option);
+                }
+
                 section.CurrentNames.TryGetValue(profile.SpeakerId, out var saved);
                 box.Text = saved ?? "";
                 speakerPanel.Children.Add(box);

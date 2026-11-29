@@ -338,9 +338,8 @@ public class PlaudStateTests
         Assert.Equal("Meeting", meeting.Name);
         Assert.Equal("auto", meeting.Language); // unknown code -> auto
         Assert.Equal("general", meeting.RecordingType); // unknown type -> general
-        // the i-th entry is the i-th speaker: the non-string and the blank
-        // stay (as blanks) so the positions are preserved
-        Assert.Equal(["a", "", "", "b"], meeting.Speakers);
+        // the pool of speaker names: the non-string and the blank are dropped
+        Assert.Equal(["a", "b"], meeting.Speakers);
         Assert.Equal("word", meeting.Dictionary);
         Assert.True(meeting.SpeakerAttribution);
         Assert.False(doctor.AudioEnhance); // an explicit false is kept
@@ -427,37 +426,6 @@ public class PlaudStateTests
         var entries = document.RootElement.GetProperty("profiles");
         Assert.True(entries[0].GetProperty("audio_enhance").GetBoolean());
         Assert.False(entries[1].GetProperty("audio_enhance").GetBoolean());
-    }
-
-    [Theory]
-    [InlineData(null, null)]
-    [InlineData("Mutter", "Mutter")]
-    public void Profile_SpeakerNamesMapTheListPositions(string? single, string? expected)
-    {
-        var profile = new Profile("p", Speakers: single is null ? null : [single]);
-        if (single is null)
-        {
-            Assert.Null(profile.SpeakerNames);
-            return;
-        }
-
-        Assert.Equal(new Dictionary<string, string>(StringComparer.Ordinal) { ["SPEAKER_00"] = expected! },
-            profile.SpeakerNames);
-    }
-
-    [Fact]
-    public void Profile_SpeakerNamesSkipBlanksAndKeepThePositions()
-    {
-        var profile = new Profile("p", Speakers: ["", "Mutter", "  ", "Dr. Weber"]);
-        Assert.Equal(
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["SPEAKER_01"] = "Mutter",
-                ["SPEAKER_03"] = "Dr. Weber",
-            },
-            profile.SpeakerNames);
-        // an all-blank list has no names
-        Assert.Null(new Profile("p", Speakers: ["", "  "]).SpeakerNames);
     }
 
     [Theory]
