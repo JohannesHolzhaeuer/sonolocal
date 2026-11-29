@@ -346,11 +346,15 @@ public class PlaudStateTests
     public void SaveSource_RemembersAndClearsKeepingTheOtherSettings()
     {
         using var dir = new TempDir();
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        // no plaud.json yet: the convenience starts from the defaults
         PlaudState.SaveSource("local", dir.Path);
         var remembered = PlaudState.Load(dir.Path)!;
         Assert.Equal("local", remembered.Source);
-        Assert.Equal(@"D:\recordings", remembered.RecordingsDir);
+        Assert.Equal(AppPaths.DefaultRecordingsDir, remembered.RecordingsDir);
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var withDir = PlaudState.Load(dir.Path)!;
+        Assert.Equal("local", withDir.Source); // the other settings are kept
+        Assert.Equal(@"D:\recordings", withDir.RecordingsDir);
         PlaudState.SaveSource(null, dir.Path);
         var forgotten = PlaudState.Load(dir.Path)!;
         Assert.Null(forgotten.Source);
