@@ -48,6 +48,9 @@ public sealed class PyannoteToolchain
     /// <summary>Timeout for the pyannote install.</summary>
     public const int PyannoteTimeoutMs = 20 * 60 * 1000;
 
+    /// <summary>SHA-256 of the pinned Python installer (computed from the python.org download).</summary>
+    public const string PythonInstallerSha256 = "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb";
+
     private static readonly Uri PythonInstallerUrl =
         new($"https://www.python.org/ftp/python/{PythonVersion}/python-{PythonVersion}-amd64.exe");
 
@@ -180,15 +183,17 @@ public sealed class PyannoteToolchain
         var installer = Path.Combine(BuildArea, $"python-{PythonVersion}-amd64.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(installer)!);
         Provisioner.TryDelete(installer); // a leftover of an interrupted download
+        string sha256;
         try
         {
-            await _downloadFile(PythonInstallerUrl, installer, null, CancellationToken.None).ConfigureAwait(false);
+            sha256 = await _downloadFile(PythonInstallerUrl, installer, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
             throw new ProvisionException($"could not download Python: {exc.Message}");
         }
 
+        Provisioner.VerifySha256(installer, sha256, PythonInstallerSha256, $"python-{PythonVersion}-amd64.exe");
         Provisioner.DeleteDirectoryTree(PythonDir); // a partial install from a failed attempt
         _milestone("installing Python ...");
         var (rc, output) = _runner(

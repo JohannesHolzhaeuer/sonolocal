@@ -138,6 +138,45 @@ public class ModelStoreTests
             progress: reported.Add);
         await store.EnsureAsync(Whisper);
 
-        Assert.Equal([(double?)null], reported);
-    }
-}
+                Assert.Equal([(double?)null], reported);
+            }
+
+            [Fact]
+            public async Task EnsureAsync_ChecksumMismatchDeletesPartAndThrows()
+            {
+                using var dir = new TempDir();
+                var model = new ModelInfo(
+                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, null, "abc123");
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, _, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1, 2, 3]);
+                        return Task.FromResult("deadbeef");
+                    });
+                var part = store.ModelPath(model) + ".part";
+                var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(model));
+                Assert.Contains("checksum mismatch for ggml-base.bin: expected abc123, got deadbeef", exc.Message);
+                Assert.False(File.Exists(part));
+                Assert.False(File.Exists(store.ModelPath(model)));
+            }
+
+            [Fact]
+            public async Task EnsureAsync_ChecksumMatchMovesTheFile()
+            {
+                using var dir = new TempDir();
+                var model = new ModelInfo(
+                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, null, "abc123");
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, _, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1, 2, 3]);
+                        return Task.FromResult("abc123");
+                    });
+                var path = await store.EnsureAsync(model);
+                Assert.Equal(store.ModelPath(model), path);
+                Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
+                Assert.False(File.Exists(path + ".part"));
+            }
+        }

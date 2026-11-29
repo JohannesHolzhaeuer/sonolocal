@@ -17,6 +17,9 @@ public sealed class FfmpegToolchain
     /// <summary>The pinned win64 asset of that release (shared build: ffmpeg.exe plus its DLLs in <c>bin/</c>).</summary>
     public const string Asset = "ffmpeg-N-129288-gc81e35cf2b-win64-gpl-shared.zip";
 
+    /// <summary>SHA-256 of the pinned asset (the GitHub release asset digest).</summary>
+    public const string ExpectedSha256 = "cfbd8d1c44942ff93e213ff16f61118c1a982aa0e6a2b3187dec0cf31fdf5462";
+
     private static readonly Uri AssetUrl =
         new($"https://github.com/BtbN/FFmpeg-Builds/releases/download/{Release}/{Asset}");
 
@@ -110,6 +113,7 @@ public sealed class FfmpegToolchain
                     throw new ProvisionException($"could not download ffmpeg: {exc.Message}");
                 }
 
+                Provisioner.VerifySha256(archive, sha256, ExpectedSha256, Asset);
                 Provisioner.DeleteDirectoryTree(ToolDir); // a partial extract from a failed attempt
                 Directory.CreateDirectory(ToolDir);
                 _milestone("extracting ffmpeg ...");

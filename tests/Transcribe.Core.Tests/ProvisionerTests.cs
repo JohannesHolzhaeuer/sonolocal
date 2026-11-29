@@ -19,6 +19,14 @@ public class ProvisionerTests
         ]
         """;
 
+    private const string CudaReleaseJsonWithDigest = """
+        [
+          {"tag_name": "b520", "draft": false, "assets": [
+             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000, "digest": "sha256:cafe1234"}
+          ]}
+        ]
+        """;
+
     private static Func<string, Task<string>> FakeFetch(string json) => _ => Task.FromResult(json);
 
     // -- checks ---------------------------------------------------------------
@@ -321,6 +329,45 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public void VerifySha256_MatchDoesNothing()
+    {
+        using var dir = new TempDir();
+        var file = dir.CreateFile("a.bin", "data");
+        Provisioner.VerifySha256(file, "abc123", "abc123", "a.bin");
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public void VerifySha256_MismatchDeletesAndThrows()
+    {
+        using var dir = new TempDir();
+        var file = dir.CreateFile("a.bin", "data");
+        var exc = Assert.Throws<ProvisionException>(
+            () => Provisioner.VerifySha256(file, "abc123", "deadbeef", "a.bin"));
+        Assert.Equal("checksum mismatch for a.bin: expected deadbeef, got abc123", exc.Message);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public void VerifySha256_NullExpectedDoesNothing()
+    {
+        using var dir = new TempDir();
+        var file = dir.CreateFile("a.bin", "data");
+        Provisioner.VerifySha256(file, "abc123", null, "a.bin");
+        Assert.True(File.Exists(file));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("md5:abcd", null)]
+    [InlineData("sha256:cafe1234", "cafe1234")]
+    [InlineData("SHA256:CAFE1234", "CAFE1234")]
+    public void Sha256FromDigest_ExtractsOrSkips(string? digest, string? expected)
+    {
+        Assert.Equal(expected, Provisioner.Sha256FromDigest(digest));
+    }
+
+    [Fact]
     public async Task PlanAsync_DownloadWithHumanSize()
     {
         using var dir = new TempDir();
@@ -572,6 +619,68 @@ public class ProvisionerTests
         Assert.Contains("downloading whisper-bin-win-cuda-x64.zip", string.Join("\n", milestones));
         Assert.Contains("extracting whisper-bin-win-cuda-x64.zip", string.Join("\n", milestones));
         Assert.Contains("whisper b520 installed.", string.Join("\n", milestones));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_PrebuiltWithMatchingDigestSucceeds()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(CudaReleaseJsonWithDigest),
+            downloadFile: (uri, dest, progress, _) =>
+            {
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("cafe1234");
+            });
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
+        Assert.True(status.Ok);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_PrebuiltWithMismatchingDigestFails()
+    {
+        using var dir = new TempDir();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(CudaReleaseJsonWithDigest),
+            downloadFile: (uri, dest, progress, _) =>
+            {
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("deadbeef");
+            });
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
+        Assert.False(status.Ok);
+        Assert.Contains("checksum mismatch for whisper-bin-win-cuda-x64.zip", status.Detail);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_PrebuiltWithNonSha256DigestSkipsVerification()
+    {
+        using var dir = new TempDir();
+        var json = """
+            [
+              {"tag_name": "b520", "draft": false, "assets": [
+                 {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000, "digest": "md5:abcd"}
+              ]}
+            ]
+            """;
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(json),
+            downloadFile: (uri, dest, progress, _) =>
+            {
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("cafe1234");
+            });
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64");
+        Assert.True(status.Ok);
     }
 
     [Fact]

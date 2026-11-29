@@ -54,7 +54,7 @@ public class PyannoteToolchainTests
 
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         File.WriteAllText(dest, "installer");
-        return Task.FromResult("deadbeef");
+        return Task.FromResult(PyannoteToolchain.PythonInstallerSha256);
     };
 
     private static (PyannoteToolchain Chain, FakeRunner Runner, List<string> Milestones) Create(
@@ -305,6 +305,30 @@ public class PyannoteToolchainTests
 
         Assert.False(status.Ok);
         Assert.Contains("could not download Python", status.Detail);
+        Assert.Empty(runner.Commands);
+    }
+
+    [Fact]
+    public async Task Ensure_ChecksumMismatchFails()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        var runner = new FakeRunner();
+        var milestones = new List<string>();
+        var chain = new PyannoteToolchain(
+            baseDir.Path, area.Path,
+            (uri, dest, _, _) =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                File.WriteAllText(dest, "installer");
+                return Task.FromResult("deadbeef");
+            },
+            runner.Run, milestones.Add);
+
+        var status = await chain.EnsureAsync();
+
+        Assert.False(status.Ok);
+        Assert.Contains("checksum mismatch for", status.Detail);
         Assert.Empty(runner.Commands);
     }
 }
