@@ -62,6 +62,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
 │   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → summarize)
+│   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
 │   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 2)
@@ -78,7 +79,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
 │   │                                #   file lists with per-file profiles) /Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (864 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (866 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

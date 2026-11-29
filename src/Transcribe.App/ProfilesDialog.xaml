@@ -102,10 +102,17 @@
                 <ToggleSwitch x:Name="AttributionSwitch"
                               Header="Speaker attribution (label the transcript lines with the speaker)"
                               OnContent="On" OffContent="Off" />
-                <StackPanel Spacing="2">
-                    <TextBlock Text="Speaker names (comma-separated, in the order the speakers appear: 1st, 2nd, 3rd, ...)"
-                               FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
-                    <TextBox x:Name="SpeakersBox" Height="32" FontSize="13" />
+                <StackPanel Spacing="6">
+                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                               Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
+                    <ListBox x:Name="SpeakersList" Height="110" SelectionMode="Single"
+                             SelectionChanged="OnSpeakerSelected" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBox x:Name="SpeakerNameBox" Width="260" Height="32" FontSize="13" />
+                        <Button x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
+                        <Button x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
+                                IsEnabled="False" />
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel Spacing="2" Width="260">
                     <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />

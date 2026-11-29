@@ -7,8 +7,9 @@ namespace Transcribe.App;
 /// <summary>
 /// The profile management: named settings bundles (whisper/llama model,
 /// language, recording type, dictionary, the VAD settings, speaker
-/// attribution, speaker names in diarization order, the tri-state audio
-/// enhancement, and the optional spelling correction with its model).
+/// attribution, the pool of speaker names (the suggestions the naming
+/// dialog offers), the tri-state audio enhancement, and the optional
+/// spelling correction with its model).
 /// Saving persists the list to <c>plaud.json</c> and raises
 /// <see cref="ProfilesSaved"/> with the new list. The in-memory list is the
 /// single source of truth while the dialog is open.
@@ -118,7 +119,7 @@ public sealed partial class ProfilesDialog : ContentDialog
         VadSpeechPadBox.Value = profile.VadSpeechPadMs;
         VadOverlapBox.Value = profile.VadOverlap;
         AttributionSwitch.IsOn = profile.SpeakerAttribution;
-        SpeakersBox.Text = profile.Speakers is null ? "" : string.Join(", ", profile.Speakers);
+        SeedSpeakers(profile.Speakers);
         EnhanceBox.SelectedItem = EnhanceBox.Items
             .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == profile.AudioEnhance);
         SpellingSwitch.IsOn = profile.SpellingCorrection;
@@ -145,6 +146,56 @@ public sealed partial class ProfilesDialog : ContentDialog
     private void OnSpellingToggled(object sender, RoutedEventArgs e)
     {
         CorrectBox.IsEnabled = SpellingSwitch.IsOn;
+    }
+
+    // -- the speaker name pool --------------------------------------------------------
+
+    /// <summary>Fills the name list with the profile's pool (the dialog's add/remove edit it).</summary>
+    private void SeedSpeakers(IReadOnlyList<string>? speakers)
+    {
+        SpeakersList.Items.Clear();
+        if (speakers is not null)
+        {
+            foreach (var name in speakers)
+            {
+                SpeakersList.Items.Add(name);
+            }
+        }
+
+        SpeakerNameBox.Text = "";
+        SpeakerRemoveButton.IsEnabled = false;
+    }
+
+    private void OnSpeakerSelected(object sender, SelectionChangedEventArgs e)
+    {
+        SpeakerRemoveButton.IsEnabled = SpeakersList.SelectedItem is not null;
+    }
+
+    private void OnSpeakerAdd(object sender, RoutedEventArgs e)
+    {
+        var name = SpeakerNameBox.Text.Trim();
+        if (name.Length == 0)
+        {
+            return;
+        }
+
+        // a duplicate (ignoring case) is not added twice
+        var existing = SpeakersList.Items.OfType<string>()
+            .FirstOrDefault(s => s.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (existing is null)
+        {
+            SpeakersList.Items.Add(name);
+        }
+
+        SpeakerNameBox.Text = "";
+    }
+
+    private void OnSpeakerRemove(object sender, RoutedEventArgs e)
+    {
+        if (SpeakersList.SelectedItem is not null)
+        {
+            SpeakersList.Items.Remove(SpeakersList.SelectedItem);
+        }
     }
 
     private static void Select(ComboBox box, string? file)
@@ -214,11 +265,10 @@ public sealed partial class ProfilesDialog : ContentDialog
         }
 
         var dictionary = DictionaryBox.Text.Trim();
-        var speakersText = SpeakersBox.Text.Trim();
-        var speakers = speakersText.Length == 0
-            ? null
-            // the i-th entry is the i-th speaker (blanks keep the position)
-            : speakersText.Split(',', StringSplitOptions.TrimEntries).ToList();
+        // the pool of speaker names (the suggestions of the naming dialog)
+        var speakers = SpeakersList.Items.Count > 0
+            ? SpeakersList.Items.OfType<string>().ToList()
+            : null;
         var profile = new Profile(
             name,
             (WhisperBox.SelectedItem as Choice)?.File,

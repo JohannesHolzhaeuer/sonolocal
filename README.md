@@ -190,8 +190,9 @@ local, everything next to the audio:
 **Settings profiles** bundle the processing settings for one kind of
 recording: the Whisper and Llama models (default: the wizard's choice for
 the run), the recording's language (auto-detect by default), the whisper
-hints (see below), the speaker attribution, the speaker names, the optional
-audio preprocessing (see below), the optional spelling correction (see
+hints (see below), the speaker attribution, the pool of speaker names (the
+suggestions the naming dialog offers, see below), the optional audio
+preprocessing (see below), the optional spelling correction (see
 below), and the voice activity detection settings (see below). In the file
 list, every recording can pick a profile; without one, the run-wide
 defaults apply (the wizard's language, VAD on with the whisper.cpp Silero
@@ -251,6 +252,14 @@ diarization is stored once per recording as `speakers.rttm`, next to the
 audio, so re-running the step re-labels the transcript instantly without
 re-running the model; transcripts that predate the per-line timing output
 are re-transcribed once first.
+
+After a run with attribution, "Name speakers ..." opens the naming
+dialog: per recording and per speaker the speaking time and a few of the
+speaker's lines (to recognize who is who), and a name box whose dropdown
+offers the profile's pool of speaker names plus the names the recording
+already has — a new name can be typed as well. The names are saved per
+recording (not in the profile) and re-label the transcript instantly
+without re-running the diarization.
 
 Every step is idempotent — a step is skipped when its output file already
 exists — so an interrupted run can be started again and picks up where it
