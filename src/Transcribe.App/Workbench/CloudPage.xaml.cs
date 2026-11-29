@@ -4,15 +4,30 @@ using Transcribe.Core;
 
 namespace Transcribe.App.Workbench;
 
-/// <summary>Step 2 (cloud source): pick the files in the Plaud cloud account to fetch.</summary>
+/// <summary>
+/// Step 2 (cloud source): the files in the Plaud cloud account, ticked to
+/// fetch and process, each with its profile (unprocessed files are ticked by
+/// default).
+/// </summary>
 public sealed partial class CloudPage : WorkbenchPage
 {
-    private sealed record Row(string Id, string Label, string Detail, bool Imported, double? DurationSeconds);
+    private sealed record Row(string Id, string Label, string Detail, bool Imported, double? DurationSeconds)
+    {
+        public bool IsChecked { get; set; }
+
+        public WorkbenchItem.ProfileChoice? Choice { get; set; }
+
+        public IReadOnlyList<WorkbenchItem.ProfileChoice> ProfileChoices { get; set; } = [];
+
+        /// <summary>The profile name the row applies; <see langword="null"/> = no profile.</summary>
+        public string? Profile => Choice?.Name;
+    }
 
     private readonly RecordingService _recordings;
     private WorkbenchContext? _context;
-    private bool _loaded;
+    private List<Row> _rows = [];
     private bool _busy;
+    private bool _suppressRowEvents;
 
     public CloudPage(RecordingService recordings)
     {
@@ -25,20 +40,19 @@ public sealed partial class CloudPage : WorkbenchPage
     public override async Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
-        _loaded = true;
         await UpdateStatusAsync();
     }
 
-    public override bool CanGoForward(WorkbenchContext context) => ItemList.SelectedItems.Count > 0;
+    public override bool CanGoForward(WorkbenchContext context) => _rows.Any(r => r.IsChecked);
 
     public override void CommitSelection(WorkbenchContext context)
     {
-        context.Items = ItemList.SelectedItems.OfType<Row>()
+        context.Items = _rows.Where(r => r.IsChecked)
             .Select(r => new WorkbenchItem(
                 new RecordingService.WorkItem(r.Id, "cloud"),
                 r.Label, r.Detail, r.Imported, r.DurationSeconds)
             {
-                Settings = FileSettingsSeed.Seed(context, r.Id),
+                Settings = FileList.Settings(context, r.Id, r.Profile),
             })
             .ToList();
     }
@@ -139,6 +153,52 @@ public sealed partial class CloudPage : WorkbenchPage
 
     private async void OnList(object sender, RoutedEventArgs e) => await ListAsync();
 
+    // -- row events -----------------------------------------------------------------------
+
+    private void OnRowToggled(object sender, RoutedEventArgs e)
+    {
+        UpdateSummary();
+        RaiseStateChanged();
+    }
+
+    private void OnRowProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressRowEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: Row row })
+        {
+            FileList.SaveProfile(context, row.Id, row.Profile);
+        }
+    }
+
+    private async void OnNewProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        await FileList.ShowProfilesDialogAsync(this, _context, ApplyProfiles);
+    }
+
+    // -- the list -----------------------------------------------------------------------
+
+    /// <summary>Applies the saved profile list to the rows (after the profile dialog).</summary>
+    private void ApplyProfiles(IReadOnlyList<Profile> profiles)
+    {
+        var choices = FileList.Choices(profiles);
+        foreach (var row in _rows)
+        {
+            row.ProfileChoices = choices;
+            row.Choice = FileList.ChoiceFor(row.Profile, choices);
+        }
+
+        RefreshList();
+    }
+
     private async Task ListAsync()
     {
         if (_busy || Installed() is null)
@@ -166,38 +226,60 @@ public sealed partial class CloudPage : WorkbenchPage
         }
 
         var dir = _context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
-        var selected = new HashSet<string>(_context?.Items.Select(i => i.Item.Id) ?? []);
-        var rows = files
-            .Select(f => new Row(
-                f.Id,
-                $"{f.Name}  {f.Id}",
-                $"{(f.Date is { } date ? date.ToString("yyyy-MM-dd") : "date unknown")}"
-                    + $"  {RecordingService.DescribeDuration(f.DurationMs is null ? 0 : f.DurationMs.Value / 1000.0)}"
-                    + (Plaud.IsDownloaded(dir, f.Id) ? "   (already downloaded)" : "")
-                    + (Plaud.IsImported(dir, f.Id) ? "   ✓ imported" : ""),
-                Plaud.IsImported(dir, f.Id),
-                f.DurationMs is null ? null : f.DurationMs.Value / 1000.0))
+        var committed = new HashSet<string>(_context?.Items.Select(i => i.Item.Id) ?? []);
+        var previous = _rows.ToDictionary(r => r.Id, r => r);
+        var choices = FileList.Choices(_context?.Profiles ?? []);
+        var baseDir = _context?.BaseDir ?? AppPaths.BaseDir;
+        _rows = files
+            .Select(f =>
+            {
+                var imported = Plaud.IsImported(dir, f.Id);
+                var prev = previous.GetValueOrDefault(f.Id);
+                return new Row(
+                    f.Id,
+                    $"{f.Name}  {f.Id}",
+                    $"{(f.Date is { } date ? date.ToString("yyyy-MM-dd") : "date unknown")}"
+                        + $"  {RecordingService.DescribeDuration(f.DurationMs is null ? 0 : f.DurationMs.Value / 1000.0)}"
+                        + (Plaud.IsDownloaded(dir, f.Id) ? "   (already downloaded)" : "")
+                        + (imported ? "   ✓ imported" : ""),
+                    imported,
+                    f.DurationMs is null ? null : f.DurationMs.Value / 1000.0)
+                {
+                    // the tick/profile the user made in this session wins; a
+                    // freshly listed file is ticked when unprocessed
+                    IsChecked = prev?.IsChecked ?? (committed.Contains(f.Id) || !imported),
+                    ProfileChoices = choices,
+                    Choice = FileList.ChoiceFor(
+                        prev?.Profile ?? PlaudState.LoadFileSettings(f.Id, baseDir)?.Profile, choices),
+                };
+            })
             .ToList();
-        ItemList.ItemsSource = rows;
-        ItemList.SelectedItems.Clear();
-        // re-select the items the user picked in a previous pass
-        foreach (var row in rows.Where(r => selected.Contains(r.Id)))
+        RefreshList();
+        if (_rows.Count == 0)
         {
-            if (ItemList.ContainerFromItem(row) is ListBoxItem container)
-            {
-                container.IsSelected = true;
-            }
-            else
-            {
-                ItemList.SelectedItem = row;
-            }
+            SelectionText.Text = "no files in the Plaud cloud";
         }
+    }
 
-        SelectionText.Text = rows.Count == 0
-            ? "no files in the Plaud cloud"
-            : $"{rows.Count} file(s) in the Plaud cloud (most recent first) - select the ones to process";
+    private void RefreshList()
+    {
+        _suppressRowEvents = true;
+        ItemList.ItemsSource = null;
+        ItemList.ItemsSource = _rows;
+        _suppressRowEvents = false;
+        UpdateSummary();
         RaiseStateChanged();
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => RaiseStateChanged();
+    private void UpdateSummary()
+    {
+        if (_rows.Count == 0)
+        {
+            return;
+        }
+
+        var ticked = _rows.Count(r => r.IsChecked);
+        SelectionText.Text = $"{_rows.Count} file(s) in the Plaud cloud (most recent first) - {ticked} will be "
+            + "processed (tick the ones to process)";
+    }
 }

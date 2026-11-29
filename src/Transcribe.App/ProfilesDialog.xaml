@@ -30,7 +30,7 @@
                 <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" IsEnabled="False" />
             </StackPanel>
             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                       Text="A profile bundles the settings for one kind of recording. On the Output page, each recording can pick a profile; without one, the run-wide settings apply." />
+                       Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
         </StackPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" Grid.Column="1">
             <StackPanel x:Name="EditPanel" Spacing="10">
@@ -61,6 +61,43 @@
                 <StackPanel Spacing="2">
                     <TextBlock Text="Dictionary (words whisper should prefer, comma-separated)" FontSize="12" Opacity="0.7" />
                     <TextBox x:Name="DictionaryBox" Height="32" FontSize="13" />
+                </StackPanel>
+                <StackPanel Spacing="6">
+                    <ToggleSwitch x:Name="VadSwitch"
+                                  Header="Voice activity detection (split the audio into speech before transcribing)"
+                                  OnContent="On" OffContent="Off"
+                                  Toggled="OnVadToggled" />
+                    <StackPanel Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <StackPanel Spacing="2" Width="150">
+                                <TextBlock Text="Speech threshold (0-1)" FontSize="11" Opacity="0.7" />
+                                <NumberBox x:Name="VadThresholdBox" Minimum="0" Maximum="1" SmallChange="0.05"
+                                           Width="150" FontSize="12" />
+                            </StackPanel>
+                            <StackPanel Spacing="2" Width="150">
+                                <TextBlock Text="Min. speech (ms)" FontSize="11" Opacity="0.7" />
+                                <NumberBox x:Name="VadMinSpeechBox" Minimum="0" Maximum="60000" SmallChange="50"
+                                           Width="150" FontSize="12" />
+                            </StackPanel>
+                            <StackPanel Spacing="2" Width="150">
+                                <TextBlock Text="Min. silence (ms)" FontSize="11" Opacity="0.7" />
+                                <NumberBox x:Name="VadMinSilenceBox" Minimum="0" Maximum="60000" SmallChange="50"
+                                           Width="150" FontSize="12" />
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <StackPanel Spacing="2" Width="150">
+                                <TextBlock Text="Speech padding (ms)" FontSize="11" Opacity="0.7" />
+                                <NumberBox x:Name="VadSpeechPadBox" Minimum="0" Maximum="10000" SmallChange="50"
+                                           Width="150" FontSize="12" />
+                            </StackPanel>
+                            <StackPanel Spacing="2" Width="150">
+                                <TextBlock Text="Segment overlap (0-1)" FontSize="11" Opacity="0.7" />
+                                <NumberBox x:Name="VadOverlapBox" Minimum="0" Maximum="1" SmallChange="0.05"
+                                           Width="150" FontSize="12" />
+                            </StackPanel>
+                        </StackPanel>
+                    </StackPanel>
                 </StackPanel>
                 <ToggleSwitch x:Name="AttributionSwitch"
                               Header="Speaker attribution (label the transcript lines with the speaker)"

@@ -6,21 +6,39 @@
     <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
         <TextBlock Text="Plaud cloud" FontSize="24" FontWeight="SemiBold" />
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
+                   Text="Tick the files to fetch and process, and pick a profile for each (unprocessed files are ticked by default)." />
         <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="SetupButton" Content="Set up (Node.js + CLI, ~90 MB, once)" Click="OnSetup" Visibility="Collapsed" />
             <Button x:Name="LoginButton" Content="Log in" Click="OnLogin" IsEnabled="False" />
             <Button x:Name="ListButton" Content="List files" Click="OnList" IsEnabled="False" />
+            <Button Content="New profile ..." Click="OnNewProfile" />
         </StackPanel>
-        <ListBox x:Name="ItemList" Height="220" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged">
+        <ListBox x:Name="ItemList" Height="240">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Spacing="16">
-                        <TextBlock Text="{Binding Label}" Width="260" FontFamily="Cascadia Mono" FontSize="13" />
-                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid AutomationProperties.Name="{Binding Label}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <CheckBox Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center"
+                                  IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  Checked="OnRowToggled" Unchecked="OnRowToggled" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Label}" FontFamily="Cascadia Mono" FontSize="13"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.75" />
+                        </StackPanel>
+                        <ComboBox Grid.Column="2" Width="200" Margin="14,0,0,0"
+                                  ItemsSource="{Binding ProfileChoices}"
+                                  SelectedItem="{Binding Choice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  SelectionChanged="OnRowProfileChanged" />
+                    </Grid>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
-        <TextBlock x:Name="SelectionText" FontSize="13" Opacity="0.75" />
+        <TextBlock x:Name="SelectionText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" />
     </StackPanel>
 </wb:WorkbenchPage>

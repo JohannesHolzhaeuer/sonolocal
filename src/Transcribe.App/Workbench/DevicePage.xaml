@@ -18,18 +18,36 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="ListButton" Content="List recordings" Click="OnList" />
+            <Button Content="New profile ..." Click="OnNewProfile" />
             <TextBlock x:Name="ListHint" FontSize="12" Opacity="0.6" VerticalAlignment="Center"
                        Text="Over BLE only recordings that have not been synced by the Plaud app are listed; USB shows everything on the device." />
         </StackPanel>
-        <ListBox x:Name="ItemList" Height="220" SelectionMode="Multiple" SelectionChanged="OnSelectionChanged">
+        <ListBox x:Name="ItemList" Height="240">
             <ListBox.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Orientation="Horizontal" Spacing="16">
-                        <TextBlock Text="{Binding Label}" Width="260" FontFamily="Cascadia Mono" FontSize="13" />
-                        <TextBlock Text="{Binding Detail}" FontSize="13" Opacity="0.75" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid AutomationProperties.Name="{Binding Label}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <CheckBox Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center"
+                                  IsChecked="{Binding IsChecked, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  Checked="OnRowToggled" Unchecked="OnRowToggled" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding Label}" FontFamily="Cascadia Mono" FontSize="13"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Detail}" FontSize="12" Opacity="0.75" />
+                        </StackPanel>
+                        <ComboBox Grid.Column="2" Width="200" Margin="14,0,0,0"
+                                  ItemsSource="{Binding ProfileChoices}"
+                                  SelectedItem="{Binding Choice, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  SelectionChanged="OnRowProfileChanged" />
+                    </Grid>
                 </DataTemplate>
             </ListBox.ItemTemplate>
         </ListBox>
+        <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
+                   Text="Tick the recordings to pull and process, and pick a profile for each (unprocessed recordings are ticked by default)." />
     </StackPanel>
 </wb:WorkbenchPage>

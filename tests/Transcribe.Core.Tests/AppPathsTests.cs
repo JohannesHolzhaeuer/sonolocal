@@ -47,7 +47,7 @@ public class PlaudStateTests
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
-                ["rec1"] = new FileSettings("de", Profile: "German doctors"),
+                ["rec1"] = new FileSettings(Profile: "German doctors"),
             },
             Profiles =
             [
@@ -114,36 +114,46 @@ public class PlaudStateTests
     public void Save_Load_FilesRoundTrip()
     {
         using var dir = new TempDir();
+        var names = new Dictionary<string, string> { ["SPEAKER_00"] = "Dr. Weber" };
         var settings = new PlaudSettings(@"D:\recordings", "ble", null, null, null)
         {
+            Profiles = [new Profile("German doctors")], // the reference must resolve to a known profile
             Files = new Dictionary<string, FileSettings>
             {
-                ["rec1"] = new FileSettings("de", true, 0.75, 300, 700, 400, 0.35),
-                ["rec2"] = new FileSettings("auto", false),
+                ["rec1"] = new FileSettings(Speakers: names, Profile: "German doctors"),
+                ["rec2"] = new FileSettings(),
             },
         };
         PlaudState.Save(settings, dir.Path);
         var loaded = PlaudState.Load(dir.Path)!;
         Assert.Equal(2, loaded.Files.Count);
-        Assert.Equal(new FileSettings("de", true, 0.75, 300, 700, 400, 0.35), loaded.Files["rec1"]);
-        Assert.Equal(new FileSettings("auto", false), loaded.Files["rec2"]);
+        // record equality does not compare the speaker dictionaries by value,
+        // so check the fields individually
+        var rec1 = loaded.Files["rec1"];
+        Assert.Equal("German doctors", rec1.Profile);
+        Assert.Equal("Dr. Weber", rec1.Speakers!["SPEAKER_00"]);
+        Assert.Single(rec1.Speakers!);
+        Assert.Null(loaded.Files["rec2"].Profile);
+        Assert.Null(loaded.Files["rec2"].Speakers);
     }
 
     [Fact]
     public void SaveFileSettings_UpdatesOnlyThatRecording()
     {
         using var dir = new TempDir();
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
-        PlaudState.SaveFileSettings("rec1", new FileSettings("de"), dir.Path);
-        PlaudState.SaveFileSettings("rec2", new FileSettings("fr", false), dir.Path);
-        PlaudState.SaveFileSettings("rec1", new FileSettings("ja", true, 0.8), dir.Path);
+        // the referenced profiles must exist for the per-file reference to survive
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles = [new Profile("A"), new Profile("B"), new Profile("C")],
+        }, dir.Path);
+        PlaudState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
+        PlaudState.SaveFileSettings("rec2", new FileSettings(Profile: "B"), dir.Path);
+        PlaudState.SaveFileSettings("rec1", new FileSettings(Profile: "C"), dir.Path);
         var loaded = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", loaded.RecordingsDir); // the other settings survive
         Assert.Equal(2, loaded.Files.Count);
-        Assert.Equal("ja", loaded.Files["rec1"].Language);
-        Assert.Equal(0.8, loaded.Files["rec1"].VadThreshold);
-        Assert.Equal("fr", loaded.Files["rec2"].Language);
-        Assert.False(loaded.Files["rec2"].VadEnabled);
+        Assert.Equal("C", loaded.Files["rec1"].Profile);
+        Assert.Equal("B", loaded.Files["rec2"].Profile);
     }
 
     [Fact]
@@ -156,9 +166,8 @@ public class PlaudStateTests
             ["SPEAKER_00"] = "Dr. Weber",
             ["SPEAKER_01"] = "Anna",
         };
-        PlaudState.SaveFileSettings("rec1", new FileSettings("de") with { Speakers = names }, dir.Path);
+        PlaudState.SaveFileSettings("rec1", new FileSettings() with { Speakers = names }, dir.Path);
         var loaded = PlaudState.LoadFileSettings("rec1", dir.Path)!;
-        Assert.Equal("de", loaded.Language);
         Assert.Equal(2, loaded.Speakers!.Count);
         Assert.Equal("Dr. Weber", loaded.Speakers["SPEAKER_00"]);
         Assert.Equal("Anna", loaded.Speakers["SPEAKER_01"]);
@@ -180,7 +189,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
         Assert.Null(PlaudState.LoadFileSettings("other", dir.Path));
-        Assert.Equal("auto", PlaudState.LoadFileSettings("rec1", dir.Path)!.Language);
+        Assert.NotNull(PlaudState.LoadFileSettings("rec1", dir.Path));
     }
 
     [Fact]
@@ -191,28 +200,28 @@ public class PlaudStateTests
     }
 
     [Fact]
-    public void Load_FileSettingsFallBackToTheirDefaults()
+    public void Load_IgnoresTheLegacyPerFileLanguageAndVad()
     {
+        // files written before the per-file language / VAD moved into the
+        // profile still carry those keys; they load as empty settings (no
+        // profile, no speaker names) and the keys do not break the run
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, PlaudState.FileName),
             """
-            {"schema": 6, "recordings_dir": "D:\\recordings", "files": {
-                "known": {"language": "de"},
-                "badlang": {"language": "xx"},
-                "badnums": {"vad_threshold": "nope", "vad_min_speech_ms": 42.5, "vad_min_silence_ms": true},
+            {"schema": 9, "recordings_dir": "D:\\recordings",
+             "profiles": [{"name": "German doctors"}], "files": {
+                "known": {"language": "de", "vad_enabled": false, "vad_threshold": "nope", "vad_min_speech_ms": 42.5},
+                "profiled": {"language": "de", "profile": "German doctors"},
                 "notanobject": "de",
                 "empty": {}
             }}
             """);
         var loaded = PlaudState.Load(dir.Path)!;
-        Assert.Equal("de", loaded.Files["known"].Language);
-        Assert.True(loaded.Files["known"].VadEnabled); // VAD is on by default
-        Assert.Equal("auto", loaded.Files["badlang"].Language);
-        Assert.Equal(0.50, loaded.Files["badnums"].VadThreshold);
-        Assert.Equal(200, loaded.Files["badnums"].VadMinSpeechMs);
-        Assert.Equal(500, loaded.Files["badnums"].VadMinSilenceMs);
-        Assert.True(loaded.Files["empty"].VadEnabled);
+        Assert.Null(loaded.Files["known"].Profile);
+        Assert.Null(loaded.Files["known"].Speakers);
+        Assert.Equal("German doctors", loaded.Files["profiled"].Profile);
+        Assert.Null(loaded.Files["empty"].Profile);
         Assert.False(loaded.Files.ContainsKey("notanobject"));
     }
 
@@ -236,7 +245,7 @@ public class PlaudStateTests
             Path.Combine(dir.Path, PlaudState.FileName),
             """{"schema": 6, "recordings_dir": "D:\\recordings", "files": {"rec1": {"language": "de"}}}""");
         var loaded = PlaudState.Load(dir.Path)!;
-        Assert.Equal("de", loaded.Files["rec1"].Language);
+        Assert.Null(loaded.Files["rec1"].Profile); // the legacy language is ignored
         Assert.Null(loaded.Files["rec1"].Speakers);
     }
 
@@ -485,11 +494,16 @@ public class PlaudStateTests
             "p", SpellingCorrection: true, CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
         Assert.Contains("spelling correction (Llama 3.2 1B)", withModel.Summary);
 
+        // the default (VAD on with the Silero values) is not shown, only the off state
+        Assert.DoesNotContain("no VAD", summary);
+        Assert.Contains("no VAD", new Profile("p", VadEnabled: false).Summary);
+
         var minimal = new Profile("Minimal");
         Assert.DoesNotContain("whisper", minimal.Summary);
         Assert.DoesNotContain("llama", minimal.Summary);
         Assert.DoesNotContain("attribution", minimal.Summary);
         Assert.DoesNotContain("speaker name", minimal.Summary);
+        Assert.DoesNotContain("no VAD", minimal.Summary);
         Assert.Contains("Auto (detect)", minimal.Summary);
         Assert.Contains("General (no hint)", minimal.Summary);
 
@@ -506,7 +520,7 @@ public class PlaudStateTests
     public void Profile_ResolveWithoutAProfileKeepsTheRunValues()
     {
         var resolved = Profile.Resolve(new FileSettings(Profile: "Missing"), [new Profile("Other")],
-            RunWhisper, "run prompt", false, true);
+            RunWhisper, "run prompt", "run lang", false, true);
         Assert.Null(resolved.Profile);
         Assert.Same(RunWhisper, resolved.WhisperModel);
         Assert.Null(resolved.LlamaModel);
@@ -516,8 +530,11 @@ public class PlaudStateTests
         // the run has no spelling correction of its own
         Assert.False(resolved.SpellingCorrection);
         Assert.Null(resolved.CorrectModel);
+        // without a profile the run's language applies and VAD is on by default
+        Assert.Equal("run lang", resolved.Language);
+        Assert.NotNull(resolved.Vad);
         // no file at all is the same
-        Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", true, false).Profile);
+        Assert.Null(Profile.Resolve(null, [], RunWhisper, "p", "run lang", true, false).Profile);
     }
 
     [Fact]
@@ -525,7 +542,7 @@ public class PlaudStateTests
     {
         var profile = new Profile(
             "p", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "de", "doctor", "word", true, ["Mutter"]);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false, true);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", "run lang", false, true);
         Assert.Same(profile, resolved.Profile);
         Assert.Equal("ggml-small.bin", resolved.WhisperModel.File);
         Assert.Equal("Qwen3-8B-Q4_K_M.gguf", resolved.LlamaModel!.File);
@@ -536,6 +553,9 @@ public class PlaudStateTests
         Assert.True(resolved.AudioEnhance); // the profile does not set one: the run's value
         Assert.False(resolved.SpellingCorrection); // the profile does not set one
         Assert.Null(resolved.CorrectModel);
+        // the profile's language always wins over the run's; VAD follows the profile
+        Assert.Equal("de", resolved.Language);
+        Assert.NotNull(resolved.Vad);
     }
 
     [Fact]
@@ -545,19 +565,20 @@ public class PlaudStateTests
         // the llama choice to the run (the language-based one); without a hint
         // it means NO hint (the empty string, not the run-wide prompt)
         var profile = new Profile("p");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, "run prompt", "run lang", false, false);
         Assert.Same(RunWhisper, resolved.WhisperModel);
         Assert.Null(resolved.LlamaModel);
         Assert.Equal("", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.False(resolved.AudioEnhance);
+        Assert.Equal("auto", resolved.Language); // the profile's own (default) language
     }
 
     [Fact]
     public void Profile_ResolveWithAModelNotInTheCatalogFallsBackToLocal()
     {
         var profile = new Profile("p", WhisperModel: "custom-whisper.bin", LlamaModel: "custom-llama.gguf");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, true);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, "run lang", false, true);
         Assert.Equal("custom-whisper.bin", resolved.WhisperModel.File);
         Assert.Equal("local", resolved.WhisperModel.Repo);
         Assert.Equal("custom-llama.gguf", resolved.LlamaModel!.File);
@@ -573,7 +594,7 @@ public class PlaudStateTests
         bool? profileEnhance, bool runEnhance, bool expected)
     {
         var profile = new Profile("p", AudioEnhance: profileEnhance);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, runEnhance);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, "run lang", false, runEnhance);
         Assert.Equal(expected, resolved.AudioEnhance);
     }
 
@@ -582,20 +603,20 @@ public class PlaudStateTests
     {
         var withModel = new Profile("p", SpellingCorrection: true,
             CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [withModel], RunWhisper, null, false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [withModel], RunWhisper, null, "run lang", false, false);
         Assert.True(resolved.SpellingCorrection);
         Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", resolved.CorrectModel!.File);
 
         // on, but no model of its own: the UI falls back to the summarization model
         var defaultModel = new Profile("p", SpellingCorrection: true);
-        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [defaultModel], RunWhisper, null, false, false);
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [defaultModel], RunWhisper, null, "run lang", false, false);
         Assert.True(resolved.SpellingCorrection);
         Assert.Null(resolved.CorrectModel);
 
         // off: the model is irrelevant
         var off = new Profile("p", SpellingCorrection: false,
             CorrectModel: "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], RunWhisper, null, false, false);
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], RunWhisper, null, "run lang", false, false);
         Assert.False(resolved.SpellingCorrection);
         Assert.Null(resolved.CorrectModel);
     }
@@ -604,9 +625,104 @@ public class PlaudStateTests
     public void Profile_ResolveSpellingCorrectionWithAModelNotInTheCatalogFallsBackToLocal()
     {
         var profile = new Profile("p", SpellingCorrection: true, CorrectModel: "custom-llama.gguf");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, "run lang", false, false);
         Assert.Equal("custom-llama.gguf", resolved.CorrectModel!.File);
         Assert.Equal("local", resolved.CorrectModel.Repo);
+    }
+
+    [Fact]
+    public void Profile_VadPropertyIsNullWhenOffAndCarriesTheSettingsWhenOn()
+    {
+        Assert.Null(new Profile("p", VadEnabled: false).Vad);
+        var vad = new Profile("p", VadThreshold: 0.75, VadMinSpeechMs: 300).Vad!;
+        Assert.Equal(0.75, vad.Threshold);
+        Assert.Equal(300, vad.MinSpeechDurationMs);
+        // the untouched default VAD is the whisper.cpp Silero set
+        var defaults = new Profile("p").Vad!;
+        Assert.Equal(0.50, defaults.Threshold);
+        Assert.Equal(200, defaults.MinSpeechDurationMs);
+        Assert.Equal(500, defaults.MinSilenceDurationMs);
+        Assert.Equal(200, defaults.SpeechPadMs);
+        Assert.Equal(0.20, defaults.SamplesOverlap);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Profile_ResolveVadFollowsTheProfile(bool profileVad)
+    {
+        var profile = new Profile("p", VadEnabled: profileVad);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, "run lang", false, false);
+        Assert.Equal(profileVad, resolved.Vad is not null);
+        // without a profile VAD is on (the run has no VAD of its own)
+        var noProfile = Profile.Resolve(new FileSettings(), [], RunWhisper, null, "run lang", false, false);
+        Assert.NotNull(noProfile.Vad);
+    }
+
+    [Fact]
+    public void Profile_ResolveVadCarriesTheProfileParameters()
+    {
+        var profile = new Profile("p", VadEnabled: true, VadThreshold: 0.8, VadOverlap: 0.3);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], RunWhisper, null, "run lang", false, false);
+        Assert.Equal(0.8, resolved.Vad!.Threshold);
+        Assert.Equal(0.3, resolved.Vad.SamplesOverlap);
+        Assert.Equal(200, resolved.Vad.MinSpeechDurationMs); // the rest stay at the defaults
+    }
+
+    [Fact]
+    public void Save_ProfilesRoundTripTheVadSettings()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles =
+            [
+                // custom VAD: every parameter is written
+                new Profile("Custom", VadEnabled: true, VadThreshold: 0.7, VadMinSpeechMs: 120,
+                    VadMinSilenceMs: 400, VadSpeechPadMs: 90, VadOverlap: 0.25),
+                // the defaults: only the on/off is written, the numbers are omitted
+                new Profile("Defaults"),
+                // VAD off: the on/off is written, the (default) numbers are omitted
+                new Profile("Off", VadEnabled: false),
+            ],
+        }, dir.Path);
+        var loaded = PlaudState.Load(dir.Path)!;
+        var custom = loaded.Profiles.First(p => p.Name == "Custom");
+        Assert.True(custom.VadEnabled);
+        Assert.Equal(0.7, custom.VadThreshold);
+        Assert.Equal(120, custom.VadMinSpeechMs);
+        Assert.Equal(400, custom.VadMinSilenceMs);
+        Assert.Equal(90, custom.VadSpeechPadMs);
+        Assert.Equal(0.25, custom.VadOverlap);
+
+        var defaults = loaded.Profiles.First(p => p.Name == "Defaults");
+        Assert.True(defaults.VadEnabled);
+        Assert.Equal(0.50, defaults.VadThreshold); // the missing numbers load as the defaults
+
+        var off = loaded.Profiles.First(p => p.Name == "Off");
+        Assert.False(off.VadEnabled);
+        Assert.Null(off.Vad);
+    }
+
+    [Fact]
+    public void Save_ProfilesOmitTheDefaultVadNumbers()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles = [new Profile("Minimal")],
+        }, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+        var entry = document.RootElement.GetProperty("profiles")[0];
+        // the on/off is always present (on by default) ...
+        Assert.True(entry.GetProperty("vad_enabled").GetBoolean());
+        // ... but the default-valued parameters are omitted
+        Assert.False(entry.TryGetProperty("vad_threshold", out _));
+        Assert.False(entry.TryGetProperty("vad_min_speech_ms", out _));
+        Assert.False(entry.TryGetProperty("vad_min_silence_ms", out _));
+        Assert.False(entry.TryGetProperty("vad_speech_pad_ms", out _));
+        Assert.False(entry.TryGetProperty("vad_overlap", out _));
     }
 
     [Fact]

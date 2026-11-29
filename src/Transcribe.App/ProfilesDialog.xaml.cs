@@ -6,12 +6,12 @@ namespace Transcribe.App;
 
 /// <summary>
 /// The profile management: named settings bundles (whisper/llama model,
-/// language, recording type, dictionary, speaker attribution, speaker
-/// names in diarization order, the tri-state audio enhancement, and the
-/// optional spelling correction with its model). Saving persists the list
-/// to <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the
-/// new list. The in-memory list is the single source of truth while the
-/// dialog is open.
+/// language, recording type, dictionary, the VAD settings, speaker
+/// attribution, speaker names in diarization order, the tri-state audio
+/// enhancement, and the optional spelling correction with its model).
+/// Saving persists the list to <c>plaud.json</c> and raises
+/// <see cref="ProfilesSaved"/> with the new list. The in-memory list is the
+/// single source of truth while the dialog is open.
 /// </summary>
 public sealed partial class ProfilesDialog : ContentDialog
 {
@@ -110,6 +110,13 @@ public sealed partial class ProfilesDialog : ContentDialog
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == profile.RecordingType)
             ?? WhisperPrompt.Types[0];
         DictionaryBox.Text = profile.Dictionary ?? "";
+        VadSwitch.IsOn = profile.VadEnabled;
+        SetVadEnabled(profile.VadEnabled);
+        VadThresholdBox.Value = profile.VadThreshold;
+        VadMinSpeechBox.Value = profile.VadMinSpeechMs;
+        VadMinSilenceBox.Value = profile.VadMinSilenceMs;
+        VadSpeechPadBox.Value = profile.VadSpeechPadMs;
+        VadOverlapBox.Value = profile.VadOverlap;
         AttributionSwitch.IsOn = profile.SpeakerAttribution;
         SpeakersBox.Text = profile.Speakers is null ? "" : string.Join(", ", profile.Speakers);
         EnhanceBox.SelectedItem = EnhanceBox.Items
@@ -117,6 +124,22 @@ public sealed partial class ProfilesDialog : ContentDialog
         SpellingSwitch.IsOn = profile.SpellingCorrection;
         Select(CorrectBox, profile.CorrectModel);
         CorrectBox.IsEnabled = profile.SpellingCorrection;
+    }
+
+    private void OnVadToggled(object sender, RoutedEventArgs e)
+    {
+        SetVadEnabled(VadSwitch.IsOn);
+    }
+
+    // the parameter boxes belong to a StackPanel (no IsEnabled on panels in
+    // WinUI), so each box is toggled individually
+    private void SetVadEnabled(bool enabled)
+    {
+        VadThresholdBox.IsEnabled = enabled;
+        VadMinSpeechBox.IsEnabled = enabled;
+        VadMinSilenceBox.IsEnabled = enabled;
+        VadSpeechPadBox.IsEnabled = enabled;
+        VadOverlapBox.IsEnabled = enabled;
     }
 
     private void OnSpellingToggled(object sender, RoutedEventArgs e)
@@ -207,7 +230,13 @@ public sealed partial class ProfilesDialog : ContentDialog
             speakers,
             (EnhanceBox.SelectedItem as EnhanceChoice)?.Value,
             SpellingSwitch.IsOn ? (CorrectBox.SelectedItem as Choice)?.File : null,
-            SpellingSwitch.IsOn);
+            SpellingSwitch.IsOn,
+            VadSwitch.IsOn,
+            VadThresholdBox.Value,
+            (int)VadMinSpeechBox.Value,
+            (int)VadMinSilenceBox.Value,
+            (int)VadSpeechPadBox.Value,
+            VadOverlapBox.Value);
 
         var index = _profiles.IndexOf(_selected);
         _profiles[index] = profile;

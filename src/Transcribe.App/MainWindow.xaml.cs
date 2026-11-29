@@ -63,10 +63,9 @@ public sealed partial class MainWindow : Window
             new DevicePage(_recordings),
             new CloudPage(_recordings),
             new LocalPage(this),
-            new OutputPage(),
             new ProcessingPage(_recordings),
         ];
-        ((ProcessingPage)_workbenchPages[5]).RestartRequested += OnRestartRequested;
+        ((ProcessingPage)_workbenchPages[4]).RestartRequested += OnRestartRequested;
 
         // The wizard only shows while the environment (whisper, llama, plaude
         // CLI) is not set up; otherwise the workbench starts at the source page.
@@ -184,7 +183,7 @@ public sealed partial class MainWindow : Window
 
     private void WorkbenchPage_StateChanged(object? sender, EventArgs e) => UpdateWorkbenchNav();
 
-    /// <summary>The step names shown in the nav bar (the source page is one step).</summary>
+    /// <summary>The step names shown in the nav bar (the source page and the file list are one step each).</summary>
     private string[] WorkbenchSteps() =>
     [
         "Source",
@@ -194,7 +193,6 @@ public sealed partial class MainWindow : Window
             "local" => "Audio files",
             _ => "Plaud Note device",
         },
-        "Output",
         "Processing",
     ];
 
@@ -202,13 +200,12 @@ public sealed partial class MainWindow : Window
     {
         0 => 0,
         1 or 2 or 3 => 1,
-        4 => 2,
-        _ => 3,
+        _ => 2,
     };
 
     private void UpdateWorkbenchNav()
     {
-        if (_workbenchIndex == 5)
+        if (_workbenchIndex == 4)
         {
             // the processing page carries its own buttons
             NavBar.Visibility = Visibility.Collapsed;
@@ -220,26 +217,18 @@ public sealed partial class MainWindow : Window
         var step = WorkbenchStepIndex();
         StepText.Text = $"{steps[step]}  ({step + 1} of {steps.Length})";
         BackButton.IsEnabled = _workbenchIndex != 0;
-        NextButton.Content = _workbenchIndex == 4 ? "Transcribe" : "Next";
+        // the file list is the last step before the run starts
+        NextButton.Content = _workbenchIndex is 1 or 2 or 3 ? "Transcribe" : "Next";
         NextButton.IsEnabled = _workbenchCurrent?.CanGoForward(_workbenchContext) ?? false;
     }
 
-    private int WorkbenchBackTarget() => _workbenchIndex switch
-    {
-        1 or 2 or 3 => 0,
-        4 => _workbenchContext.Source switch
-        {
-            "cloud" => 2,
-            "local" => 3,
-            _ => 1,
-        },
-        _ => 0,
-    };
+    // the only page you can go back from is the file list, to the source page
+    private int WorkbenchBackTarget() => 0;
 
     private void OnRestartRequested(object? sender, EventArgs e)
     {
         _workbenchContext.Items.Clear();
-        ((ProcessingPage)_workbenchPages[5]).Reset();
+        ((ProcessingPage)_workbenchPages[4]).Reset();
         _ = EnterWorkbench(0);
     }
 
@@ -254,7 +243,7 @@ public sealed partial class MainWindow : Window
                 _ = ShowWizardPage(_wizardIndex - 1);
             }
         }
-        else if (_workbenchIndex != 0 && _workbenchIndex != 5)
+        else if (_workbenchIndex != 0 && _workbenchIndex != 4)
         {
             _ = EnterWorkbench(WorkbenchBackTarget());
         }
@@ -286,11 +275,9 @@ public sealed partial class MainWindow : Window
                 });
                 break;
             case 1 or 2 or 3:
+                // the file list's "Transcribe" starts the run with the marked files
                 _workbenchCurrent?.CommitSelection(_workbenchContext);
                 _ = EnterWorkbench(4);
-                break;
-            case 4:
-                _ = EnterWorkbench(5);
                 break;
         }
     }

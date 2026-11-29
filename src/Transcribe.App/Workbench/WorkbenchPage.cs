@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
+using WinRT;
 
 namespace Transcribe.App.Workbench;
 
@@ -17,31 +18,73 @@ public sealed record WorkbenchItem(
     double? DurationSeconds)
 {
     /// <summary>
-    /// The per-file settings the user tunes on the Output page (profile,
-    /// language + VAD); persisted in <c>plaud.json</c> keyed by the recording
-    /// id.
+    /// The per-file settings (the applied profile; the speaker names are
+    /// added after the run); persisted in <c>plaud.json</c> keyed by the
+    /// recording id.
     /// </summary>
     public FileSettings Settings { get; init; } = new();
 
-    /// <summary>The selectable languages (for the per-file language box).</summary>
-    public IReadOnlyList<Language> Languages { get; } = Models.Languages;
-
-    /// <summary>One selectable profile of the per-file profile box.</summary>
+    /// <summary>One selectable profile of a file-list row's profile box.</summary>
     public sealed record ProfileChoice(string? Name, string Label)
     {
         public override string ToString() => Label;
     }
-
-    /// <summary>The selectable profiles (the first one is "no profile").</summary>
-    public IReadOnlyList<ProfileChoice> ProfileChoices { get; init; } = [];
 }
 
-/// <summary>The per-file settings for a newly selected item: the saved ones, or the defaults (the global language, VAD on).</summary>
-public static class FileSettingsSeed
+/// <summary>
+/// The shared behavior of the file-list source pages (device, cloud, local):
+/// the rows' profile choices, persisting a row's profile choice, and the
+/// "New profile ..." dialog.
+/// </summary>
+public static class FileList
 {
-    public static FileSettings Seed(WorkbenchContext context, string id) =>
-        PlaudState.LoadFileSettings(id, context.BaseDir)
-        ?? new FileSettings(Language: context.Language);
+    /// <summary>The profile choices of one row: "No profile" first, then the saved profiles.</summary>
+    public static IReadOnlyList<WorkbenchItem.ProfileChoice> Choices(IReadOnlyList<Profile> profiles) =>
+    [
+        new WorkbenchItem.ProfileChoice(null, "No profile"),
+        .. profiles.Select(p => new WorkbenchItem.ProfileChoice(p.Name, p.Name)),
+    ];
+
+    /// <summary>The per-file settings a row commits: the saved ones with the row's profile applied.</summary>
+    public static FileSettings Settings(WorkbenchContext context, string id, string? profile) =>
+        (PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings())
+        with { Profile = profile };
+
+    /// <summary>Persists a row's profile choice (keeping the saved speaker names).</summary>
+    public static void SaveProfile(WorkbenchContext context, string id, string? profile)
+    {
+        var settings = PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+        PlaudState.SaveFileSettings(id, settings with { Profile = profile }, context.BaseDir);
+    }
+
+    /// <summary>
+    /// The choice object for a profile name (the "No profile" choice for
+    /// <see langword="null"/>; a deleted profile falls back to it).
+    /// </summary>
+    public static WorkbenchItem.ProfileChoice? ChoiceFor(
+        string? profile, IReadOnlyList<WorkbenchItem.ProfileChoice> choices) =>
+        profile is null
+            ? choices[0]
+            : choices.FirstOrDefault(c => c.Name == profile) ?? choices[0];
+
+    /// <summary>
+    /// Opens the profile manager (anchored at <paramref name="page"/>); on
+    /// save, <paramref name="onSaved"/> runs with the new profile list.
+    /// </summary>
+    public static Task ShowProfilesDialogAsync(
+        WorkbenchPage page, WorkbenchContext context, Action<IReadOnlyList<Profile>> onSaved)
+    {
+        var dialog = new ProfilesDialog(context.Profiles, context.BaseDir)
+        {
+            XamlRoot = page.XamlRoot,
+        };
+        dialog.ProfilesSaved += (_, profiles) =>
+        {
+            context.Profiles = profiles;
+            onSaved(profiles);
+        };
+        return dialog.ShowAsync().AsTask();
+    }
 }
 
 /// <summary>
@@ -105,7 +148,7 @@ public sealed class WorkbenchContext
 }
 
 /// <summary>
-/// Base class for the workbench pages (source, device, cloud, local, output,
+/// Base class for the workbench pages (source, device, cloud, local,
 /// processing). Pages are UserControls; the host calls <see cref="LoadAsync"/>
 /// when the page becomes current, asks <see cref="CanGoForward"/> for the Next
 /// button, and calls <see cref="CommitSelection"/> before leaving a source
