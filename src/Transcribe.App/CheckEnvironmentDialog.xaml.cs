@@ -28,6 +28,10 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
     public CheckEnvironmentDialog(SetupService service)
     {
         InitializeComponent();
+        // raise the hardcoded ContentDialogMaxWidth cap (548,
+        // microsoft-ui-xaml#424): the status rows are wider than the default
+        // card and the template would clip them at its right edge
+        Resources["ContentDialogMaxWidth"] = 820.0;
         _service = service;
         _ = UpdateAsync();
     }

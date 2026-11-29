@@ -3,22 +3,39 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Check environment"
-    Width="600"
+    Width="720"
     MinHeight="340"
     CloseButtonText="Close">
-    <StackPanel Spacing="12">
-        <TextBlock x:Name="SystemText" FontSize="13" Opacity="0.8" TextWrapping="Wrap" />
-        <StackPanel x:Name="StatusPanel" Spacing="6" />
-        <ProgressBar x:Name="BusyBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" />
-        <TextBlock x:Name="BusyText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
-        <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
-            <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
-        </ScrollViewer>
-        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
-            <Button x:Name="SetupToolsButton" Content="Set up missing tools" Click="OnSetupTools" IsEnabled="False" />
-            <Button x:Name="SetupPlaudeButton" Content="Set up plaude CLI" Click="OnSetupPlaude" IsEnabled="False" />
-            <Button x:Name="SetupPyannoteButton" Content="Set up speaker attribution" Click="OnSetupPyannote" IsEnabled="False" />
-            <Button Content="Run setup wizard" Click="OnWizard" />
+    <!-- the whole content scrolls: on a small window (or with long status
+         details) the dialog must never cut off the buttons -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+            <TextBlock x:Name="SystemText" FontSize="13" Opacity="0.8" TextWrapping="Wrap" />
+            <StackPanel x:Name="StatusPanel" Spacing="6" />
+            <ProgressBar x:Name="BusyBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" />
+            <TextBlock x:Name="BusyText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+            <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+            </ScrollViewer>
+            <!-- a 2x2 grid of setup actions: a single line of four buttons
+                 does not fit on narrow windows (WinUI 3 has no WrapPanel) -->
+            <Grid ColumnSpacing="8" RowSpacing="8" HorizontalAlignment="Left">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Button Grid.Row="0" Grid.Column="0" x:Name="SetupToolsButton"
+                        Content="Set up missing tools" Click="OnSetupTools" IsEnabled="False" />
+                <Button Grid.Row="0" Grid.Column="1" x:Name="SetupPlaudeButton"
+                        Content="Set up plaude CLI" Click="OnSetupPlaude" IsEnabled="False" />
+                <Button Grid.Row="1" Grid.Column="0" x:Name="SetupPyannoteButton"
+                        Content="Set up speaker attribution" Click="OnSetupPyannote" IsEnabled="False" />
+                <Button Grid.Row="1" Grid.Column="1" Content="Run setup wizard" Click="OnWizard" />
+            </Grid>
         </StackPanel>
-    </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

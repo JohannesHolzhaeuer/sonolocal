@@ -38,6 +38,11 @@ public sealed partial class SpeakerNamesDialog : ContentDialog
     public SpeakerNamesDialog(IReadOnlyList<SpeakerNamesSection> sections)
     {
         InitializeComponent();
+        // raise the hardcoded ContentDialogMaxWidth cap (548,
+        // microsoft-ui-xaml#424); the MinWidth keeps the card at its classic
+        // width (the content is only ~280 wide)
+        Resources["ContentDialogMaxWidth"] = 820.0;
+        Resources["ContentDialogMinWidth"] = 548.0;
         foreach (var section in sections)
         {
             var panel = new StackPanel { Spacing = 10 };
