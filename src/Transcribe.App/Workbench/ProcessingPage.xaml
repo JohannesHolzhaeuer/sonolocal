@@ -36,6 +36,7 @@
                  and the transcripts relabeled -->
             <Button x:Name="NameSpeakersButton" Content="Name speakers ..." Click="OnNameSpeakers" IsEnabled="False" />
             <Button x:Name="StartAgainButton" Content="Start again" Click="OnStartAgain" IsEnabled="False" />
+            <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel" IsEnabled="False" />
         </StackPanel>
     </StackPanel>
 </wb:WorkbenchPage>

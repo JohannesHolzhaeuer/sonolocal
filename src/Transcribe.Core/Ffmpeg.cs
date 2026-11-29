@@ -102,13 +102,14 @@ public static class Ffmpeg
         Action<string> milestone,
         int timeoutMs = DefaultTimeoutMs,
         Action<string>? onLogLine = null,
-        ProcessRunner.StreamingRunner? streaming = null)
+        ProcessRunner.StreamingRunner? streaming = null,
+        CancellationToken cancellationToken = default)
     {
         milestone($"converting {Path.GetFileName(source)} to FLAC ...");
-        var (rc, output) = onLogLine is null
+        var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
             ? runner(BuildConvertCommand(ffmpeg, source, dest), null, timeoutMs)
             : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
-                BuildConvertCommand(ffmpeg, source, dest), timeoutMs, onLogLine);
+                BuildConvertCommand(ffmpeg, source, dest), timeoutMs, onLogLine, cancellationToken);
         if (rc != 0)
         {
             throw new ProcessingException($"ffmpeg failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -138,14 +139,15 @@ public static class Ffmpeg
         AudioEnhanceSettings settings,
         int timeoutMs = DefaultTimeoutMs,
         Action<string>? onLogLine = null,
-        ProcessRunner.StreamingRunner? streaming = null)
+        ProcessRunner.StreamingRunner? streaming = null,
+        CancellationToken cancellationToken = default)
     {
         milestone($"improving {Path.GetFileName(source)} (high-pass + loudness normalization) ...");
         var command = BuildEnhanceCommand(ffmpeg, source, dest, settings);
-        var (rc, output) = onLogLine is null
+        var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
             ? runner(command, null, timeoutMs)
             : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
-                command, timeoutMs, onLogLine);
+                command, timeoutMs, onLogLine, cancellationToken);
         if (rc != 0)
         {
             throw new ProcessingException($"ffmpeg failed (exit code {rc}): {Transcriber.Tail(output)}");

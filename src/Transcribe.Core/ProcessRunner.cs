@@ -17,13 +17,14 @@ public static class ProcessRunner
     /// returns the exit code and both captured streams.
     /// </summary>
     public delegate (int ReturnCode, string Stdout, string Stderr) StreamingRunner(
-        string[] command, int timeoutMs, Action<string>? onStdoutLine, Action<string>? onStderrLine);
+        string[] command, int timeoutMs, Action<string>? onStdoutLine, Action<string>? onStderrLine,
+        CancellationToken cancellationToken);
 
     /// <summary>The default streaming seam: the shared process runner, line by line.</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static StreamingRunner DefaultStreamingRunner(string toolName) => (command, timeoutMs, onStdoutLine, onStderrLine) =>
+    public static StreamingRunner DefaultStreamingRunner(string toolName) => (command, timeoutMs, onStdoutLine, onStderrLine, cancellationToken) =>
     {
-        var (returnCode, stdout, stderr) = Run(command, timeoutMs, null, toolName, onStderrLine, onStdoutLine);
+        var (returnCode, stdout, stderr) = Run(command, timeoutMs, null, toolName, onStderrLine, onStdoutLine, cancellationToken);
         return (returnCode, stdout, stderr);
     };
 
@@ -32,12 +33,13 @@ public static class ProcessRunner
     /// environment override; returns the exit code and both captured streams.
     /// </summary>
     public delegate (int ReturnCode, string Stdout, string Stderr) CommandRunner(
-        string[] command, int timeoutMs, IDictionary<string, string>? environment);
+        string[] command, int timeoutMs, IDictionary<string, string>? environment,
+        CancellationToken cancellationToken);
 
     /// <summary>The default command seam: the shared process runner.</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static CommandRunner DefaultCommandRunner(string toolName) => (command, timeoutMs, environment) =>
-        Run(command, timeoutMs, environment, toolName);
+    public static CommandRunner DefaultCommandRunner(string toolName) => (command, timeoutMs, environment, cancellationToken) =>
+        Run(command, timeoutMs, environment, toolName, cancellationToken: cancellationToken);
 
     /// <summary>
     /// Runs one command through the streaming seam, forwarding the lines of both
@@ -45,9 +47,10 @@ public static class ProcessRunner
     /// the combined output (stdout, then stderr).
     /// </summary>
     public static (int ReturnCode, string Output) RunLogged(
-        StreamingRunner streaming, string[] command, int timeoutMs, Action<string> onLogLine)
+        StreamingRunner streaming, string[] command, int timeoutMs, Action<string> onLogLine,
+        CancellationToken cancellationToken = default)
     {
-        var (returnCode, stdout, stderr) = streaming(command, timeoutMs, onLogLine, onLogLine);
+        var (returnCode, stdout, stderr) = streaming(command, timeoutMs, onLogLine, onLogLine, cancellationToken);
         return (returnCode, stdout + "\n" + stderr);
     }
 
@@ -64,7 +67,8 @@ public static class ProcessRunner
         IDictionary<string, string>? environment = null,
         string toolName = "the process",
         Action<string>? onStderrLine = null,
-        Action<string>? onStdoutLine = null)
+        Action<string>? onStdoutLine = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
@@ -98,6 +102,19 @@ public static class ProcessRunner
             }
 
             process.Start();
+            // a cancellation kills the process tree; the wait below then
+            // returns and ThrowIfCancellationRequested surfaces the cancellation
+            using var registration = cancellationToken.Register(() =>
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                    // the process already exited
+                }
+            });
             // read the streams on side threads: reading them sequentially can
             // deadlock once a pipe buffer fills up. A stream is captured whole
             // (byte for byte) or line by line (with the line callback), never
@@ -149,6 +166,7 @@ public static class ProcessRunner
                 // grandchildren can keep the pipes open, so the joins are bounded
                 stdoutReader.Join(TimeSpan.FromSeconds(5));
                 stderrReader.Join(TimeSpan.FromSeconds(5));
+                cancellationToken.ThrowIfCancellationRequested();
                 return (1, "", $"{toolName} timed out");
             }
 
@@ -156,12 +174,13 @@ public static class ProcessRunner
             process.WaitForExit();
             stdoutReader.Join(TimeSpan.FromSeconds(5));
             stderrReader.Join(TimeSpan.FromSeconds(5));
+            cancellationToken.ThrowIfCancellationRequested();
             return (
                 process.ExitCode,
                 onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),
                 onStderrLine is null ? stderrWhole.ToString() : stderrLined.ToString());
         }
-        catch (Exception)
+        catch (Exception exc) when (exc is not OperationCanceledException)
         {
             return (1, "", $"{toolName} could not be started");
         }

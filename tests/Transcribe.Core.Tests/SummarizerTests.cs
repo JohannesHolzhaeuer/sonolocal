@@ -189,7 +189,7 @@ public class SummarizerTests
         var promptDir = Path.Combine(dir.Path, "prompts");
         var logLines = new List<string>();
         string[]? command = null;
-        var streaming = (ProcessRunner.StreamingRunner)((cmd, timeoutMs, onStdoutLine, onStderrLine) =>
+        var streaming = (ProcessRunner.StreamingRunner)((cmd, timeoutMs, onStdoutLine, onStderrLine, _) =>
         {
             command = cmd;
             onStdoutLine("generated text line");
@@ -218,7 +218,7 @@ public class SummarizerTests
                 "llama", "m.gguf", dir.CreateFile("t.txt", "x"), Path.Combine(dir.Path, "s.md"),
                 (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
                 onLogLine: _ => { },
-                streaming: (_, _, _, _) => (3, "model error", "")));
+                streaming: (_, _, _, _, _) => (3, "model error", "")));
         Assert.Contains("llama failed (exit code 3)", exc.Message);
         Assert.Contains("model error", exc.Message);
     }

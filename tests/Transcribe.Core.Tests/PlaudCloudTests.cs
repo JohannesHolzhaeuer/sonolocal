@@ -232,7 +232,7 @@ public class PlaudCloudTests
         public int Exit { get; set; }
         public string Stdout { get; set; } = "";
 
-        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string> environment)
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string> environment, CancellationToken cancellationToken)
         {
             Calls.Add((command, timeoutMs, environment));
             return (Exit, Stdout, "");

@@ -190,12 +190,15 @@ public static class Transcriber
         ProcessRunner.StreamingRunner? streaming = null,
         string language = "auto",
         VadSettings? vad = null,
-        string? vadModel = null)
+        string? vadModel = null,
+        CancellationToken cancellationToken = default)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
         int rc;
         string output;
-        if (onProgress is null && onLogLine is null)
+        // the plain runner has no cancellation token, so a cancellable run goes
+        // through the streaming seam (which forwards the token to the process)
+        if (onProgress is null && onLogLine is null && !cancellationToken.CanBeCanceled)
         {
             (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
                 language: language, vad: vad, vadModel: vadModel), null, timeoutMs);
@@ -215,7 +218,8 @@ public static class Transcriber
                     }
 
                     onLogLine?.Invoke(line);
-                });
+                },
+                cancellationToken);
             rc = streamRc;
             output = stdout + "\n" + stderr;
         }

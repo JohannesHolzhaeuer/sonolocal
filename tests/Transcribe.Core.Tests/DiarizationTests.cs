@@ -40,6 +40,17 @@ public class DiarizationTests
     }
 
     [Fact]
+    public void Run_WithACancellableTokenAndNoStreamingSeamFallsBackToTheDefaultRunner()
+    {
+        using var cts = new CancellationTokenSource();
+        var (rc, output) = Diarization.Run(
+            "C:\\nonexistent\\python.exe", "C:\\nonexistent\\diarize.py", "a.flac", "out.rttm",
+            "base", "hf", (_, _, _) => (0, ""), streaming: null, cancellationToken: cts.Token);
+        Assert.Equal(1, rc);
+        Assert.Contains("could not be started", output);
+    }
+
+    [Fact]
     public void DriverScript_UsesThePinnedModelAndTheEnvironmentToken()
     {
         Assert.Contains(Diarization.ModelId, Diarization.DriverScript);

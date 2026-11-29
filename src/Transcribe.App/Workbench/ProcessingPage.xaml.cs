@@ -22,6 +22,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
     private WorkbenchContext? _context;
     private bool _started;
     private bool _running;
+    private CancellationTokenSource? _cts;
 
     /// <summary>Raised when the user clicks "Start again".</summary>
     public event EventHandler? RestartRequested;
@@ -51,6 +52,9 @@ public sealed partial class ProcessingPage : WorkbenchPage
     /// <summary>Prepares the page for the next run (after "Start again").</summary>
     public void Reset()
     {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
         _started = false;
         _running = false;
         StatusText.Text = "";
@@ -63,6 +67,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
         Interlocked.Exchange(ref _logFlushScheduled, 0);
         StartAgainButton.IsEnabled = false;
         NameSpeakersButton.IsEnabled = false;
+        CancelButton.IsEnabled = false;
     }
 
     // -- the run -----------------------------------------------------------------
@@ -80,6 +85,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
         LlamaEta.Text = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
 
         _running = true;
+        _cts = new CancellationTokenSource();
         SetButtons();
         LogText.Text = "";
         StatusText.Text = "working ... this runs locally; nothing leaves the machine.";
@@ -119,12 +125,17 @@ public sealed partial class ProcessingPage : WorkbenchPage
                 whisper, llama,
                 runPrompt,
                 context.SpeakerAttribution, context.HfToken,
-                system: context.System, backend: context.LlamaBackend);
+                system: context.System, backend: context.LlamaBackend,
+                cancellationToken: _cts.Token);
             StatusText.Text = $"All done — {done} recording(s) processed. "
                 + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
             ProgressBar.Value = 100;
             ProgressText.Text = "100%";
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText.Text = "cancelled - finished recordings are kept; run again to continue the rest.";
         }
         catch (Exception exc)
         {
@@ -143,6 +154,8 @@ public sealed partial class ProcessingPage : WorkbenchPage
         finally
         {
             _running = false;
+            _cts.Dispose();
+            _cts = null;
             SetButtons();
         }
     }
@@ -163,6 +176,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
         StartAgainButton.IsEnabled = !_running;
         // naming is only possible once a run has produced speaker attributions
         NameSpeakersButton.IsEnabled = !_running && HasAttributedRecordings();
+        CancelButton.IsEnabled = _running;
     }
 
     /// <summary>True when at least one item of the current run has a speaker attribution.</summary>
@@ -245,6 +259,14 @@ public sealed partial class ProcessingPage : WorkbenchPage
     // -- actions --------------------------------------------------------------------
 
     private void OnStartAgain(object sender, RoutedEventArgs e) => RestartRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Cancels the running job; finished recordings are kept.</summary>
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        CancelButton.IsEnabled = false;
+        StatusText.Text = "cancelling ...";
+        _cts?.Cancel();
+    }
 
     /// <summary>
     /// Opens the speaker naming dialog for the attributed recordings of this

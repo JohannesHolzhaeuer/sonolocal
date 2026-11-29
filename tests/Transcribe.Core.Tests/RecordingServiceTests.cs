@@ -25,7 +25,10 @@ public class RecordingServiceTests : IDisposable
         /// <summary>What <c>files list --output json</c> prints.</summary>
         public string Payload { get; set; } = DevicePayload;
 
-        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment)
+        /// <summary>When set, the pull-one command writes the WAV and then throws a cancellation.</summary>
+        public bool ThrowOnPull { get; set; }
+
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment, CancellationToken cancellationToken)
         {
             Calls.Add((command, timeoutMs));
             if (command.Any(x => x == "pull-one"))
@@ -34,6 +37,10 @@ public class RecordingServiceTests : IDisposable
                 var dest = command[Array.IndexOf(command, "-o") + 1];
                 Directory.CreateDirectory(dest);
                 File.WriteAllText(Path.Combine(dest, id + ".wav"), "wav");
+                if (ThrowOnPull)
+                {
+                    throw new OperationCanceledException();
+                }
             }
 
             return (Plaud.ExitOk, command.Any(x => x == "list") ? Payload : "", "");
@@ -140,7 +147,7 @@ public class RecordingServiceTests : IDisposable
             " Page 1",
         ]);
 
-        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment)
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment, CancellationToken cancellationToken)
         {
             Calls.Add((command, timeoutMs, environment));
             if (Exit != 0)
@@ -246,7 +253,7 @@ public class RecordingServiceTests : IDisposable
                     FindPlaud = findPlaud ?? (() => "C:\\plaude.exe"),
                     PlaudeCommand = Plaude.Run,
                     Runner = ModelRunner.Run,
-                    EnsureModel = model => Task.FromResult(model.File),
+                    EnsureModel = (model, _) => Task.FromResult(model.File),
                     FindTool = findTool ?? (spec => spec.Name == "whisper" ? "C:\\tools\\whisper.exe" : "C:\\tools\\llama.exe"),
                     DownloadFile = Download.Run,
                     FindPlaudCloud = () => (CloudNode, CloudCli),
@@ -501,7 +508,7 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(
             null, null,
             logLine: logLines.Add,
-            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");
                 File.WriteAllText(cmd[^1], "flac");
@@ -681,7 +688,7 @@ public class RecordingServiceTests : IDisposable
             null, null,
             progress: progress.Add,
             logLine: logLines.Add,
-            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 onStdoutLine("generated text line");
                 onStderrLine("llama banner line");
@@ -751,7 +758,7 @@ public class RecordingServiceTests : IDisposable
             seams: new RecordingService.RecordingServiceSeams
             {
                 FindPlaud = () => "C:\\plaude.exe",
-                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
+                PlaudeCommand = (_, _, _, _) => (Plaud.ExitOk, "[]", ""),
                 Runner = new FakeModels().Run,
                 FindTool = spec => "C:\\tools\\llama.exe",
                 DownloadFile = download.Run,
@@ -778,8 +785,8 @@ public class RecordingServiceTests : IDisposable
             recordings,
             seams: new RecordingService.RecordingServiceSeams
             {
-                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
-                EnsureModel = _ => Task.FromResult("m"),
+                PlaudeCommand = (_, _, _, _) => (Plaud.ExitOk, "[]", ""),
+                EnsureModel = (_, _) => Task.FromResult("m"),
                 Runner = (_, _, _) => (0, ""),
             });
         WriteRecordingFile(Plaud.AudioPath(recordings, "1730000000"), "wav");
@@ -1033,8 +1040,8 @@ public class RecordingServiceTests : IDisposable
             recordings,
             seams: new RecordingService.RecordingServiceSeams
             {
-                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
-                EnsureModel = _ => Task.FromResult("m"),
+                PlaudeCommand = (_, _, _, _) => (Plaud.ExitOk, "[]", ""),
+                EnsureModel = (_, _) => Task.FromResult("m"),
                 Runner = (cmd, _, _) =>
                 {
                     commands.Add(cmd);
@@ -1161,7 +1168,7 @@ public class RecordingServiceTests : IDisposable
             {
                 PlaudeCommand = s.Plaude.Run,
                 Runner = s.ModelRunner.Run,
-                EnsureModel = model => Task.FromResult(model.File),
+                EnsureModel = (model, _) => Task.FromResult(model.File),
                 DownloadFile = s.Download.Run,
                 FindPlaudCloud = () => (Setup.CloudNode, Setup.CloudCli),
                 CloudCommand = s.Cloud.Run,
@@ -1411,7 +1418,7 @@ public class RecordingServiceTests : IDisposable
     {
         var seen = new List<double?>();
         var streamingCommands = new List<string[]>();
-        using var s = new Setup(null, null, progress: seen.Add, streaming: (cmd, _, _, line) =>
+        using var s = new Setup(null, null, progress: seen.Add, streaming: (cmd, _, _, line, _) =>
         {
             streamingCommands.Add(cmd);
             line("read_audio_data: reading audio data ...");
@@ -1512,7 +1519,7 @@ public class RecordingServiceTests : IDisposable
         var logLines = new List<string>();
         using var s = new Setup(
             null, null,
-            streaming: (cmd, _, _, line) =>
+            streaming: (cmd, _, _, line, _) =>
             {
                 line("read_audio_data: reading audio data ...");
                 line("whisper_print_progress_callback: progress =  42%");
@@ -1539,7 +1546,7 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(
             null, null,
             logLine: logLines.Add,
-            lineStreaming: (_, _, onStdoutLine, onStderrLine) =>
+            lineStreaming: (_, _, onStdoutLine, onStderrLine, _) =>
             {
                 onStdoutLine("generated summary line");
                 onStderrLine("llama banner line");
@@ -1563,7 +1570,7 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(
             null, null,
             logLine: logLines.Add,
-            lineStreaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 onStderrLine("Stream #0:0 -> #0:0 (pcm_s16le (native) -> flac (native))");
                 File.WriteAllText(cmd[^1], "flac");
@@ -1735,7 +1742,7 @@ public class RecordingServiceTests : IDisposable
     public async Task AttributeSpeakersAsync_AReTranscriptionWithALogLineStreams()
     {
         var logLines = new List<string>();
-        using var s = new Setup(null, null, streaming: (cmd, _, _, line) =>
+        using var s = new Setup(null, null, streaming: (cmd, _, _, line, _) =>
         {
             line("whisper_print_progress_callback: progress = 100%");
             var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
@@ -2401,5 +2408,162 @@ public class RecordingServiceTests : IDisposable
     public void DescribeDuration_Formats(double seconds, string expected)
     {
         Assert.Equal(expected, RecordingService.DescribeDuration(seconds));
+    }
+
+    // -- cancellation -------------------------------------------------------------------
+
+    [Fact]
+    public async Task DownloadAsync_CancellationLeavesNoPartialAudio()
+    {
+        using var s = new Setup(null, null);
+        s.Plaude.ThrowOnPull = true;
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.DownloadAsync("1730000000", "ble", null, cts.Token));
+        Assert.False(File.Exists(Plaud.AudioPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Plaud.AsrPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_CancellationLeavesNoTranscriptAndARerunProcessesIt()
+    {
+        var cancel = true;
+        using var s = new Setup(null, null, streaming: (cmd, _, _, line, _) =>
+        {
+            var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+            File.WriteAllText(baseName + ".txt", "PARTIAL");
+            if (cancel)
+            {
+                throw new OperationCanceledException();
+            }
+
+            File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
+            return (0, "", "");
+        });
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.TranscribeAsync("1730000001", s.Whisper, cancellationToken: cts.Token));
+        Assert.False(File.Exists(Plaud.TranscriptPath(s.RecordingsDir, "1730000001")));
+
+        cancel = false;
+        var transcript = await s.Service.TranscribeAsync("1730000001", s.Whisper, cancellationToken: cts.Token);
+        Assert.Equal("TRANSCRIPT", File.ReadAllText(transcript));
+    }
+
+    [Fact]
+    public async Task EnhanceAudioAsync_CancellationLeavesNoEnhancedAudio()
+    {
+        using var s = new Setup(null, null, lineStreaming: (cmd, _, _, _, _) =>
+        {
+            File.WriteAllText(cmd[^1], "flac");
+            throw new OperationCanceledException();
+        });
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.EnhanceAudioAsync("1730000000", cancellationToken: cts.Token));
+        Assert.False(File.Exists(Plaud.EnhancedAudioPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_CancellationLeavesNoSummary()
+    {
+        using var s = new Setup(null, null, lineStreaming: (_, _, _, _, _) => throw new OperationCanceledException());
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.SummarizeAsync("1730000000", s.Llama, cts.Token));
+        Assert.False(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_CancellationLeavesNoRawCopy()
+    {
+        using var s = new Setup(null, null, lineStreaming: (_, _, _, _, _) => throw new OperationCanceledException());
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: cts.Token));
+        Assert.False(File.Exists(Plaud.RawTranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_CancellationLeavesNoRttm()
+    {
+        using var s = new Setup(null, null, lineStreaming: (cmd, _, _, _, _) =>
+        {
+            File.WriteAllText(cmd[^1], "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n");
+            throw new OperationCanceledException();
+        });
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: cts.Token));
+        Assert.False(File.Exists(Diarization.RtFileFor(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_WithACancellableTokenUsesTheStreamingSeam()
+    {
+        var rttm = "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\nSPEAKER rec 1 2.000 2.000 <NA> <NA> SPEAKER_01 <NA> <NA>\n";
+        using var s = new Setup(null, null, lineStreaming: (cmd, _, _, _, _) =>
+        {
+            File.WriteAllText(cmd[^1], rttm);
+            return (0, "", "");
+        });
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        using var cts = new CancellationTokenSource();
+        var transcript = await s.Service.AttributeSpeakersAsync(
+            "1730000000", s.Whisper, null, "hf_1", cancellationToken: cts.Token);
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+    }
+
+    [Fact]
+    public async Task DownloadCloudAsync_CancellationLeavesNoPart()
+    {
+        using var s = new Setup(null, null);
+        s.Download.Failure = new OperationCanceledException();
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192", cts.Token));
+        Assert.Empty(Directory.GetFiles(Plaud.RecordingDir(s.RecordingsDir, "7f3a9c2e1b4d5f608192")));
+    }
+
+    [Fact]
+    public async Task ImportAsync_CancellationLeavesNoFlac()
+    {
+        using var s = new Setup(null, null, lineStreaming: (cmd, _, _, _, _) =>
+        {
+            File.WriteAllText(cmd[^1], "flac");
+            throw new OperationCanceledException();
+        });
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "MP3");
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.ImportAsync(source, cts.Token));
+        Assert.False(File.Exists(Path.Combine(s.RecordingsDir, "talk", "talk.flac")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_CancelledTokenStopsBeforeTheFirstItem()
+    {
+        using var s = new Setup(null, null);
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.ProcessItemsAsync(
+                [new RecordingService.WorkItem("1730000000", "local")],
+                s.Whisper, s.Llama, cancellationToken: cts.Token));
+        Assert.Empty(s.ModelRunner.Commands);
     }
 }

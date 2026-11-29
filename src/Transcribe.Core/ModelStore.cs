@@ -39,7 +39,7 @@ public sealed class ModelStore
     /// Returns the cached path of the model, downloading it first when missing.
     /// The download may take a while for large models; milestones report it.
     /// </summary>
-    public async Task<string> EnsureAsync(ModelInfo model)
+    public async Task<string> EnsureAsync(ModelInfo model, CancellationToken cancellationToken = default)
     {
         var path = ModelPath(model);
         if (File.Exists(path))
@@ -65,7 +65,7 @@ public sealed class ModelStore
 
         try
         {
-            await _downloadFile(model.DownloadUrl, part, OnProgress(), CancellationToken.None).ConfigureAwait(false);
+            await _downloadFile(model.DownloadUrl, part, OnProgress(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
