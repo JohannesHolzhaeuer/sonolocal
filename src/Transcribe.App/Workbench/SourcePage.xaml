@@ -33,5 +33,12 @@
                 </StackPanel>
             </Button>
         </StackPanel>
+        <!-- remembering the choice (persisted when the run goes on with it)
+             skips this step: the next start opens the file list directly -->
+        <CheckBox
+            x:Name="RememberCheckBox"
+            Content="Remember this source, skip this step on the next start"
+            Checked="OnRememberToggled"
+            Unchecked="OnRememberToggled" />
     </StackPanel>
 </wb:WorkbenchPage>

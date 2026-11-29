@@ -91,6 +91,12 @@ public sealed class WorkbenchContext
     /// <summary>The selected input source: "device" | "cloud" | "local".</summary>
     public string Source { get; set; } = "device";
 
+    /// <summary>
+    /// Whether a source is remembered (saved in <c>plaud.json</c>): a new run
+    /// starts at the remembered source's file list, the source page is skipped.
+    /// </summary>
+    public bool RememberSource { get; set; }
+
     /// <summary>Device connection: "ble" | "usb".</summary>
     public string DeviceBackend { get; set; } = "ble";
 
@@ -130,9 +136,9 @@ public sealed class WorkbenchContext
 /// Base class for the workbench pages (source, device, cloud, local,
 /// processing). Pages are UserControls; the host calls <see cref="LoadAsync"/>
 /// when the page becomes current, asks <see cref="CanGoForward"/> for the Next
-/// button, and calls <see cref="CommitSelection"/> before leaving a source
-/// page. Long-running steps report through <see cref="ShowMilestone"/> and
-/// <see cref="ShowProgress"/>.
+/// button, and calls <see cref="CommitSelection"/> before leaving the source
+/// page and the file lists. Long-running steps report through
+/// <see cref="ShowMilestone"/> and <see cref="ShowProgress"/>.
 /// </summary>
 public abstract class WorkbenchPage : UserControl
 {
@@ -161,7 +167,11 @@ public abstract class WorkbenchPage : UserControl
     /// </summary>
     public virtual void RefreshProfiles(IReadOnlyList<Profile> profiles) { }
 
-    /// <summary>Writes the items the user selected on this page into the context.</summary>
+    /// <summary>
+    /// Applies the page's choice when the run goes on with it (the source
+    /// page: remembers or forgets the input source for the next start; the
+    /// file lists: writes the selected items into the context).
+    /// </summary>
     public virtual void CommitSelection(WorkbenchContext context) { }
 
     /// <summary>A milestone line of the step currently running on this page.</summary>

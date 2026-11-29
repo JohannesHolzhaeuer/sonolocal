@@ -43,7 +43,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de", true)
+            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "cloud")
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
@@ -83,7 +83,8 @@ public class PlaudStateTests
         Assert.True(profile.AudioEnhance);
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", profile.CorrectModel);
-        Assert.Equal(9, PlaudState.SchemaVersion);
+        Assert.Equal("cloud", settings.Source);
+        Assert.Equal(10, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -305,6 +306,55 @@ public class PlaudStateTests
         // the default (false) is written too (the run-wide setting is explicit)
         PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
         Assert.False(PlaudState.Load(dir.Path)!.AudioEnhance);
+    }
+
+    [Fact]
+    public void Load_Schema9HasNoRememberedSource()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 9, "recordings_dir": "D:\\recordings", "audio_enhance": true}""");
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.True(loaded.AudioEnhance);
+        Assert.Null(loaded.Source);
+    }
+
+    [Theory]
+    [InlineData("\"bogus\"")]  // a source the workbench does not have
+    [InlineData("42")]        // not a string
+    public void Load_UnknownSourceFallsBackToNull(string sourceJson)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            $"{{\"schema\": 10, \"recordings_dir\": \"D:\\recordings\", \"source\": {sourceJson}}}");
+        Assert.Null(PlaudState.Load(dir.Path)!.Source);
+    }
+
+    [Fact]
+    public void Save_Load_SourceRoundTrips()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, Source: "cloud"), dir.Path);
+        Assert.Equal("cloud", PlaudState.Load(dir.Path)!.Source);
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        Assert.Null(PlaudState.Load(dir.Path)!.Source); // not remembered -> the source page is shown
+    }
+
+    [Fact]
+    public void SaveSource_RemembersAndClearsKeepingTheOtherSettings()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        PlaudState.SaveSource("local", dir.Path);
+        var remembered = PlaudState.Load(dir.Path)!;
+        Assert.Equal("local", remembered.Source);
+        Assert.Equal(@"D:\recordings", remembered.RecordingsDir);
+        PlaudState.SaveSource(null, dir.Path);
+        var forgotten = PlaudState.Load(dir.Path)!;
+        Assert.Null(forgotten.Source);
+        Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
     }
 
     [Fact]
