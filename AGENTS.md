@@ -73,8 +73,9 @@ polishing (progress reporting, interruption handling, model re-download UX).
 ├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── App.xaml(.cs)                # app entry
-│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode)
-│   ├── CheckEnvironmentDialog.xaml(.cs)  # always-available env check + setup (ContentDialog)
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
+│   ├── Settings/                    # non-modal settings pages shown over the current page:
+│   │                                #   environment check + setup, profiles (SettingsPage base)
 │   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context +
 │   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
 │   │                                #   file lists with per-file profiles) /Processing pages

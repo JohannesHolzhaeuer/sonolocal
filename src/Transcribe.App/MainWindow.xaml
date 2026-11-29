@@ -49,6 +49,24 @@
             </ScrollViewer>
         </Border>
 
+        <!-- the settings pages (profiles, environment) shown over the current
+             page instead of a modal dialog: declared after the page card so
+             it renders above it, same card look, the page below stays alive
+             (a workbench's file rows, a run in progress) -->
+        <Border
+            x:Name="SettingsCard"
+            Grid.Row="1"
+            Padding="24"
+            CornerRadius="8"
+            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+            Visibility="Collapsed">
+            <ScrollViewer
+                VerticalScrollBarVisibility="Auto"
+                HorizontalScrollBarVisibility="Disabled">
+                <ContentControl x:Name="SettingsHost" />
+            </ScrollViewer>
+        </Border>
+
         <StackPanel
             x:Name="NavBar"
             Grid.Row="2"

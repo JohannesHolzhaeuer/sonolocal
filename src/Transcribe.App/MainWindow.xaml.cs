@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
+using Transcribe.App.Settings;
 using Transcribe.App.Wizard;
 using Transcribe.App.Workbench;
 using Transcribe.Core;
@@ -13,7 +14,9 @@ namespace Transcribe.App;
 /// The main window. Two modes share the page host and the navigation bar:
 /// the setup wizard (first start / environment problems) and the workbench
 /// (a wizard-like processing run: source, source page, output, processing).
-/// The "Check environment" button in the header is always available.
+/// The settings pages (the profiles, the environment check) are non-modal:
+/// they are shown over the current page, which stays alive underneath.
+/// "Check environment" in the header is always available.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -26,11 +29,19 @@ public sealed partial class MainWindow : Window
 
     private readonly WizardPage[] _wizardPages;
     private readonly WorkbenchPage[] _workbenchPages;
+    private readonly EnvironmentPage _environmentPage;
+    private readonly ProfilesPage _profilesPage;
     private Mode _mode;
     private int _wizardIndex;
     private WizardPage? _wizardCurrent;
     private int _workbenchIndex;
     private WorkbenchPage? _workbenchCurrent;
+
+    // the settings page currently shown (over the mode's page), and the
+    // mode/page it returns to (recorded once, so switching between the two
+    // settings pages keeps the original return target)
+    private SettingsPage? _settingsCurrent;
+    private (Mode Mode, int Index)? _settingsReturn;
 
     public MainWindow()
     {
@@ -66,6 +77,14 @@ public sealed partial class MainWindow : Window
             new ProcessingPage(_recordings),
         ];
         ((ProcessingPage)_workbenchPages[4]).RestartRequested += OnRestartRequested;
+        _environmentPage = new EnvironmentPage(_service);
+        _profilesPage = new ProfilesPage();
+        _environmentPage.WizardRequested += OnEnvironmentWizardRequested;
+        _profilesPage.ProfilesSaved += OnProfilesSaved;
+        foreach (var page in _workbenchPages)
+        {
+            page.NewProfileRequested += OnNewProfileRequested;
+        }
 
         // The wizard only shows while the environment (whisper, llama, plaude
         // CLI) is not set up; otherwise the workbench starts at the source page.
@@ -109,6 +128,13 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWizardNav()
     {
+        // a settings page is over the wizard: its nav (Back only) is up
+        if (_settingsCurrent is not null)
+        {
+            return;
+        }
+
+        NextButton.Visibility = Visibility.Visible;
         var page = _wizardPages[_wizardIndex];
         StepText.Text = $"{page.Title}  ({_wizardIndex + 1} of {_wizardPages.Length})";
         BackButton.IsEnabled = _wizardIndex > 0;
@@ -205,6 +231,12 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWorkbenchNav()
     {
+        // a settings page is over the workbench: its nav (Back only) is up
+        if (_settingsCurrent is not null)
+        {
+            return;
+        }
+
         if (_workbenchIndex == 4)
         {
             // the processing page carries its own buttons
@@ -212,6 +244,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        NextButton.Visibility = Visibility.Visible;
         NavBar.Visibility = Visibility.Visible;
         var steps = WorkbenchSteps();
         var step = WorkbenchStepIndex();
@@ -236,6 +269,14 @@ public sealed partial class MainWindow : Window
 
     private void OnBack(object sender, RoutedEventArgs e)
     {
+        // a settings page: Back returns to the page it came from (discarding
+        // any changes the user made on it)
+        if (_settingsCurrent is not null)
+        {
+            _ = CloseSettingsAsync();
+            return;
+        }
+
         if (_mode == Mode.Wizard)
         {
             if (_wizardIndex > 0)
@@ -249,8 +290,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnNext(object sender, RoutedEventArgs e)
+    private async void OnNext(object sender, RoutedEventArgs e)
     {
+        // the settings page's action button (the profiles' "Save"); the page's
+        // event handler updates the context and returns to the page below
+        if (_settingsCurrent is { } settingsPage)
+        {
+            await settingsPage.InvokeActionAsync();
+            return;
+        }
+
         if (_mode == Mode.Wizard)
         {
             if (_wizardIndex == _wizardPages.Length - 1)
@@ -298,17 +347,80 @@ public sealed partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
     }
 
-    // -- check environment ------------------------------------------------------------
+    // -- settings pages (profiles, environment) --------------------------------------
 
     private async void OnCheckEnvironment(object sender, RoutedEventArgs e)
     {
-        // WinUI 3: a ContentDialog must get the host's XamlRoot before ShowAsync
-        var dialog = new CheckEnvironmentDialog(_service)
+        // the environment check is a page over the current one (not a modal
+        // dialog), so the page below stays alive: a workbench's file rows and
+        // a run in progress survive the detour and keep reporting
+        await OpenSettingsAsync(_environmentPage);
+    }
+
+    /// <summary>
+    /// Shows <paramref name="page"/> in the settings card over the current
+    /// page. The current page is not left (no LoadAsync re-run, no state
+    /// loss); "Back" in the nav bar returns to it.
+    /// </summary>
+    private async Task OpenSettingsAsync(SettingsPage page)
+    {
+        _settingsReturn ??= _mode == Mode.Wizard
+            ? (Mode.Wizard, _wizardIndex)
+            : (Mode.Workbench, _workbenchIndex);
+        _settingsCurrent = page;
+        SettingsHost.Content = page;
+        SettingsCard.Visibility = Visibility.Visible;
+        NavBar.Visibility = Visibility.Visible;
+        StepText.Text = page.Title;
+        BackButton.IsEnabled = true;
+        // the page's action (the profiles' "Save") replaces "Next": pinned at
+        // the window's bottom while the page content scrolls
+        if (page.ActionLabel is { } label)
         {
-            XamlRoot = Content.XamlRoot,
-        };
-        dialog.WizardRequested += (_, _) => _ = ShowWizardPage(0);
-        await dialog.ShowAsync();
+            NextButton.Visibility = Visibility.Visible;
+            NextButton.Content = label;
+            NextButton.IsEnabled = true;
+        }
+        else
+        {
+            NextButton.Visibility = Visibility.Collapsed;
+        }
+
+        await page.LoadAsync(_workbenchContext);
+    }
+
+    private Task CloseSettingsAsync()
+    {
+        var target = _settingsReturn;
+        _settingsReturn = null;
+        _settingsCurrent = null;
+        SettingsHost.Content = null;
+        SettingsCard.Visibility = Visibility.Collapsed;
+        return target is { } t
+            ? t.Mode == Mode.Wizard ? ShowWizardPage(t.Index) : EnterWorkbench(t.Index)
+            : Task.CompletedTask;
+    }
+
+    private void OnNewProfileRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync(_profilesPage);
+
+    private async void OnProfilesSaved(object? sender, IReadOnlyList<Profile> profiles)
+    {
+        _workbenchContext.Profiles = profiles;
+        await CloseSettingsAsync();
+        // the page below kept its rows (the settings page is an overlay);
+        // update their profile boxes to the saved list
+        _workbenchCurrent?.RefreshProfiles(profiles);
+    }
+
+    private async void OnEnvironmentWizardRequested(object? sender, EventArgs e)
+    {
+        // into the wizard: the settings page (and its return target) is
+        // dropped, wizard Back goes to the wizard's previous page
+        _settingsReturn = null;
+        _settingsCurrent = null;
+        SettingsHost.Content = null;
+        SettingsCard.Visibility = Visibility.Collapsed;
+        await ShowWizardPage(0);
     }
 
     // -- minimum window size -------------------------------------------------------------

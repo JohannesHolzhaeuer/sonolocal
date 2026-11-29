@@ -1,15 +1,16 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Transcribe.App.Workbench;
 using Transcribe.Core;
 
-namespace Transcribe.App;
+namespace Transcribe.App.Settings;
 
 /// <summary>
 /// The always-available environment check: shows the state of the tools
 /// (whisper, llama, plaude CLI) for the current backend and can set up
 /// whatever is missing - or fall back to the full setup wizard.
 /// </summary>
-public sealed partial class CheckEnvironmentDialog : ContentDialog
+public sealed partial class EnvironmentPage : SettingsPage
 {
     private readonly SetupService _service;
     private SystemInfo? _system;
@@ -25,15 +26,20 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
     /// <summary>Raised when the user wants the full setup wizard instead.</summary>
     public event EventHandler? WizardRequested;
 
-    public CheckEnvironmentDialog(SetupService service)
+    public EnvironmentPage(SetupService service)
     {
         InitializeComponent();
-        // raise the hardcoded ContentDialogMaxWidth cap (548,
-        // microsoft-ui-xaml#424): the status rows are wider than the default
-        // card and the template would clip them at its right edge
-        Resources["ContentDialogMaxWidth"] = 820.0;
         _service = service;
+    }
+
+    public override string Title => "Environment";
+
+    public override Task LoadAsync(WorkbenchContext context)
+    {
+        // the check always reads the current state from disk (it is opened
+        // from any page, wizard or workbench)
         _ = UpdateAsync();
+        return Task.CompletedTask;
     }
 
     private async Task UpdateAsync()
@@ -198,9 +204,5 @@ public sealed partial class CheckEnvironmentDialog : ContentDialog
         await UpdateAsync();
     }
 
-    private void OnWizard(object sender, RoutedEventArgs e)
-    {
-        WizardRequested?.Invoke(this, EventArgs.Empty);
-        Hide();
-    }
+    private void OnWizard(object sender, RoutedEventArgs e) => WizardRequested?.Invoke(this, EventArgs.Empty);
 }

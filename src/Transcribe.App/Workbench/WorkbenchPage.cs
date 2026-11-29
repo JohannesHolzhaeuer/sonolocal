@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
-using WinRT;
 
 namespace Transcribe.App.Workbench;
 
@@ -33,8 +32,7 @@ public sealed record WorkbenchItem(
 
 /// <summary>
 /// The shared behavior of the file-list source pages (device, cloud, local):
-/// the rows' profile choices, persisting a row's profile choice, and the
-/// "New profile ..." dialog.
+/// the rows' profile choices and persisting a row's profile choice.
 /// </summary>
 public static class FileList
 {
@@ -66,25 +64,6 @@ public static class FileList
         profile is null
             ? choices[0]
             : choices.FirstOrDefault(c => c.Name == profile) ?? choices[0];
-
-    /// <summary>
-    /// Opens the profile manager (anchored at <paramref name="page"/>); on
-    /// save, <paramref name="onSaved"/> runs with the new profile list.
-    /// </summary>
-    public static Task ShowProfilesDialogAsync(
-        WorkbenchPage page, WorkbenchContext context, Action<IReadOnlyList<Profile>> onSaved)
-    {
-        var dialog = new ProfilesDialog(context.Profiles, context.BaseDir)
-        {
-            XamlRoot = page.XamlRoot,
-        };
-        dialog.ProfilesSaved += (_, profiles) =>
-        {
-            context.Profiles = profiles;
-            onSaved(profiles);
-        };
-        return dialog.ShowAsync().AsTask();
-    }
 }
 
 /// <summary>
@@ -162,13 +141,25 @@ public abstract class WorkbenchPage : UserControl
     /// <summary>Raised when the page's readiness may have changed (async work finished).</summary>
     public event EventHandler? StateChanged;
 
+    /// <summary>Raised when the user asks to manage the profiles ("New profile ...").</summary>
+    public event EventHandler? NewProfileRequested;
+
     protected void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>Raises <see cref="NewProfileRequested"/> (the "New profile ..." button).</summary>
+    protected void RequestNewProfile() => NewProfileRequested?.Invoke(this, EventArgs.Empty);
 
     /// <summary>Called when the page becomes current.</summary>
     public virtual Task LoadAsync(WorkbenchContext context) => Task.CompletedTask;
 
     /// <summary>Whether the Next button should be enabled right now.</summary>
     public virtual bool CanGoForward(WorkbenchContext context) => true;
+
+    /// <summary>
+    /// Applies a saved profile list to the page (after the profiles page);
+    /// the file-list pages update the rows' profile boxes.
+    /// </summary>
+    public virtual void RefreshProfiles(IReadOnlyList<Profile> profiles) { }
 
     /// <summary>Writes the items the user selected on this page into the context.</summary>
     public virtual void CommitSelection(WorkbenchContext context) { }

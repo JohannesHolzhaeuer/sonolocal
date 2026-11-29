@@ -1,8 +1,9 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Transcribe.App.Workbench;
 using Transcribe.Core;
 
-namespace Transcribe.App;
+namespace Transcribe.App.Settings;
 
 /// <summary>
 /// The profile management: named settings bundles (whisper/llama model,
@@ -10,11 +11,14 @@ namespace Transcribe.App;
 /// attribution, the pool of speaker names (the suggestions the naming
 /// dialog offers), the tri-state audio enhancement, and the optional
 /// spelling correction with its model).
-/// Saving persists the list to <c>plaud.json</c> and raises
-/// <see cref="ProfilesSaved"/> with the new list. The in-memory list is the
-/// single source of truth while the dialog is open.
+/// A page in the main window (not a modal dialog): the page the user came
+/// from stays alive underneath. "Save" persists the list to
+/// <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the new
+/// list (the host then returns to the page below); "Back" in the nav bar
+/// discards the changes. The in-memory list is the single source of truth
+/// while the page is shown.
 /// </summary>
-public sealed partial class ProfilesDialog : ContentDialog
+public sealed partial class ProfilesPage : SettingsPage
 {
     private sealed record Choice(string? File, string Name)
     {
@@ -27,24 +31,16 @@ public sealed partial class ProfilesDialog : ContentDialog
         public override string ToString() => Name;
     }
 
-    private readonly string _baseDir;
-    private readonly List<Profile> _profiles;
+    private string _baseDir = AppPaths.BaseDir;
+    private readonly List<Profile> _profiles = [];
     private Profile? _selected;
 
     /// <summary>Raised on save with the saved list.</summary>
     public event EventHandler<IReadOnlyList<Profile>>? ProfilesSaved;
 
-    public ProfilesDialog(IReadOnlyList<Profile> profiles, string baseDir)
+    public ProfilesPage()
     {
         InitializeComponent();
-        // WinUI 3 ContentDialogs ignore the Width property and clamp the card
-        // to the ContentDialogMaxWidth theme resource (hardcoded default 548,
-        // microsoft-ui-xaml#424); the template clips the content to the card,
-        // so without raising the cap the right column (the second combo of
-        // each row, the last VAD box) is cut off at the card's right edge
-        Resources["ContentDialogMaxWidth"] = 820.0;
-        _baseDir = baseDir;
-        _profiles = [.. profiles];
 
         // the model boxes lead with "(inherit)" = the workbench's choice for the run
         WhisperBox.Items.Add(new Choice(null, "(inherit)"));
@@ -77,19 +73,36 @@ public sealed partial class ProfilesDialog : ContentDialog
         EnhanceBox.Items.Add(new EnhanceChoice(true, "On (improve the audio)"));
         EnhanceBox.Items.Add(new EnhanceChoice(false, "Off (original audio)"));
         EnhanceBox.SelectedItem = EnhanceBox.Items[0];
+    }
 
-        RefreshList();
+    public override string Title => "Profiles";
+
+    /// <summary>The nav bar's action button is the save (pinned at the window's bottom).</summary>
+    public override string ActionLabel => "Save";
+
+    public override Task InvokeActionAsync()
+    {
+        SaveChanges();
+        return Task.CompletedTask;
+    }
+
+    public override Task LoadAsync(WorkbenchContext context)
+    {
+        // every open starts from the saved list; "Back" discards the changes
+        _baseDir = context.BaseDir;
+        _profiles.Clear();
+        _profiles.AddRange(context.Profiles);
+        _selected = null;
+        ErrorText.Visibility = Visibility.Collapsed;
+        DeleteButton.IsEnabled = false;
+        ProfileList.ItemsSource = null;
+        ProfileList.ItemsSource = _profiles;
         if (_profiles.Count > 0)
         {
             ProfileList.SelectedIndex = 0;
         }
-    }
 
-    private void RefreshList()
-    {
-        ProfileList.ItemsSource = null;
-        ProfileList.ItemsSource = _profiles;
-        ProfileList.SelectedItem = _profiles.Contains(_selected) ? _selected : null;
+        return Task.CompletedTask;
     }
 
     private void OnProfileSelected(object sender, SelectionChangedEventArgs e)
@@ -161,7 +174,7 @@ public sealed partial class ProfilesDialog : ContentDialog
 
     // -- the speaker name pool --------------------------------------------------------
 
-    /// <summary>Fills the name list with the profile's pool (the dialog's add/remove edit it).</summary>
+    /// <summary>Fills the name list with the profile's pool (the page's add/remove edit it).</summary>
     private void SeedSpeakers(IReadOnlyList<string>? speakers)
     {
         SpeakersList.Items.Clear();
@@ -236,6 +249,13 @@ public sealed partial class ProfilesDialog : ContentDialog
         SeedPanel(_selected);
     }
 
+    private void RefreshList()
+    {
+        ProfileList.ItemsSource = null;
+        ProfileList.ItemsSource = _profiles;
+        ProfileList.SelectedItem = _profiles.Contains(_selected) ? _selected : null;
+    }
+
     private void OnDelete(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
@@ -253,11 +273,12 @@ public sealed partial class ProfilesDialog : ContentDialog
         }
     }
 
-    private void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    // the nav bar's "Save": validates the edit panel, persists the list and
+    // raises ProfilesSaved (the host returns to the page below)
+    private void SaveChanges()
     {
         if (_selected is null)
         {
-            Hide();
             return;
         }
 
@@ -308,7 +329,6 @@ public sealed partial class ProfilesDialog : ContentDialog
         PlaudState.Save(settings with { Profiles = _profiles }, _baseDir);
 
         ProfilesSaved?.Invoke(this, _profiles);
-        Hide();
     }
 
     private void ShowError(string message)

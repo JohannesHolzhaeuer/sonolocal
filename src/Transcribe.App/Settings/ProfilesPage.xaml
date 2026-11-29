@@ -1,75 +1,74 @@
-<ContentDialog
-    x:Class="Transcribe.App.ProfilesDialog"
+<sp:SettingsPage
+    x:Class="Transcribe.App.Settings.ProfilesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="Profiles"
-    Width="860"
-    MinHeight="280"
-    CloseButtonText="Cancel"
-    PrimaryButtonText="Save"
-    PrimaryButtonClick="OnPrimaryClick">
-    <!-- a ContentDialog ignores its Width property and clamps the card to the
-         ContentDialogMaxWidth resource (raised to 820 in the code-behind; the
-         hardcoded default 548 clips the content, microsoft-ui-xaml#424). The
-         140-wide VAD boxes keep the content (740 wide) inside the card. The
-         settings below are laid out in two columns and the inactive sections
-         are hidden, so on a full-size window the whole panel - and the
-         Save/Cancel buttons - is visible without scrolling; on a shorter
-         window the panel scrolls instead of pushing the dialog bottom off
-         the window -->
-    <Grid ColumnSpacing="16">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="280" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
-        <StackPanel Spacing="8">
-            <TextBlock Text="Profiles" FontWeight="SemiBold" />
-            <ListView x:Name="ProfileList" SelectionChanged="OnProfileSelected" MaxHeight="420">
-                <ListView.ItemTemplate>
-                    <DataTemplate>
-                        <StackPanel Spacing="2" AutomationProperties.Name="{Binding Name}">
-                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
-            </ListView>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="NewButton" Content="New" Click="OnNew" />
-                <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" IsEnabled="False" />
+    xmlns:sp="using:Transcribe.App.Settings">
+    <!-- the page lives in the window's page host (which scrolls), so the
+         content only needs the window's width: 280 DIU list column + the
+         edit column, which the host caps at 720 DIU like the other pages.
+         The VAD parameter boxes and the correction model stay hidden while
+         their switches are off, so the panel stays short. -->
+    <!-- the panel is tall (all switches on) and scrolls in the page host's
+         ScrollViewer; the "Save" action is the nav bar's action button,
+         pinned at the window's bottom, so it is always reachable -->
+    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+        <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" />
+        <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
+                   Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
+        <Grid ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="280" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Spacing="8">
+                <ListView x:Name="ProfileList" SelectionChanged="OnProfileSelected" MaxHeight="360">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Spacing="2" AutomationProperties.Name="{Binding Name}">
+                                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" />
+                                <TextBlock Text="{Binding Summary}" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="NewButton" Content="New" Click="OnNew" />
+                    <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" IsEnabled="False" />
+                </StackPanel>
             </StackPanel>
-            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                       Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
-        </StackPanel>
-        <!-- the dialog gives the panel the window-based available height, so
-             it always fits on screen; the panel scrolls when the window is too
-             short for the content (the Save/Cancel buttons stay visible) -->
-        <ScrollViewer VerticalScrollBarVisibility="Auto" Grid.Column="1">
-            <StackPanel x:Name="EditPanel" Spacing="6">
+            <StackPanel x:Name="EditPanel" Grid.Column="1" Spacing="10">
                 <StackPanel Spacing="2">
                     <TextBlock Text="Name" FontSize="12" Opacity="0.7" />
                     <TextBox x:Name="NameBox" Height="32" FontSize="13" />
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="16">
-                    <StackPanel Spacing="2" Width="210">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
                         <TextBlock Text="whisper model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="WhisperBox" Width="210" />
+                        <ComboBox x:Name="WhisperBox" />
                     </StackPanel>
-                    <StackPanel Spacing="2" Width="210">
+                    <StackPanel Grid.Column="1" Spacing="2">
                         <TextBlock Text="llama model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LlamaBox" Width="210" />
+                        <ComboBox x:Name="LlamaBox" />
                     </StackPanel>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="16">
-                    <StackPanel Spacing="2" Width="210">
+                </Grid>
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
                         <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LanguageBox" Width="210" DisplayMemberPath="Name" />
+                        <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" />
                     </StackPanel>
-                    <StackPanel Spacing="2" Width="210">
+                    <StackPanel Grid.Column="1" Spacing="2">
                         <TextBlock Text="Recording type (whisper hint)" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="RecordingTypeBox" Width="210" DisplayMemberPath="Name" />
+                        <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" />
                     </StackPanel>
-                </StackPanel>
+                </Grid>
                 <StackPanel Spacing="2">
                     <TextBlock Text="Dictionary (words whisper should prefer, comma-separated)" FontSize="12" Opacity="0.7" />
                     <TextBox x:Name="DictionaryBox" Height="32" FontSize="13" />
@@ -88,40 +87,49 @@
                     <!-- hidden while the switch is off (SetVadEnabled) so the
                          panel stays short enough to fit the window height -->
                     <StackPanel x:Name="VadParamsPanel" Spacing="6">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="2" Width="140">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
                                 <TextBlock Text="Speech threshold (0-1)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadThresholdBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           Width="140" FontSize="12" />
+                                           FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="140">
+                            <StackPanel Grid.Column="1" Spacing="2">
                                 <TextBlock Text="Min. speech (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadMinSpeechBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           Width="140" FontSize="12" />
+                                           FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="140">
+                            <StackPanel Grid.Column="2" Spacing="2">
                                 <TextBlock Text="Min. silence (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadMinSilenceBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           Width="140" FontSize="12" />
+                                           FontSize="12" />
                             </StackPanel>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="2" Width="140">
+                        </Grid>
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2">
                                 <TextBlock Text="Speech padding (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadSpeechPadBox" Minimum="0" Maximum="10000" SmallChange="50"
-                                           Width="140" FontSize="12" />
+                                           FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="140">
+                            <StackPanel Grid.Column="1" Spacing="2">
                                 <TextBlock Text="Segment overlap (0-1)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadOverlapBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           Width="140" FontSize="12" />
+                                           FontSize="12" />
                             </StackPanel>
-                        </StackPanel>
+                        </Grid>
                     </StackPanel>
                 </StackPanel>
                 <!-- the remaining settings in two columns: stacked, the panel
-                     is taller than the window and the lower settings (and the
-                     Save/Cancel buttons) are cut off -->
+                     is taller than the window and the lower settings are
+                     cut off -->
                 <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -156,7 +164,7 @@
                         <StackPanel Spacing="6">
                             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                                        Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
-                            <ListBox x:Name="SpeakersList" Height="70" SelectionMode="Single"
+                            <ListBox x:Name="SpeakersList" Height="90" SelectionMode="Single"
                                      SelectionChanged="OnSpeakerSelected" />
                         </StackPanel>
                         <StackPanel Spacing="2">
@@ -165,7 +173,7 @@
                         </StackPanel>
                     </StackPanel>
                 </Grid>
-                <StackPanel Orientation="Horizontal" Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
                     <TextBox x:Name="SpeakerNameBox" Width="260" Height="32" FontSize="13" />
                     <Button x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
                     <Button x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
@@ -174,6 +182,6 @@
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
-        </ScrollViewer>
-    </Grid>
-</ContentDialog>
+        </Grid>
+    </StackPanel>
+</sp:SettingsPage>
