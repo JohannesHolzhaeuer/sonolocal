@@ -25,7 +25,7 @@ public class RecordingServiceTests : IDisposable
         /// <summary>What <c>files list --output json</c> prints.</summary>
         public string Payload { get; set; } = DevicePayload;
 
-        public (int, string, string) Run(string[] command, int timeoutMs)
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment)
         {
             Calls.Add((command, timeoutMs));
             if (command.Any(x => x == "pull-one"))
@@ -123,7 +123,7 @@ public class RecordingServiceTests : IDisposable
     /// <summary>Fakes the official plaud cloud CLI: files prints a table, audio prints a URL.</summary>
     private sealed class FakeCloud
     {
-        public List<(string[] Command, int TimeoutMs, IDictionary<string, string> Environment)> Calls { get; } = [];
+        public List<(string[] Command, int TimeoutMs, IDictionary<string, string>? Environment)> Calls { get; } = [];
         public int Exit { get; set; }
         public string FilesStdout { get; set; } = FilesTable;
         public string AudioStdout { get; set; } =
@@ -140,7 +140,7 @@ public class RecordingServiceTests : IDisposable
             " Page 1",
         ]);
 
-        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string> environment)
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment)
         {
             Calls.Add((command, timeoutMs, environment));
             if (Exit != 0)
@@ -205,7 +205,7 @@ public class RecordingServiceTests : IDisposable
             Func<string?>? findPlaud,
             Func<ToolSpec, string>? findTool,
             Action<double?>? progress = null,
-            Transcriber.StreamingRunner? streaming = null,
+            ProcessRunner.StreamingRunner? streaming = null,
             Action<string>? logLine = null,
             ProcessRunner.StreamingRunner? lineStreaming = null)
         {
@@ -225,39 +225,42 @@ public class RecordingServiceTests : IDisposable
 
         private RecordingService CreateService(
             Func<string?>? findPlaud, Func<ToolSpec, string>? findTool,
-            Action<double?>? progress, Transcriber.StreamingRunner? streaming,
+            Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming) =>
             new(
                 BaseDir,
                 RecordingsDir,
                 milestone: Milestones.Add,
-                findPlaud: findPlaud ?? (() => "C:\\plaude.exe"),
-                plaudeCommand: Plaude.Run,
-                runner: ModelRunner.Run,
-                ensureModel: model => Task.FromResult(model.File),
-                findTool: findTool ?? (spec => spec.Name == "whisper" ? "C:\\tools\\whisper.exe" : "C:\\tools\\llama.exe"),
-                downloadFile: Download.Run,
-                findPlaudCloud: () => (CloudNode, CloudCli),
-                cloudCommand: Cloud.Run,
-                findFfmpeg: () => "C:\\tools\\ffmpeg.exe",
-                ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
-                findPyannote: () => PyannoteInstalled
-                    ? ("C:\\pyannote\\python.exe", "C:\\pyannote\\diarize.py")
-                    : null,
-                ensurePyannote: () =>
-                {
-                    if (PyannoteEnsureFails)
-                    {
-                        return Task.FromResult(new ToolStatus(Tools.Pyannote, false, Detail: "boom"));
-                    }
-
-                    PyannoteInstalled = true; // the (faked) provisioning succeeds
-                    return Task.FromResult(new ToolStatus(Tools.Pyannote, true));
-                },
                 progress: progress,
-                streaming: streaming,
                 logLine: logLine,
-                lineStreaming: lineStreaming);
+                seams: new RecordingService.RecordingServiceSeams
+                {
+                    FindPlaud = findPlaud ?? (() => "C:\\plaude.exe"),
+                    PlaudeCommand = Plaude.Run,
+                    Runner = ModelRunner.Run,
+                    EnsureModel = model => Task.FromResult(model.File),
+                    FindTool = findTool ?? (spec => spec.Name == "whisper" ? "C:\\tools\\whisper.exe" : "C:\\tools\\llama.exe"),
+                    DownloadFile = Download.Run,
+                    FindPlaudCloud = () => (CloudNode, CloudCli),
+                    CloudCommand = Cloud.Run,
+                    FindFfmpeg = () => "C:\\tools\\ffmpeg.exe",
+                    EnsureFfmpeg = () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
+                    FindPyannote = () => PyannoteInstalled
+                        ? ("C:\\pyannote\\python.exe", "C:\\pyannote\\diarize.py")
+                        : null,
+                    EnsurePyannote = () =>
+                    {
+                        if (PyannoteEnsureFails)
+                        {
+                            return Task.FromResult(new ToolStatus(Tools.Pyannote, false, Detail: "boom"));
+                        }
+
+                        PyannoteInstalled = true; // the (faked) provisioning succeeds
+                        return Task.FromResult(new ToolStatus(Tools.Pyannote, true));
+                    },
+                    WhisperStreaming = streaming,
+                    LineStreaming = lineStreaming,
+                });
 
         public RecordingService Service { get; set; }
         public FakePlaude Plaude { get; }
@@ -737,11 +740,14 @@ public class RecordingServiceTests : IDisposable
             _spareBase.Path,
             recordings,
             milestone: milestones.Add,
-            findPlaud: () => "C:\\plaude.exe",
-            plaudeCommand: (_, _) => (Plaud.ExitOk, "[]", ""),
-            runner: new FakeModels().Run,
-            findTool: spec => "C:\\tools\\llama.exe",
-            downloadFile: download.Run);
+            seams: new RecordingService.RecordingServiceSeams
+            {
+                FindPlaud = () => "C:\\plaude.exe",
+                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
+                Runner = new FakeModels().Run,
+                FindTool = spec => "C:\\tools\\llama.exe",
+                DownloadFile = download.Run,
+            });
         WriteRecordingFile(Plaud.TranscriptPath(recordings, "1730000000"), "TRANSCRIPT");
         var llama = Models.LlamaModels[0];
 
@@ -762,9 +768,12 @@ public class RecordingServiceTests : IDisposable
         var service = new RecordingService(
             _spareBase.Path,
             recordings,
-            plaudeCommand: (_, _) => (Plaud.ExitOk, "[]", ""),
-            ensureModel: _ => Task.FromResult("m"),
-            runner: (_, _, _) => (0, ""));
+            seams: new RecordingService.RecordingServiceSeams
+            {
+                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
+                EnsureModel = _ => Task.FromResult("m"),
+                Runner = (_, _, _) => (0, ""),
+            });
         WriteRecordingFile(Plaud.AudioPath(recordings, "1730000000"), "wav");
         var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
             service.TranscribeAsync("1730000000", Models.WhisperModels[0]));
@@ -1014,14 +1023,17 @@ public class RecordingServiceTests : IDisposable
         var service = new RecordingService(
             _spareBase.Path,
             recordings,
-            plaudeCommand: (_, _) => (Plaud.ExitOk, "[]", ""),
-            ensureModel: _ => Task.FromResult("m"),
-            runner: (cmd, _, _) =>
+            seams: new RecordingService.RecordingServiceSeams
             {
-                commands.Add(cmd);
-                var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
-                File.WriteAllText(baseName + ".txt", "T");
-                return (0, "");
+                PlaudeCommand = (_, _, _) => (Plaud.ExitOk, "[]", ""),
+                EnsureModel = _ => Task.FromResult("m"),
+                Runner = (cmd, _, _) =>
+                {
+                    commands.Add(cmd);
+                    var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
+                    File.WriteAllText(baseName + ".txt", "T");
+                    return (0, "");
+                },
             });
         WriteRecordingFile(Plaud.AudioPath(recordings, "1730000000"), "wav");
 
@@ -1137,22 +1149,25 @@ public class RecordingServiceTests : IDisposable
             s.BaseDir,
             s.RecordingsDir,
             milestone: s.Milestones.Add,
-            plaudeCommand: s.Plaude.Run,
-            runner: s.ModelRunner.Run,
-            ensureModel: model => Task.FromResult(model.File),
-            downloadFile: s.Download.Run,
-            findPlaudCloud: () => (Setup.CloudNode, Setup.CloudCli),
-            cloudCommand: s.Cloud.Run,
-            // findFfmpeg left at the default (the real Provisioner check against s.BaseDir)
-            ensureFfmpeg: () =>
+            seams: new RecordingService.RecordingServiceSeams
             {
-                var dir = Path.Combine(s.BaseDir, "tools", "ffmpeg", "bin");
-                Directory.CreateDirectory(dir);
-                File.WriteAllText(Path.Combine(dir, "ffmpeg.exe"), "ffmpeg");
-                File.WriteAllText(
-                    Path.Combine(s.BaseDir, "tools", "ffmpeg", "manifest.json"),
-                    """{"version": "autobuild"}""");
-                return Task.FromResult(new ToolStatus(Tools.Ffmpeg, true));
+                PlaudeCommand = s.Plaude.Run,
+                Runner = s.ModelRunner.Run,
+                EnsureModel = model => Task.FromResult(model.File),
+                DownloadFile = s.Download.Run,
+                FindPlaudCloud = () => (Setup.CloudNode, Setup.CloudCli),
+                CloudCommand = s.Cloud.Run,
+                // FindFfmpeg left at the default (the real Provisioner check against s.BaseDir)
+                EnsureFfmpeg = () =>
+                {
+                    var dir = Path.Combine(s.BaseDir, "tools", "ffmpeg", "bin");
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Combine(dir, "ffmpeg.exe"), "ffmpeg");
+                    File.WriteAllText(
+                        Path.Combine(s.BaseDir, "tools", "ffmpeg", "manifest.json"),
+                        """{"version": "autobuild"}""");
+                    return Task.FromResult(new ToolStatus(Tools.Ffmpeg, true));
+                },
             });
         var source = Path.Combine(s.BaseDir, "talk.mp3");
         File.WriteAllText(source, "MP3");
@@ -1173,10 +1188,13 @@ public class RecordingServiceTests : IDisposable
         s.Service = new RecordingService(
             s.BaseDir,
             s.RecordingsDir,
-            plaudeCommand: s.Plaude.Run,
-            runner: s.ModelRunner.Run,
-            // the "provisioning" does not install anything
-            ensureFfmpeg: () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, false)));
+            seams: new RecordingService.RecordingServiceSeams
+            {
+                PlaudeCommand = s.Plaude.Run,
+                Runner = s.ModelRunner.Run,
+                // the "provisioning" does not install anything
+                EnsureFfmpeg = () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, false)),
+            });
         var source = Path.Combine(s.BaseDir, "talk.mp3");
         File.WriteAllText(source, "MP3");
 
@@ -1264,9 +1282,12 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(null, null);
         s.Service = new RecordingService(
             s.BaseDir, s.RecordingsDir,
-            plaudeCommand: s.Plaude.Run,
-            runner: s.ModelRunner.Run,
-            findPlaudCloud: () => null);
+            seams: new RecordingService.RecordingServiceSeams
+            {
+                PlaudeCommand = s.Plaude.Run,
+                Runner = s.ModelRunner.Run,
+                FindPlaudCloud = () => null,
+            });
         var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ListCloud());
         Assert.Contains("Plaud cloud CLI is not set up", exc.Message);
         Assert.Contains("Set up", exc.Hint);
@@ -1382,7 +1403,7 @@ public class RecordingServiceTests : IDisposable
     {
         var seen = new List<double?>();
         var streamingCommands = new List<string[]>();
-        using var s = new Setup(null, null, progress: seen.Add, streaming: (cmd, _, line) =>
+        using var s = new Setup(null, null, progress: seen.Add, streaming: (cmd, _, _, line) =>
         {
             streamingCommands.Add(cmd);
             line("read_audio_data: reading audio data ...");
@@ -1390,7 +1411,7 @@ public class RecordingServiceTests : IDisposable
             line("whisper_print_progress_callback: progress = 100%");
             var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
             File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
-            return (0, "");
+            return (0, "", "");
         });
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
 
@@ -1455,13 +1476,13 @@ public class RecordingServiceTests : IDisposable
         var logLines = new List<string>();
         using var s = new Setup(
             null, null,
-            streaming: (cmd, _, line) =>
+            streaming: (cmd, _, _, line) =>
             {
                 line("read_audio_data: reading audio data ...");
                 line("whisper_print_progress_callback: progress =  42%");
                 var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
                 File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
-                return (0, "");
+                return (0, "", "");
             },
             logLine: logLines.Add);
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
@@ -1678,13 +1699,13 @@ public class RecordingServiceTests : IDisposable
     public async Task AttributeSpeakersAsync_AReTranscriptionWithALogLineStreams()
     {
         var logLines = new List<string>();
-        using var s = new Setup(null, null, streaming: (cmd, _, line) =>
+        using var s = new Setup(null, null, streaming: (cmd, _, _, line) =>
         {
             line("whisper_print_progress_callback: progress = 100%");
             var baseName = cmd[Array.IndexOf(cmd, "-of") + 1];
             File.WriteAllText(baseName + ".txt", "TRANSCRIPT");
             File.WriteAllText(baseName + ".tsv", FakeModels.DefaultTsv);
-            return (0, "");
+            return (0, "", "");
         }, logLine: logLines.Add);
         s.PyannoteInstalled = true;
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");

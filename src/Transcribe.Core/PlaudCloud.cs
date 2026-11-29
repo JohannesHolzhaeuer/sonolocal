@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -45,19 +44,6 @@ public static class PlaudCloud
     /// </summary>
     public const int LoginTimeoutMs = 3 * 60 * 1000;
 
-    /// <summary>
-    /// <c>cmd -&gt; (returncode, stdout, stderr)</c>; the environment is merged
-    /// into the inherited one (see <see cref="PlaudCloudToolchain.Environment"/>).
-    /// </summary>
-    public delegate (int ReturnCode, string Stdout, string Stderr) CloudCommand(
-        string[] command, int timeoutMs, IDictionary<string, string> environment);
-
-    /// <summary>Default <see cref="CloudCommand"/>: runs the process with the given environment.</summary>
-    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected commands
-    public static (int, string, string) DefaultCloudCommand(
-        string[] command, int timeoutMs, IDictionary<string, string> environment) =>
-        ProcessRunner.Run(command, timeoutMs, environment, "the plaud cloud CLI");
-
     /// <summary><c>plaud login</c> - opens the browser for the OAuth flow (once per account).</summary>
     public static string[] LoginCommand(string node, string cli) => [node, cli, "login"];
 
@@ -70,7 +56,7 @@ public static class PlaudCloud
 
     /// <summary>Lists the recordings in the Plaud account (page 1, most recent first).</summary>
     public static IReadOnlyList<CloudFile> ListCloud(
-        string node, string cli, CloudCommand command, IDictionary<string, string> environment)
+        string node, string cli, ProcessRunner.CommandRunner command, IDictionary<string, string> environment)
     {
         var (rc, stdout, stderr) = command(FilesCommand(node, cli), ListTimeoutMs, environment);
         if (rc != ExitOk)
@@ -83,7 +69,7 @@ public static class PlaudCloud
 
     /// <summary>Fetches the 24-hour presigned download URL of one cloud recording.</summary>
     public static string GetAudioUrl(
-        string node, string cli, string fileId, CloudCommand command, IDictionary<string, string> environment)
+        string node, string cli, string fileId, ProcessRunner.CommandRunner command, IDictionary<string, string> environment)
     {
         var (rc, stdout, stderr) = command(AudioUrlCommand(node, cli, fileId), AudioTimeoutMs, environment);
         if (rc != ExitOk)

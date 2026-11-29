@@ -28,6 +28,18 @@ public static class ProcessRunner
     };
 
     /// <summary>
+    /// A process seam that runs one command with a timeout and an optional
+    /// environment override; returns the exit code and both captured streams.
+    /// </summary>
+    public delegate (int ReturnCode, string Stdout, string Stderr) CommandRunner(
+        string[] command, int timeoutMs, IDictionary<string, string>? environment);
+
+    /// <summary>The default command seam: the shared process runner.</summary>
+    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
+    public static CommandRunner DefaultCommandRunner(string toolName) => (command, timeoutMs, environment) =>
+        Run(command, timeoutMs, environment, toolName);
+
+    /// <summary>
     /// Runs one command through the streaming seam, forwarding the lines of both
     /// streams to <paramref name="onLogLine"/> and returning the exit code and
     /// the combined output (stdout, then stderr).
