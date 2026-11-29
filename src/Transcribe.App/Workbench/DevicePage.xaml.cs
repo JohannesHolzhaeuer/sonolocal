@@ -139,20 +139,12 @@ public sealed partial class DevicePage : WorkbenchPage
         }
     }
 
-    private async void OnNewProfile(object sender, RoutedEventArgs e)
-    {
-        if (_context is null)
-        {
-            return;
-        }
-
-        await FileList.ShowProfilesDialogAsync(this, _context, ApplyProfiles);
-    }
+    private void OnNewProfile(object sender, RoutedEventArgs e) => RequestNewProfile();
 
     // -- the list -----------------------------------------------------------------------
 
-    /// <summary>Applies the saved profile list to the rows (after the profile dialog).</summary>
-    private void ApplyProfiles(IReadOnlyList<Profile> profiles)
+    /// <summary>Applies the saved profile list to the rows (after the profiles page).</summary>
+    public override void RefreshProfiles(IReadOnlyList<Profile> profiles)
     {
         var choices = FileList.Choices(profiles);
         foreach (var row in _rows)
