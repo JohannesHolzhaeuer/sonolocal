@@ -23,8 +23,9 @@ Distribution & self-provisioning design:
 * It **recommends models per system** (the models run sequentially, so each
   only has to fit in the RAM on its own: the largest model that fits wins,
   with an 8 GiB headroom) and offers a variety of models with estimated
-  execution time and RAM usage; the user can pick any model (wizard Models
-  step or workbench) - the choice persists in `plaud.json`.
+  execution time and RAM usage; the user can pick any model in the wizard's
+  Models step (workbench profiles override the models per recording) - the
+  choice persists in `plaud.json`.
 
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /
@@ -73,10 +74,11 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode)
 │   ├── CheckEnvironmentDialog.xaml(.cs)  # always-available env check + setup (ContentDialog)
-│   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context,
-│   │                                #   Source/Device/Cloud/Local/Output/Processing pages
+│   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context +
+│   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
+│   │                                #   file lists with per-file profiles) /Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (553 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (864 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

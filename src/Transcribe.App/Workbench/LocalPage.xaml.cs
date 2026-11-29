@@ -8,14 +8,29 @@ using Windows.Storage.Pickers;
 
 namespace Transcribe.App.Workbench;
 
-/// <summary>Step 2 (local source): pick the audio files on this machine to process.</summary>
+/// <summary>
+/// Step 2 (local source): the audio files on this machine, ticked for
+/// processing, each with its profile (unprocessed files are ticked by
+/// default).
+/// </summary>
 public sealed partial class LocalPage : WorkbenchPage
 {
-    private sealed record Row(string Path, string Label, string Detail, bool Imported);
+    private sealed record Row(string Path, string Label, string Detail, bool Imported)
+    {
+        public bool IsChecked { get; set; }
+
+        public WorkbenchItem.ProfileChoice? Choice { get; set; }
+
+        public IReadOnlyList<WorkbenchItem.ProfileChoice> ProfileChoices { get; set; } = [];
+
+        /// <summary>The profile name the row applies; <see langword="null"/> = no profile.</summary>
+        public string? Profile => Choice?.Name;
+    }
 
     private readonly Window _window;
     private WorkbenchContext? _context;
     private List<Row> _rows = [];
+    private bool _suppressRowEvents;
 
     public LocalPage(Window window)
     {
@@ -28,21 +43,24 @@ public sealed partial class LocalPage : WorkbenchPage
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
-        // pre-add the files picked in a previous pass
-        foreach (var item in context.Items.Where(i => i.Item.Source == "local" && i.Item.SourceFile is not null))
+        // pre-add the files picked in a previous pass (they stay ticked)
+        var committed = new HashSet<string>(
+            context.Items.Where(i => i.Item.SourceFile is not null).Select(i => i.Item.SourceFile!),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var path in committed)
         {
-            AddRow(item.Item.SourceFile!);
+            AddRow(path, committed: true);
         }
 
         RefreshList();
         return Task.CompletedTask;
     }
 
-    public override bool CanGoForward(WorkbenchContext context) => ItemList.SelectedItems.Count > 0;
+    public override bool CanGoForward(WorkbenchContext context) => _rows.Any(r => r.IsChecked);
 
     public override void CommitSelection(WorkbenchContext context)
     {
-        context.Items = ItemList.SelectedItems.OfType<Row>()
+        context.Items = _rows.Where(r => r.IsChecked)
             .Select(r =>
             {
                 var id = RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(r.Path));
@@ -50,7 +68,7 @@ public sealed partial class LocalPage : WorkbenchPage
                     new RecordingService.WorkItem(id, "local", SourceFile: r.Path),
                     r.Label, r.Detail, r.Imported, null)
                 {
-                    Settings = FileSettingsSeed.Seed(context, id),
+                    Settings = FileList.Settings(context, id, r.Profile),
                 };
             })
             .ToList();
@@ -81,8 +99,7 @@ public sealed partial class LocalPage : WorkbenchPage
         RefreshList();
         SelectionText.Text = added == 0
             ? "no new files"
-            : $"{added} file(s) added - select the ones to process";
-        RaiseStateChanged();
+            : $"{added} file(s) added - tick the ones to process";
     }
 
     // -- drag and drop ------------------------------------------------------------------
@@ -145,25 +162,75 @@ public sealed partial class LocalPage : WorkbenchPage
             ? skipped == 0
                 ? "no files dropped"
                 : $"{skipped} item(s) dropped, none is a supported audio file"
-            : $"{added} file(s) dropped - select the ones to process";
+            : $"{added} file(s) dropped - tick the ones to process";
+    }
+
+    // -- row events -----------------------------------------------------------------------
+
+    private void OnRowToggled(object sender, RoutedEventArgs e)
+    {
+        UpdateSummary();
+        RaiseStateChanged();
+    }
+
+    private void OnRowProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressRowEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: Row row })
+        {
+            var id = RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(row.Path));
+            FileList.SaveProfile(context, id, row.Profile);
+        }
+    }
+
+    private async void OnNewProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        await FileList.ShowProfilesDialogAsync(this, _context, ApplyProfiles);
+    }
+
+    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RemoveButton.IsEnabled = ItemList.SelectedItem is not null;
         RaiseStateChanged();
     }
 
     private void OnRemove(object sender, RoutedEventArgs e)
     {
-        var selected = ItemList.SelectedItems.OfType<Row>().ToList();
-        _rows.RemoveAll(r => selected.Contains(r));
+        if (ItemList.SelectedItem is not Row row)
+        {
+            return;
+        }
+
+        _rows.Remove(row);
         RefreshList();
     }
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    // -- the list -----------------------------------------------------------------------
+
+    /// <summary>Applies the saved profile list to the rows (after the profile dialog).</summary>
+    private void ApplyProfiles(IReadOnlyList<Profile> profiles)
     {
-        RemoveButton.IsEnabled = ItemList.SelectedItems.Count > 0;
-        RaiseStateChanged();
+        var choices = FileList.Choices(profiles);
+        foreach (var row in _rows)
+        {
+            row.ProfileChoices = choices;
+            row.Choice = FileList.ChoiceFor(row.Profile, choices);
+        }
+
+        RefreshList();
     }
 
     /// <summary>True when the file was not in the list yet.</summary>
-    private bool AddRow(string path)
+    private bool AddRow(string path, bool committed = false)
     {
         if (_rows.Any(r => string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)))
         {
@@ -172,37 +239,44 @@ public sealed partial class LocalPage : WorkbenchPage
 
         var id = RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(path));
         var imported = _context is not null && Plaud.IsImported(_context.RecordingsDir, id);
+        var choices = FileList.Choices(_context?.Profiles ?? []);
         _rows.Add(new Row(
             path,
             Path.GetFileName(path),
             $"{Path.GetExtension(path).TrimStart('.').ToUpperInvariant()}"
                 + (imported ? "   (already imported - will be re-processed)" : ""),
-            imported));
+            imported)
+        {
+            IsChecked = committed || !imported,
+            ProfileChoices = choices,
+            Choice = FileList.ChoiceFor(PlaudState.LoadFileSettings(id, _context?.BaseDir)?.Profile, choices),
+        });
+        UpdateSummary();
         return true;
     }
 
     private void RefreshList()
     {
-        var selected = new HashSet<string>(_context?.Items
-            .Where(i => i.Item.SourceFile is not null)
-            .Select(i => i.Item.SourceFile!) ?? []);
+        _suppressRowEvents = true;
         ItemList.ItemsSource = null;
         ItemList.ItemsSource = _rows;
-        ItemList.SelectedItems.Clear();
-        // re-select the files picked in a previous pass
-        foreach (var row in _rows.Where(r => selected.Contains(r.Path)))
+        _suppressRowEvents = false;
+        RemoveButton.IsEnabled = ItemList.SelectedItem is not null;
+        UpdateSummary();
+        RaiseStateChanged();
+    }
+
+    private void UpdateSummary()
+    {
+        if (_rows.Count == 0)
         {
-            if (ItemList.ContainerFromItem(row) is ListBoxItem container)
-            {
-                container.IsSelected = true;
-            }
-            else
-            {
-                ItemList.SelectedItem = row;
-            }
+            SelectionText.Text = "";
+            return;
         }
 
-        RemoveButton.IsEnabled = ItemList.SelectedItems.Count > 0;
+        var ticked = _rows.Count(r => r.IsChecked);
+        SelectionText.Text = $"{_rows.Count} file(s) in the list - {ticked} will be processed "
+            + "(tick the ones to process)";
     }
 
     private Task<IReadOnlyList<StorageFile>> PickAudioFilesAsync()

@@ -4,7 +4,11 @@ using Transcribe.Core;
 
 namespace Transcribe.App.Workbench;
 
-/// <summary>Step 2 (device source): pick the recordings on the Plaud Note to pull.</summary>
+/// <summary>
+/// Step 2 (device source): the recordings on the Plaud Note, ticked to pull
+/// and process, each with its profile (unprocessed recordings are ticked by
+/// default).
+/// </summary>
 public sealed partial class DevicePage : WorkbenchPage
 {
     private sealed record ComboItem(string Name, string Value)
@@ -12,13 +16,24 @@ public sealed partial class DevicePage : WorkbenchPage
         public override string ToString() => Name;
     }
 
-    private sealed record Row(string Id, string Label, string Detail, bool Imported, double DurationSeconds);
+    private sealed record Row(string Id, string Label, string Detail, bool Imported, double DurationSeconds)
+    {
+        public bool IsChecked { get; set; }
+
+        public WorkbenchItem.ProfileChoice? Choice { get; set; }
+
+        public IReadOnlyList<WorkbenchItem.ProfileChoice> ProfileChoices { get; set; } = [];
+
+        /// <summary>The profile name the row applies; <see langword="null"/> = no profile.</summary>
+        public string? Profile => Choice?.Name;
+    }
 
     private readonly RecordingService _recordings;
     private WorkbenchContext? _context;
     private List<Row> _rows = [];
     private bool _loaded;
     private bool _busy;
+    private bool _suppressRowEvents;
 
     public DevicePage(RecordingService recordings)
     {
@@ -44,16 +59,16 @@ public sealed partial class DevicePage : WorkbenchPage
         await UpdateStatusAndListAsync();
     }
 
-    public override bool CanGoForward(WorkbenchContext context) => ItemList.SelectedItems.Count > 0;
+    public override bool CanGoForward(WorkbenchContext context) => _rows.Any(r => r.IsChecked);
 
     public override void CommitSelection(WorkbenchContext context)
     {
-        context.Items = ItemList.SelectedItems.OfType<Row>()
+        context.Items = _rows.Where(r => r.IsChecked)
             .Select(r => new WorkbenchItem(
                 new RecordingService.WorkItem(r.Id, Backend(), Mount()),
                 r.Label, r.Detail, r.Imported, r.DurationSeconds)
             {
-                Settings = FileSettingsSeed.Seed(context, r.Id),
+                Settings = FileList.Settings(context, r.Id, r.Profile),
             })
             .ToList();
     }
@@ -103,7 +118,51 @@ public sealed partial class DevicePage : WorkbenchPage
 
     private async void OnList(object sender, RoutedEventArgs e) => await ListAsync();
 
-    private void OnSelectionChanged(object sender, SelectionChangedEventArgs e) => RaiseStateChanged();
+    // -- row events -----------------------------------------------------------------------
+
+    private void OnRowToggled(object sender, RoutedEventArgs e)
+    {
+        UpdateSummary();
+        RaiseStateChanged();
+    }
+
+    private void OnRowProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressRowEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        if (sender is FrameworkElement { DataContext: Row row })
+        {
+            FileList.SaveProfile(context, row.Id, row.Profile);
+        }
+    }
+
+    private async void OnNewProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        await FileList.ShowProfilesDialogAsync(this, _context, ApplyProfiles);
+    }
+
+    // -- the list -----------------------------------------------------------------------
+
+    /// <summary>Applies the saved profile list to the rows (after the profile dialog).</summary>
+    private void ApplyProfiles(IReadOnlyList<Profile> profiles)
+    {
+        var choices = FileList.Choices(profiles);
+        foreach (var row in _rows)
+        {
+            row.ProfileChoices = choices;
+            row.Choice = FileList.ChoiceFor(row.Profile, choices);
+        }
+
+        RefreshList();
+    }
 
     private async Task ListAsync()
     {
@@ -135,36 +194,60 @@ public sealed partial class DevicePage : WorkbenchPage
         }
 
         var dir = _context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
-        var selected = new HashSet<string>(_context?.Items.Select(i => i.Item.Id) ?? []);
+        var committed = new HashSet<string>(_context?.Items.Select(i => i.Item.Id) ?? []);
+        var previous = _rows.ToDictionary(r => r.Id, r => r);
+        var choices = FileList.Choices(_context?.Profiles ?? []);
+        var baseDir = _context?.BaseDir ?? AppPaths.BaseDir;
         _rows = device
             .OrderBy(r => r.StartedAtUnixSeconds)
-            .Select(r => new Row(
-                r.Id,
-                $"{r.Id}  {r.StartedAt:yyyy-MM-dd HH:mm}",
-                $"{RecordingService.DescribeDuration(r.DurationSeconds)}"
-                    + (Plaud.IsDownloaded(dir, r.Id) ? "   (already downloaded)" : "")
-                    + (Plaud.IsImported(dir, r.Id) ? "   ✓ imported" : ""),
-                Plaud.IsImported(dir, r.Id),
-                r.DurationSeconds))
+            .Select(r =>
+            {
+                var imported = Plaud.IsImported(dir, r.Id);
+                var prev = previous.GetValueOrDefault(r.Id);
+                return new Row(
+                    r.Id,
+                    $"{r.Id}  {r.StartedAt:yyyy-MM-dd HH:mm}",
+                    $"{RecordingService.DescribeDuration(r.DurationSeconds)}"
+                        + (Plaud.IsDownloaded(dir, r.Id) ? "   (already downloaded)" : "")
+                        + (imported ? "   ✓ imported" : ""),
+                    imported,
+                    r.DurationSeconds)
+                {
+                    // the tick/profile the user made in this session wins; a
+                    // freshly listed row is ticked when unprocessed
+                    IsChecked = prev?.IsChecked ?? (committed.Contains(r.Id) || !imported),
+                    ProfileChoices = choices,
+                    Choice = FileList.ChoiceFor(
+                        prev?.Profile ?? PlaudState.LoadFileSettings(r.Id, baseDir)?.Profile, choices),
+                };
+            })
             .ToList();
-        ItemList.ItemsSource = _rows;
-        ItemList.SelectedItems.Clear();
-        // re-select the items the user picked in a previous pass
-        foreach (var row in _rows.Where(r => selected.Contains(r.Id)))
+        RefreshList();
+        if (_rows.Count == 0)
         {
-            if (ItemList.ContainerFromItem(row) is ListBoxItem container)
-            {
-                container.IsSelected = true;
-            }
-            else
-            {
-                ItemList.SelectedItem = row;
-            }
+            ListHint.Text = "no recordings on the device";
+        }
+    }
+
+    private void RefreshList()
+    {
+        _suppressRowEvents = true;
+        ItemList.ItemsSource = null;
+        ItemList.ItemsSource = _rows;
+        _suppressRowEvents = false;
+        UpdateSummary();
+        RaiseStateChanged();
+    }
+
+    private void UpdateSummary()
+    {
+        if (_rows.Count == 0)
+        {
+            return;
         }
 
-        ListHint.Text = _rows.Count == 0
-            ? "no recordings on the device"
-            : $"{_rows.Count} recording(s) on the device - select the ones to process";
-        RaiseStateChanged();
+        var ticked = _rows.Count(r => r.IsChecked);
+        ListHint.Text = $"{_rows.Count} recording(s) on the device - {ticked} will be processed "
+            + "(tick the ones to process)";
     }
 }

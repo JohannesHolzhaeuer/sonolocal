@@ -77,8 +77,8 @@ The first start opens a guided wizard that mirrors what the old
    after the other, never in parallel, so each only has to fit in the RAM on
    its own - the largest model that does wins (whisper large-v3 already on a
    32 GiB machine). The step shows the full model catalog with estimated
-   runtime and RAM usage; the choices are the workbench defaults afterwards
-   and can be changed there at any time.
+   runtime and RAM usage; the choices are the run-wide defaults afterwards
+   (a profile can override the models per recording).
 4. **Recordings** — chooses where recordings are saved (default: a
    `transcribe` subfolder of the Documents folder) and the pull backend
    (Bluetooth Low Energy or USB). The external
@@ -135,11 +135,11 @@ recordings, and the transcription and summarization still run locally.
 When everything the app needs is already in place (whisper and llama built
 for the picked backend, a saved recordings directory, and the plaude CLI),
 the start skips the wizard and opens the recordings workbench directly. The
-workbench is a short wizard-like flow — source, recordings, models, run:
+workbench is a short wizard-like flow — source, file list, run:
 
 1. **Source** — where do the recordings of this run come from: the Plaud
    Note device, the Plaud cloud, or audio files on this machine.
-2. **The source step** — for the *device*: the connection (BLE or USB) and
+2. **The file list** — for the *device*: the connection (BLE or USB) and
    the recordings on the device (over BLE only *unsynced* ones are
    reported; USB shows the complete list), pulled with the `plaude` CLI.
    For the *cloud*: "Set up" installs the official Plaud cloud CLI (a
@@ -149,21 +149,19 @@ workbench is a short wizard-like flow — source, recordings, models, run:
    telemetry is disabled); afterwards the cloud recordings can be listed
    and downloaded — the CLI hands out a 24-hour presigned URL and this app
    fetches the audio itself. For *local files*: "Add audio files ..." opens
-   a file picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF); anything that
-   is not already FLAC is converted to FLAC with a self-provisioned
+   a file picker (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF) or the files
+   can be dropped in; anything that is not already FLAC is converted to
+   FLAC with a self-provisioned
    [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
-   before the pipeline runs. On all three pages you select the recordings
-   to process; ones that were already imported are marked, and re-processing
-    skips the steps that already completed (import, transcript, summary).
-3. **Output** — the Whisper and Llama models (the wizard's choice is the
-   default; the full catalog with estimated runtime and RAM is available, and
-   the change is saved for the next run), the default language for new
-   recordings, the estimated run time for the selected recordings, the
-   optional whisper hints (see below), the optional speaker attribution (see
-   below), the recordings of this run with their per-file language and VAD
-   settings (see below), and the target directory. "Transcribe" starts the
-   run.
-4. **Processing** — the live run: a progress bar (the transcription reports
+   before the pipeline runs. On all three pages the recordings appear as a
+   list: each row has a checkbox (ticked by default when the recording has
+   not been processed yet), the import status (already downloaded /
+   already imported, where re-processing skips the steps that already
+   completed: import, transcript, summary), and a **profile** box that
+   assigns one of the settings profiles to the recording (see below;
+   "No profile" runs with the wizard's defaults). "New profile ..." opens
+   the profile editor. "Transcribe" starts the run with the ticked rows.
+3. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
    indeterminate), a timestamped log whose text can be selected and copied — milestones
    plus the verbose output of ffmpeg, whisper and llama (a model that is
@@ -189,41 +187,48 @@ local, everything next to the audio:
 │   └── summary.md
 ```
 
-On the Output step, every recording of the run gets its own **language**
-(auto-detect by default; the global choice above is the default for newly
-added recordings, saved in `plaud.json`). A concrete language is passed to
-Whisper's `-l` flag instead of auto-detection and steers the summarization of
-that recording: a concrete non-English language is summarized with a
-multilingual model (the English-centric Llama 3.2 models are skipped - see
-the wizard's Models step). The choice is saved per recording, so the same
-recording keeps its language (and VAD) settings on the next run.
+**Settings profiles** bundle the processing settings for one kind of
+recording: the Whisper and Llama models (default: the wizard's choice for
+the run), the recording's language (auto-detect by default), the whisper
+hints (see below), the speaker attribution, the speaker names, the optional
+audio preprocessing (see below), the optional spelling correction (see
+below), and the voice activity detection settings (see below). In the file
+list, every recording can pick a profile; without one, the run-wide
+defaults apply (the wizard's language, VAD on with the whisper.cpp Silero
+values). The profiles are saved in `plaud.json`, and each recording's
+choice (and the speaker names it picks up) is saved per recording, so the
+same recording keeps its settings on the next run.
 
-Every recording also gets its own **voice activity detection (VAD)**
-setting, on by default: whisper runs with the small (~864 KB, downloaded
-once) Silero VAD model, which splits the audio into speech segments before
-the transcription. VAD makes long recordings with pauses or noise more
-reliable - without it, whisper can lock into a repetition loop on quiet
-stretches - and keeps the silent parts out of the decoder. The five settings
-(threshold, minimum speech duration, minimum silence duration, speech
-padding, overlap) default to the values whisper.cpp ships for Silero and can
-be tuned per file.
+A concrete language is passed to Whisper's `-l` flag instead of
+auto-detection and steers the summarization of that recording: a concrete
+non-English language is summarized with a multilingual model (the
+English-centric Llama 3.2 models are skipped - see the wizard's Models
+step).
 
-The Output step also offers two optional whisper hints (per machine, saved
-in `plaud.json`): a **recording type** (doctor appointment, team meeting,
-...) that tells Whisper what kind of talk it is hearing, and a **dictionary**
-(comma-separated words or phrases, e.g. names or technical terms) that
-Whisper is nudged to prefer. Both are combined into Whisper's
-`--prompt` initial state; with neither set, Whisper runs exactly as before.
+Every recording also gets its **voice activity detection (VAD)** setting,
+on by default (a profile can turn it off or tune it): whisper runs with the
+small (~864 KB, downloaded once) Silero VAD model, which splits the audio
+into speech segments before the transcription. VAD makes long recordings
+with pauses or noise more reliable - without it, whisper can lock into a
+repetition loop on quiet stretches - and keeps the silent parts out of the
+decoder. The five settings (threshold, minimum speech duration, minimum
+silence duration, speech padding, overlap) default to the values whisper.cpp
+ships for Silero.
 
-The Output step also offers the optional **audio preprocessing**: when
-enabled, the recording is improved with ffmpeg first (a high-pass filter
-that cuts the low-end rumble and a loudness normalization to a speech
-level), written next to the audio as `<name>.enhanced.flac` in whisper's
-native 16 kHz / 16-bit format, and that enhanced copy is what Whisper and
-the speaker attribution then work on. It is idempotent like the other
-steps: an existing enhanced file is kept as is. The switch is the
-run-wide default; each profile can override it per recording (on / off /
-follow the default).
+A profile can also carry two optional whisper hints: a **recording type**
+(doctor appointment, team meeting, ...) that tells Whisper what kind of
+talk it is hearing, and a **dictionary** (comma-separated words or phrases,
+e.g. names or technical terms) that Whisper is nudged to prefer. Both are
+combined into Whisper's `--prompt` initial state; without a profile (or a
+profile without hints), Whisper runs without a prompt.
+
+A profile can also enable the optional **audio preprocessing**: the
+recording is improved with ffmpeg first (a high-pass filter that cuts the
+low-end rumble and a loudness normalization to a speech level), written next
+to the audio as `<name>.enhanced.flac` in whisper's native 16 kHz / 16-bit
+format, and that enhanced copy is what Whisper and the speaker attribution
+then work on. It is idempotent like the other steps: an existing enhanced
+file is kept as is. A profile picks on, off, or follow the run-wide default.
 
 Each settings profile can also turn on the optional **spelling
 correction**: after the transcription (and the speaker attribution, when
@@ -236,15 +241,16 @@ newer than its raw copy has already been corrected, and a re-transcription
 (or a speaker re-label) triggers the correction again. The profile picks
 the correction model (default: the profile's summarization model).
 
-The Output step also offers the optional **speaker attribution**: when
-enabled, the pyannote pipeline (see the wizard's Speakers step) runs on each
-recording and every transcript line gets the speaker who talked then as a
-prefix (`Speaker 1: ...`), language-agnostic. It needs the Hugging Face token
-(the model is gated) and is self-provisioned on first use; on a CPU it takes
-roughly as long as the recording. The raw diarization is stored once per
-recording as `speakers.rttm`, next to the audio, so re-running the step
-re-labels the transcript instantly without re-running the model; transcripts
-that predate the per-line timing output are re-transcribed once first.
+The speaker attribution (see the wizard's Speakers step) can also be
+picked per profile: when enabled, the pyannote pipeline runs on each
+recording of that profile and every transcript line gets the speaker who
+talked then as a prefix (`Speaker 1: ...`), language-agnostic. It needs the
+Hugging Face token (the model is gated) and is self-provisioned on first
+use; on a CPU it takes roughly as long as the recording. The raw
+diarization is stored once per recording as `speakers.rttm`, next to the
+audio, so re-running the step re-labels the transcript instantly without
+re-running the model; transcripts that predate the per-line timing output
+are re-transcribed once first.
 
 Every step is idempotent — a step is skipped when its output file already
 exists — so an interrupted run can be started again and picks up where it

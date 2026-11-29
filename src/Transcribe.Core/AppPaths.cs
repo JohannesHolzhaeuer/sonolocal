@@ -53,52 +53,23 @@ public sealed record PlaudSettings(
 
 /// <summary>
 /// The per-recording settings (saved in <c>plaud.json</c> under <c>files</c>,
-/// keyed by the recording id): the recording's language, its Voice Activity
-/// Detection settings, and the user-chosen speaker names (keyed by the raw
-/// diarization id, <see langword="null"/> = none named). A missing entry
-/// loads as the defaults: auto-detect the language, VAD on with the
-/// whisper.cpp Silero values.
+/// keyed by the recording id): the applied profile (by name, <see
+/// langword="null"/> = none, the run-wide defaults apply) and the
+/// user-chosen speaker names (keyed by the raw diarization id, <see
+/// langword="null"/> = none named). The recording's language and VAD come
+/// from the profile (or the run-wide defaults without one), not from here.
 /// </summary>
 public sealed record FileSettings
 {
     // The parameter names match the properties (the positional record had
     // them too), so the named-argument call sites keep working.
     public FileSettings(
-        string Language = "auto",
-        bool VadEnabled = true,
-        double VadThreshold = 0.50,
-        int VadMinSpeechMs = 200,
-        int VadMinSilenceMs = 500,
-        int VadSpeechPadMs = 200,
-        double VadOverlap = 0.20,
         IReadOnlyDictionary<string, string>? Speakers = null,
         string? Profile = null)
     {
-        this.Language = Language;
-        this.VadEnabled = VadEnabled;
-        this.VadThreshold = VadThreshold;
-        this.VadMinSpeechMs = VadMinSpeechMs;
-        this.VadMinSilenceMs = VadMinSilenceMs;
-        this.VadSpeechPadMs = VadSpeechPadMs;
-        this.VadOverlap = VadOverlap;
         this.Speakers = Speakers;
         this.Profile = Profile;
     }
-
-    /// <summary>Settable (not positional) so the workbench can seed the values from a profile.</summary>
-    public string Language { get; set; }
-
-    public bool VadEnabled { get; set; }
-
-    public double VadThreshold { get; set; }
-
-    public int VadMinSpeechMs { get; set; }
-
-    public int VadMinSilenceMs { get; set; }
-
-    public int VadSpeechPadMs { get; set; }
-
-    public double VadOverlap { get; set; }
 
     /// <summary>The speaker names (keyed by the raw diarization id); <see langword="null"/> = none named.</summary>
     public IReadOnlyDictionary<string, string>? Speakers { get; set; }
@@ -115,9 +86,10 @@ public sealed record FileSettings
 /// speaker attribution, the speaker names in diarization order (the
 /// i-th name is <c>SPEAKER_{i:00}</c>; <see langword="null"/> = none
 /// named), the audio enhancement (<see langword="null"/> = follow the
-/// run-wide setting), and the optional spelling correction of the
-/// transcript (with its llama model, <see langword="null"/> = the
-/// effective summarization model). A recording whose <see
+/// run-wide setting), the optional spelling correction of the transcript
+/// (with its llama model, <see langword="null"/> = the effective
+/// summarization model), and the Voice Activity Detection settings (on by
+/// default with the whisper.cpp Silero values). A recording whose <see
 /// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
 /// with this profile's settings instead of the run-wide ones (<see
 /// cref="Resolve"/>).
@@ -133,8 +105,21 @@ public sealed record Profile(
     IReadOnlyList<string>? Speakers = null,
     bool? AudioEnhance = null,
     string? CorrectModel = null,
-    bool SpellingCorrection = false)
+    bool SpellingCorrection = false,
+    bool VadEnabled = true,
+    double VadThreshold = 0.50,
+    int VadMinSpeechMs = 200,
+    int VadMinSilenceMs = 500,
+    int VadSpeechPadMs = 200,
+    double VadOverlap = 0.20)
 {
+    /// <summary>
+    /// The profile's Voice Activity Detection settings (whisper's Silero
+    /// model); <see langword="null"/> when VAD is off.
+    /// </summary>
+    public VadSettings? Vad => VadEnabled
+        ? new VadSettings(VadThreshold, VadMinSpeechMs, VadMinSilenceMs, VadSpeechPadMs, VadOverlap)
+        : null;
     /// <summary>
     /// The profile's speaker names keyed by the raw diarization id
     /// (<c>SPEAKER_00</c>, <c>SPEAKER_01</c>, ...) - the i-th name in
@@ -217,6 +202,12 @@ public sealed record Profile(
                     : "spelling correction");
             }
 
+            // VAD on with the defaults is the norm and not shown
+            if (VadEnabled is false)
+            {
+                parts.Add("no VAD");
+            }
+
             return string.Join(" - ", parts);
         }
     }
@@ -225,18 +216,20 @@ public sealed record Profile(
     /// The processing settings one recording gets: the file's profile
     /// (matched by name against <paramref name="profiles"/>), or the
     /// run-wide values when the file has no profile (or it no longer
-    /// exists). With a profile: its models when set, its speaker
-    /// attribution always, its whisper hint always (a profile without a
-    /// hint means no hint; the run-wide hint only applies to recordings
-    /// without a profile), its audio enhancement when it is not
-    /// <see langword="null"/> (else the run-wide one), and its spelling
-    /// correction always (the run has no spelling correction). The result
-    /// is final: the values are what the run passes to the service for
-    /// the recording.
+    /// exists). With a profile: its models when set, its language always,
+    /// its speaker attribution always, its whisper hint always (a profile
+    /// without a hint means no hint; the run-wide hint only applies to
+    /// recordings without a profile), its audio enhancement when it is not
+    /// <see langword="null"/> (else the run-wide one), its spelling
+    /// correction always (the run has no spelling correction), and its
+    /// VAD settings always. Without a profile: the run-wide language and
+    /// VAD-on with the whisper.cpp Silero defaults. The result is final:
+    /// the values are what the run passes to the service for the recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
-        ModelInfo runWhisper, string? runPrompt, bool runAttribution, bool runEnhance)
+        ModelInfo runWhisper, string? runPrompt, string runLanguage,
+        bool runAttribution, bool runEnhance)
     {
         var profile = file?.Profile is { } name
             ? profiles.FirstOrDefault(p => p.Name == name)
@@ -245,7 +238,7 @@ public sealed record Profile(
         {
             return new ResolvedProfile(
                 null, runWhisper, null, runPrompt, runAttribution, runEnhance,
-                false, null);
+                false, null, runLanguage, new VadSettings());
         }
 
         return new ResolvedProfile(
@@ -258,7 +251,9 @@ public sealed record Profile(
             profile.SpellingCorrection,
             profile.SpellingCorrection && profile.CorrectModel is { } correct
                 ? Models.Resolve("llama", correct)
-                : null);
+                : null,
+            profile.Language,
+            profile.Vad);
     }
 }
 
@@ -269,7 +264,8 @@ public sealed record Profile(
 /// selection (including the language-based one); <see
 /// cref="InitialPrompt"/> of <see langword="null"/> means no prompt, the
 /// empty string is an explicit "no hint" on a profile (whisper runs
-/// without <c>--prompt</c> either way).
+/// without <c>--prompt</c> either way). <see cref="Vad"/> of
+/// <see langword="null"/> = VAD off.
 /// </summary>
 public sealed record ResolvedProfile(
     Profile? Profile,
@@ -279,7 +275,9 @@ public sealed record ResolvedProfile(
     bool AttributeSpeakers,
     bool AudioEnhance,
     bool SpellingCorrection,
-    ModelInfo? CorrectModel);
+    ModelInfo? CorrectModel,
+    string Language,
+    VadSettings? Vad);
 
 /// <summary>
 /// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
@@ -287,12 +285,14 @@ public sealed record ResolvedProfile(
 /// mount point), which models the workbench should use, the optional whisper
 /// initial-prompt settings, the optional speaker attribution (Hugging Face
 /// token), the default recording language, and the per-recording settings
-/// (language + VAD + speaker names), so later starts do not ask again.
+/// (the applied profile + the speaker names), so later starts do not ask
+/// again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
 /// profiles) and schema 8 (no audio enhancement) files load with the
-/// defaults filled in.
+/// defaults filled in. Older files may still carry per-file language / VAD
+/// settings that predate their move into the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
@@ -412,12 +412,8 @@ public static class PlaudState
 
     private static FileSettings ParseFileSettings(JsonElement element)
     {
-        var language = GetString(element, "language");
-        if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
-        {
-            language = "auto"; // a code the catalog does not know must not break the run
-        }
-
+        // the per-file language and VAD settings moved into the profile;
+        // older files still carry them (language / vad_*) - they are ignored
         var speakers = new Dictionary<string, string>(StringComparer.Ordinal);
         if (element.TryGetProperty("speakers", out var speakersElement) && speakersElement.ValueKind == JsonValueKind.Object)
         {
@@ -432,13 +428,6 @@ public static class PlaudState
         }
 
         return new FileSettings(
-            language ?? "auto",
-            GetBool(element, "vad_enabled", true),
-            GetDouble(element, "vad_threshold", 0.50),
-            GetInt(element, "vad_min_speech_ms", 200),
-            GetInt(element, "vad_min_silence_ms", 500),
-            GetInt(element, "vad_speech_pad_ms", 200),
-            GetDouble(element, "vad_overlap", 0.20),
             speakers.Count > 0 ? speakers : null,
             GetString(element, "profile"));
     }
@@ -509,7 +498,13 @@ public static class PlaudState
                 speakers.Count > 0 ? speakers : null,
                 GetBoolOrNull(entry, "audio_enhance"),
                 GetString(entry, "correct_model"),
-                GetBool(entry, "spelling_correction")));
+                GetBool(entry, "spelling_correction"),
+                GetBool(entry, "vad_enabled", true),
+                GetDouble(entry, "vad_threshold", 0.50),
+                GetInt(entry, "vad_min_speech_ms", 200),
+                GetInt(entry, "vad_min_silence_ms", 500),
+                GetInt(entry, "vad_speech_pad_ms", 200),
+                GetDouble(entry, "vad_overlap", 0.20)));
         }
 
         return profiles;
@@ -560,6 +555,36 @@ public static class PlaudState
             {
                 entry["correct_model"] = profile.CorrectModel;
             }
+        }
+
+        // VAD: the on/off is always written (like speaker attribution); the
+        // numeric parameters only when they differ from the whisper.cpp
+        // Silero defaults (custom values are kept even while VAD is off)
+        var vadDefaults = new VadSettings();
+        entry["vad_enabled"] = profile.VadEnabled;
+        if (profile.VadThreshold != vadDefaults.Threshold)
+        {
+            entry["vad_threshold"] = profile.VadThreshold;
+        }
+
+        if (profile.VadMinSpeechMs != vadDefaults.MinSpeechDurationMs)
+        {
+            entry["vad_min_speech_ms"] = profile.VadMinSpeechMs;
+        }
+
+        if (profile.VadMinSilenceMs != vadDefaults.MinSilenceDurationMs)
+        {
+            entry["vad_min_silence_ms"] = profile.VadMinSilenceMs;
+        }
+
+        if (profile.VadSpeechPadMs != vadDefaults.SpeechPadMs)
+        {
+            entry["vad_speech_pad_ms"] = profile.VadSpeechPadMs;
+        }
+
+        if (profile.VadOverlap != vadDefaults.SamplesOverlap)
+        {
+            entry["vad_overlap"] = profile.VadOverlap;
         }
 
         return entry;
@@ -617,16 +642,9 @@ public static class PlaudState
                 f => f.Key,
                 f =>
                 {
-                    var file = new Dictionary<string, object>
-                    {
-                        ["language"] = f.Value.Language,
-                        ["vad_enabled"] = f.Value.VadEnabled,
-                        ["vad_threshold"] = f.Value.VadThreshold,
-                        ["vad_min_speech_ms"] = f.Value.VadMinSpeechMs,
-                        ["vad_min_silence_ms"] = f.Value.VadMinSilenceMs,
-                        ["vad_speech_pad_ms"] = f.Value.VadSpeechPadMs,
-                        ["vad_overlap"] = f.Value.VadOverlap,
-                    };
+                    // the per-file language and VAD moved into the profile;
+                    // only the applied profile and the speaker names remain
+                    var file = new Dictionary<string, object>();
                     if (f.Value.Speakers is { Count: > 0 } names)
                     {
                         // the speaker names (keyed by the raw diarization id)
