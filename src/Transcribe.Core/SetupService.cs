@@ -89,12 +89,12 @@ public sealed class SetupService
             milestone: milestone,
             downloadFile: downloadProgress is null
                 ? null
-                : (uri, dest, progress) => Provisioner.DefaultDownloadFile(
-                    uri, dest, bytes =>
+                : (uri, dest, progress, ct) => Provisioner.DefaultDownloadFile(
+                    uri, dest, (done, total) =>
                     {
-                        progress?.Invoke(bytes);
-                        downloadProgress(bytes);
-                    }));
+                        progress?.Invoke(done, total);
+                        downloadProgress(done);
+                    }, ct));
 
     /// <summary>
     /// Persists the environment state for the (successful) tool statuses,

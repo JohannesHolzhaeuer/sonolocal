@@ -9,20 +9,23 @@ namespace Transcribe.Core;
 /// </summary>
 public sealed class ModelStore
 {
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Action<string> _milestone;
+    private readonly Action<double?>? _progress;
 
     /// <summary>Base directory (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
 
     public ModelStore(
         string baseDir,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
-        Action<string>? milestone = null)
+        Provisioner.DownloadFile? downloadFile = null,
+        Action<string>? milestone = null,
+        Action<double?>? progress = null)
     {
         BaseDir = baseDir;
         _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
         _milestone = milestone ?? (_ => { });
+        _progress = progress;
     }
 
     /// <summary>Directory the models of one family are cached in.</summary>
@@ -47,19 +50,57 @@ public sealed class ModelStore
         var dir = ModelDir(BaseDir, model);
         Directory.CreateDirectory(dir);
         var part = path + ".part";
-        Provisioner.TryDelete(part); // leftover of a failed attempt
-        _milestone($"downloading model {model.Name} ({model.File}) ...");
+        if (File.Exists(part))
+        {
+            var existing = new FileInfo(part).Length;
+            if (existing > 0)
+            {
+                _milestone($"resuming model download {model.Name} at {Provisioner.HumanSize(existing)}");
+            }
+        }
+        else
+        {
+            _milestone($"downloading model {model.Name} ({model.File}) ...");
+        }
+
         try
         {
-            await _downloadFile(model.DownloadUrl, part, null).ConfigureAwait(false);
+            await _downloadFile(model.DownloadUrl, part, OnProgress(), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
-            Provisioner.TryDelete(part);
             throw new ProvisionException($"could not download model {model.Name} ({model.File}): {exc.Message}");
         }
 
         File.Move(part, path);
         return path;
+    }
+
+    private Action<long, long?>? OnProgress()
+    {
+        if (_progress is not { } progress)
+        {
+            return null;
+        }
+
+        int? lastPercent = null;
+        var reportedNull = false;
+        return (done, total) =>
+        {
+            var percent = Provisioner.Percent(done, total);
+            if (percent is not { } p)
+            {
+                if (!reportedNull)
+                {
+                    reportedNull = true;
+                    progress(null);
+                }
+            }
+            else if (p != lastPercent)
+            {
+                lastPercent = p;
+                progress(p);
+            }
+        };
     }
 }

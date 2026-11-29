@@ -51,7 +51,7 @@ public sealed class PyannoteToolchain
     private static readonly Uri PythonInstallerUrl =
         new($"https://www.python.org/ftp/python/{PythonVersion}/python-{PythonVersion}-amd64.exe");
 
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly SystemDetector.Runner _runner;
     private readonly Action<string> _milestone;
 
@@ -82,7 +82,7 @@ public sealed class PyannoteToolchain
     public PyannoteToolchain(
         string baseDir,
         string? buildArea = null,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        Provisioner.DownloadFile? downloadFile = null,
         SystemDetector.Runner? runner = null,
         Action<string>? milestone = null)
     {
@@ -182,7 +182,7 @@ public sealed class PyannoteToolchain
         Provisioner.TryDelete(installer); // a leftover of an interrupted download
         try
         {
-            await _downloadFile(PythonInstallerUrl, installer, null).ConfigureAwait(false);
+            await _downloadFile(PythonInstallerUrl, installer, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {

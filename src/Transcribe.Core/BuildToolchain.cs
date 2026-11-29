@@ -52,7 +52,7 @@ public sealed class BuildToolchain
     public const int BuildTimeoutMs = 30 * 60 * 1000;
 
     private readonly Func<string, Task<string>> _fetchJson;
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly SystemDetector.Runner _runner;
     private readonly Action<string> _milestone;
 
@@ -62,7 +62,7 @@ public sealed class BuildToolchain
     public BuildToolchain(
         string buildArea,
         Func<string, Task<string>> fetchJson,
-        Func<Uri, string, Action<long>?, Task<string>> downloadFile,
+        Provisioner.DownloadFile downloadFile,
         SystemDetector.Runner runner,
         Action<string> milestone)
     {
@@ -120,7 +120,7 @@ public sealed class BuildToolchain
     /// top-level directory to <paramref name="sourceDir"/>, replacing any existing one.
     /// </summary>
     public static async Task FetchSourceAsync(
-        Func<Uri, string, Action<long>?, Task<string>> downloadFile,
+        Provisioner.DownloadFile downloadFile,
         string scratchDir,
         string repo,
         string tag,
@@ -134,7 +134,7 @@ public sealed class BuildToolchain
         milestone($"downloading {repo} source ({tag}) ...");
         try
         {
-            await downloadFile(new Uri($"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}"), archive, null).ConfigureAwait(false);
+            await downloadFile(new Uri($"https://codeload.github.com/{repo}/tar.gz/refs/tags/{tag}"), archive, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
@@ -211,7 +211,7 @@ public sealed class BuildToolchain
         Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
         try
         {
-            await _downloadFile(new Uri(asset.BrowserDownloadUrl), exe, null).ConfigureAwait(false);
+            await _downloadFile(new Uri(asset.BrowserDownloadUrl), exe, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
@@ -399,7 +399,7 @@ public sealed class BuildToolchain
         _milestone($"downloading Vulkan SDK {version} installer ...");
         try
         {
-            await _downloadFile(new Uri(url), installer, null).ConfigureAwait(false);
+            await _downloadFile(new Uri(url), installer, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
@@ -435,7 +435,7 @@ public sealed class BuildToolchain
         _milestone($"downloading {asset.Name} ({Provisioner.HumanSize(asset.Size)}) ...");
         try
         {
-            await _downloadFile(new Uri(asset.BrowserDownloadUrl), archive, null).ConfigureAwait(false);
+            await _downloadFile(new Uri(asset.BrowserDownloadUrl), archive, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {

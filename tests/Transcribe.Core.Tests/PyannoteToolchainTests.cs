@@ -44,7 +44,7 @@ public class PyannoteToolchainTests
         }
     }
 
-    private static Func<Uri, string, Action<long>?, Task<string>> InstallerDownload() => (uri, dest, _) =>
+    private static Provisioner.DownloadFile InstallerDownload() => (uri, dest, _, _) =>
     {
         if (uri.ToString().Contains("python.org", StringComparison.Ordinal) is false
             || uri.ToString().Contains(PyannoteToolchain.PythonVersion, StringComparison.Ordinal) is false)
@@ -298,7 +298,7 @@ public class PyannoteToolchainTests
         var runner = new FakeRunner();
         var milestones = new List<string>();
         var chain = new PyannoteToolchain(
-            baseDir.Path, area.Path, (_, _, _) => throw new HttpRequestException("no network"),
+            baseDir.Path, area.Path, (_, _, _, _) => throw new HttpRequestException("no network"),
             runner.Run, milestones.Add);
 
         var status = await chain.EnsureAsync();

@@ -26,7 +26,7 @@ public class ModelStoreTests
         using var dir = new TempDir();
         var store = new ModelStore(
             dir.Path,
-            downloadFile: (_, _, _) => throw new HttpRequestException("must not download"));
+            downloadFile: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var path = store.ModelPath(Whisper);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "model");
@@ -41,7 +41,7 @@ public class ModelStoreTests
         var milestones = new List<string>();
         var store = new ModelStore(
             dir.Path,
-            downloadFile: (uri, dest, _) =>
+            downloadFile: (uri, dest, _, _) =>
             {
                 Assert.Equal(Whisper.DownloadUrl, uri);
                 Assert.EndsWith("ggml-base.bin.part", dest);
@@ -58,40 +58,86 @@ public class ModelStoreTests
     }
 
     [Fact]
-    public async Task EnsureAsync_RemovesLeftoverPartFile()
+    public async Task EnsureAsync_ResumesLeftoverPartFile()
     {
         using var dir = new TempDir();
+        var milestones = new List<string>();
         var part = new ModelStore(dir.Path).ModelPath(Whisper) + ".part";
         Directory.CreateDirectory(Path.GetDirectoryName(part)!);
         File.WriteAllBytes(part, [9]);
 
         var store = new ModelStore(
             dir.Path,
-            downloadFile: (_, dest, _) =>
+            downloadFile: (_, dest, _, _) =>
             {
                 File.WriteAllBytes(dest, [1]);
                 return Task.FromResult("sha");
-            });
+            },
+            milestone: milestones.Add);
         var path = await store.EnsureAsync(Whisper);
         Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(path));
         Assert.False(File.Exists(part));
+        Assert.Contains("resuming model download base at 1 B", milestones);
     }
 
     [Fact]
-    public async Task EnsureAsync_DownloadFailureDeletesPartAndThrows()
+    public async Task EnsureAsync_DownloadFailureKeepsPartAndThrows()
     {
         using var dir = new TempDir();
         var part = new ModelStore(dir.Path).ModelPath(Whisper) + ".part";
         var store = new ModelStore(
             dir.Path,
-            downloadFile: (_, dest, _) =>
+            downloadFile: (_, dest, _, _) =>
             {
                 File.WriteAllBytes(dest, [9]);
                 throw new HttpRequestException("offline");
             });
         var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(Whisper));
         Assert.Contains("could not download model base (ggml-base.bin): offline", exc.Message);
-        Assert.False(File.Exists(part));
+        Assert.True(File.Exists(part));
         Assert.False(File.Exists(part[..^5]));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ReportsProgressOnlyWhenIntegerPercentChanges()
+    {
+        using var dir = new TempDir();
+        var reported = new List<double?>();
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, progress, _) =>
+            {
+                File.WriteAllBytes(dest, [1]);
+                progress?.Invoke(0, 100);
+                progress?.Invoke(1, 100);
+                progress?.Invoke(1, 100);
+                progress?.Invoke(50, 100);
+                progress?.Invoke(100, 100);
+                return Task.FromResult("sha");
+            },
+            progress: reported.Add);
+        await store.EnsureAsync(Whisper);
+
+        Assert.Equal([0d, 1d, 50d, 100d], reported);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ReportsNullOnceWhenTotalUnknown()
+    {
+        using var dir = new TempDir();
+        var reported = new List<double?>();
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, progress, _) =>
+            {
+                File.WriteAllBytes(dest, [1]);
+                progress?.Invoke(0, null);
+                progress?.Invoke(10, null);
+                return Task.FromResult("sha");
+            },
+            progress: reported.Add);
+        await store.EnsureAsync(Whisper);
+
+        Assert.Equal([(double?)null], reported);
     }
 }

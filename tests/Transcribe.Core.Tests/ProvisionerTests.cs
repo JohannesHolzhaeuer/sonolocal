@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Net;
 using Transcribe.Core;
 
 namespace Transcribe.Core.Tests;
@@ -406,7 +407,7 @@ public class ProvisionerTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(SyclReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 Assert.Equal("https://example.org/sycl.zip", uri.ToString());
                 using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
@@ -540,14 +541,14 @@ public class ProvisionerTests
             dir.Path,
             buildArea: buildArea.Path,
             fetchJson: FakeFetch(CudaReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 Assert.Equal("https://example.org/b520.zip", uri.ToString());
                 using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
                 zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
                 zip.CreateEntry("bin/whisper-common.dll").Open().Close();
-                progress?.Invoke(10);
-                progress?.Invoke(20);
+                progress?.Invoke(10, null);
+                progress?.Invoke(20, null);
                 return Task.FromResult("cafe1234");
             },
             milestone: milestones.Add);
@@ -582,7 +583,7 @@ public class ProvisionerTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(CudaReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
                 zip.CreateEntry("readme.txt").Open().Close();
@@ -621,7 +622,7 @@ public class ProvisionerTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(CudaReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 Assert.Equal("https://example.org/b520.zip", uri.ToString());
                 using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
@@ -706,8 +707,8 @@ public class ProvisionerTests
     }
 
     /// <summary>Download seam writing a real source tarball (<c>&lt;repo&gt;-&lt;tag&gt;/</c> layout).</summary>
-    private static Func<Uri, string, Action<long>?, Task<string>> FakeTarballDownload(string repoName, string tag) =>
-        (uri, dest, _) =>
+    private static Provisioner.DownloadFile FakeTarballDownload(string repoName, string tag) =>
+        (uri, dest, _, _) =>
         {
             Assert.Equal($"https://codeload.github.com/ggerganov/{repoName}/tar.gz/refs/tags/{tag}", uri.ToString());
             Tarball.Create(dest, $"{repoName}-{tag}", ("CMakeLists.txt", "cmake"));
@@ -846,7 +847,7 @@ public class ProvisionerTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: FakeFetch(NoAssetReleaseJson()),
-            downloadFile: (_, _, _) => throw new HttpRequestException("offline"),
+            downloadFile: (_, _, _, _) => throw new HttpRequestException("offline"),
             toolchain: _ => Task.FromResult(FakeToolchain(area.Path)));
         var status = await provisioner.EnsureAsync(Tools.Llama, "cuda", "windows", "riscv64");
         Assert.False(status.Ok);
@@ -1088,5 +1089,58 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         Assert.Equal(Path.Combine(dir.Path, "tools", "whisper"), new Provisioner(dir.Path).ToolDir(Tools.Whisper));
+    }
+
+    // -- resume decisions -----------------------------------------------------
+
+    [Theory]
+    [InlineData(HttpStatusCode.PartialContent, Provisioner.ResumeDecision.Append)]
+    [InlineData(HttpStatusCode.OK, Provisioner.ResumeDecision.Restart)]
+    [InlineData(HttpStatusCode.RequestedRangeNotSatisfiable, Provisioner.ResumeDecision.Retry)]
+    [InlineData(HttpStatusCode.NotFound, Provisioner.ResumeDecision.Fail)]
+    [InlineData(HttpStatusCode.InternalServerError, Provisioner.ResumeDecision.Fail)]
+    public void DecideResume_MapsStatusToDecision(HttpStatusCode status, Provisioner.ResumeDecision expected)
+    {
+        Assert.Equal(expected, Provisioner.DecideResume(status));
+    }
+
+    // -- percent --------------------------------------------------------------
+
+    [Fact]
+    public void Percent_NullTotalIsNull()
+    {
+        Assert.Null(Provisioner.Percent(50, null));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Percent_NonPositiveTotalIsNull(long total)
+    {
+        Assert.Null(Provisioner.Percent(50, total));
+    }
+
+    [Fact]
+    public void Percent_NonPositiveDoneIsZero()
+    {
+        Assert.Equal(0, Provisioner.Percent(0, 100));
+        Assert.Equal(0, Provisioner.Percent(-5, 100));
+    }
+
+    [Fact]
+    public void Percent_DoneAtOrPastTotalIsHundred()
+    {
+        Assert.Equal(100, Provisioner.Percent(100, 100));
+        Assert.Equal(100, Provisioner.Percent(150, 100));
+    }
+
+    [Theory]
+    [InlineData(25, 100, 25)]
+    [InlineData(1, 3, 33)]
+    [InlineData(2, 3, 66)]
+    [InlineData(50, 200, 25)]
+    public void Percent_MidValueIsIntegerPercent(long done, long total, int expected)
+    {
+        Assert.Equal(expected, Provisioner.Percent(done, total));
     }
 }

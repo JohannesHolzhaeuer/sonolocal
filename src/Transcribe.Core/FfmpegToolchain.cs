@@ -20,7 +20,7 @@ public sealed class FfmpegToolchain
     private static readonly Uri AssetUrl =
         new($"https://github.com/BtbN/FFmpeg-Builds/releases/download/{Release}/{Asset}");
 
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Action<string> _milestone;
 
     /// <summary>Base directory for the install (e.g. <c>%APPDATA%\transcribe</c>).</summary>
@@ -35,7 +35,7 @@ public sealed class FfmpegToolchain
     public FfmpegToolchain(
         string baseDir,
         string? buildArea = null,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        Provisioner.DownloadFile? downloadFile = null,
         Action<string>? milestone = null)
     {
         BaseDir = baseDir;
@@ -103,7 +103,7 @@ public sealed class FfmpegToolchain
                 string sha256;
                 try
                 {
-                    sha256 = await _downloadFile(AssetUrl, archive, null).ConfigureAwait(false);
+                    sha256 = await _downloadFile(AssetUrl, archive, null, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception exc)
                 {

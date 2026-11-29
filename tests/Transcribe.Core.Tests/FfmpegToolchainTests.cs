@@ -11,7 +11,7 @@ public class FfmpegToolchainTests
         ("bin/avcodec-61.dll", "dll"),
         ("lib/pkgconfig/ffmpeg.pc", "pc"));
 
-    private static Func<Uri, string, Action<long>?, Task<string>> ArchiveDownload() => (uri, dest, _) =>
+    private static Provisioner.DownloadFile ArchiveDownload() => (uri, dest, _, _) =>
     {
         if (uri.ToString().Contains("github.com/BtbN/FFmpeg-Builds", StringComparison.Ordinal) is false)
         {
@@ -25,7 +25,7 @@ public class FfmpegToolchainTests
 
     private static (FfmpegToolchain Chain, List<string> Milestones) Create(
         TempDir baseDir, TempDir area,
-        Func<Uri, string, Action<long>?, Task<string>>? download = null)
+        Provisioner.DownloadFile? download = null)
     {
         var milestones = new List<string>();
         var chain = new FfmpegToolchain(baseDir.Path, area.Path, download ?? ArchiveDownload(), milestones.Add);
@@ -153,7 +153,7 @@ public class FfmpegToolchainTests
         InstallFake(baseDir);
         var (chain, _) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
         Assert.True(status.Ok);
     }
@@ -165,7 +165,7 @@ public class FfmpegToolchainTests
         using var area = new TempDir();
         var (chain, milestones) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("offline"));
+            download: (_, _, _, _) => throw new HttpRequestException("offline"));
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
         Assert.Contains("could not download ffmpeg: offline", status.Detail);
@@ -179,7 +179,7 @@ public class FfmpegToolchainTests
         using var area = new TempDir();
         var (chain, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.CreateFlat(dest, ("bin/ffprobe.exe", "ffprobe"));

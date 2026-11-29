@@ -193,7 +193,7 @@ public class SetupServiceTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: _ => Task.FromResult(ReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
                 zip.CreateEntry("bin/main.exe").Open().Close();
@@ -230,7 +230,7 @@ public class SetupServiceTests
             dir.Path,
             buildArea: new TempDir("build").Path,
             fetchJson: _ => Task.FromResult(CpuAndCudaReleaseJson),
-            downloadFile: (uri, dest, progress) =>
+            downloadFile: (uri, dest, progress, _) =>
             {
                 using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
                 zip.CreateEntry("bin/main.exe").Open().Close();
