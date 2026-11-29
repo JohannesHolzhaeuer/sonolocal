@@ -8,6 +8,15 @@
     CloseButtonText="Cancel"
     PrimaryButtonText="Save"
     PrimaryButtonClick="OnPrimaryClick">
+    <!-- a ContentDialog ignores its Width property and clamps the card to the
+         ContentDialogMaxWidth resource (raised to 820 in the code-behind; the
+         hardcoded default 548 clips the content, microsoft-ui-xaml#424). The
+         140-wide VAD boxes keep the content (740 wide) inside the card. The
+         settings below are laid out in two columns and the inactive sections
+         are hidden, so on a full-size window the whole panel - and the
+         Save/Cancel buttons - is visible without scrolling; on a shorter
+         window the panel scrolls instead of pushing the dialog bottom off
+         the window -->
     <Grid ColumnSpacing="16">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="280" />
@@ -32,8 +41,11 @@
             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
                        Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
         </StackPanel>
+        <!-- the dialog gives the panel the window-based available height, so
+             it always fits on screen; the panel scrolls when the window is too
+             short for the content (the Save/Cancel buttons stay visible) -->
         <ScrollViewer VerticalScrollBarVisibility="Auto" Grid.Column="1">
-            <StackPanel x:Name="EditPanel" Spacing="10">
+            <StackPanel x:Name="EditPanel" Spacing="6">
                 <StackPanel Spacing="2">
                     <TextBlock Text="Name" FontSize="12" Opacity="0.7" />
                     <TextBox x:Name="NameBox" Height="32" FontSize="13" />
@@ -64,67 +76,100 @@
                 </StackPanel>
                 <StackPanel Spacing="6">
                     <ToggleSwitch x:Name="VadSwitch"
-                                  Header="Voice activity detection (split the audio into speech before transcribing)"
                                   OnContent="On" OffContent="Off"
-                                  Toggled="OnVadToggled" />
-                    <StackPanel Spacing="8">
+                                  Toggled="OnVadToggled">
+                        <!-- the header wraps (a string header renders on one
+                             line and stretched the dialog beyond the window) -->
+                        <ToggleSwitch.Header>
+                            <TextBlock Text="Voice activity detection (split the audio into speech before transcribing)"
+                                       TextWrapping="Wrap" />
+                        </ToggleSwitch.Header>
+                    </ToggleSwitch>
+                    <!-- hidden while the switch is off (SetVadEnabled) so the
+                         panel stays short enough to fit the window height -->
+                    <StackPanel x:Name="VadParamsPanel" Spacing="6">
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="2" Width="150">
+                            <StackPanel Spacing="2" Width="140">
                                 <TextBlock Text="Speech threshold (0-1)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadThresholdBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           Width="150" FontSize="12" />
+                                           Width="140" FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="150">
+                            <StackPanel Spacing="2" Width="140">
                                 <TextBlock Text="Min. speech (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadMinSpeechBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           Width="150" FontSize="12" />
+                                           Width="140" FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="150">
+                            <StackPanel Spacing="2" Width="140">
                                 <TextBlock Text="Min. silence (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadMinSilenceBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           Width="150" FontSize="12" />
+                                           Width="140" FontSize="12" />
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="12">
-                            <StackPanel Spacing="2" Width="150">
+                            <StackPanel Spacing="2" Width="140">
                                 <TextBlock Text="Speech padding (ms)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadSpeechPadBox" Minimum="0" Maximum="10000" SmallChange="50"
-                                           Width="150" FontSize="12" />
+                                           Width="140" FontSize="12" />
                             </StackPanel>
-                            <StackPanel Spacing="2" Width="150">
+                            <StackPanel Spacing="2" Width="140">
                                 <TextBlock Text="Segment overlap (0-1)" FontSize="11" Opacity="0.7" />
                                 <NumberBox x:Name="VadOverlapBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           Width="150" FontSize="12" />
+                                           Width="140" FontSize="12" />
                             </StackPanel>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
-                <ToggleSwitch x:Name="AttributionSwitch"
-                              Header="Speaker attribution (label the transcript lines with the speaker)"
-                              OnContent="On" OffContent="Off" />
-                <StackPanel Spacing="6">
-                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
-                    <ListBox x:Name="SpeakersList" Height="110" SelectionMode="Single"
-                             SelectionChanged="OnSpeakerSelected" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBox x:Name="SpeakerNameBox" Width="260" Height="32" FontSize="13" />
-                        <Button x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
-                        <Button x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
-                                IsEnabled="False" />
+                <!-- the remaining settings in two columns: stacked, the panel
+                     is taller than the window and the lower settings (and the
+                     Save/Cancel buttons) are cut off -->
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="8">
+                        <ToggleSwitch x:Name="AttributionSwitch"
+                                      OnContent="On" OffContent="Off">
+                            <ToggleSwitch.Header>
+                                <!-- short (two lines at column width): the panel
+                                     must fit the window height on a full-size
+                                     window -->
+                                <TextBlock Text="Speaker attribution (label the lines with the speaker)"
+                                           TextWrapping="Wrap" />
+                            </ToggleSwitch.Header>
+                        </ToggleSwitch>
+                        <ToggleSwitch x:Name="SpellingSwitch"
+                                      OnContent="On" OffContent="Off"
+                                      Toggled="OnSpellingToggled">
+                            <ToggleSwitch.Header>
+                                <TextBlock Text="Correct the transcript's spelling before summarizing"
+                                           TextWrapping="Wrap" />
+                            </ToggleSwitch.Header>
+                        </ToggleSwitch>
+                        <!-- hidden while the switch is off (OnSpellingToggled) -->
+                        <StackPanel x:Name="CorrectModelPanel" Spacing="2">
+                            <TextBlock Text="Correction model" FontSize="12" Opacity="0.7" />
+                            <ComboBox x:Name="CorrectBox" IsEnabled="False" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-                <StackPanel Spacing="2" Width="260">
-                    <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="EnhanceBox" Width="260" />
-                </StackPanel>
-                <ToggleSwitch x:Name="SpellingSwitch"
-                              Header="Correct the transcript's spelling before summarizing (Llama model)"
-                              OnContent="On" OffContent="Off"
-                              Toggled="OnSpellingToggled" />
-                <StackPanel Spacing="2" Width="260">
-                    <TextBlock Text="Correction model" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="CorrectBox" Width="260" IsEnabled="False" />
+                    <StackPanel Grid.Column="1" Spacing="8">
+                        <StackPanel Spacing="6">
+                            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                                       Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
+                            <ListBox x:Name="SpeakersList" Height="70" SelectionMode="Single"
+                                     SelectionChanged="OnSpeakerSelected" />
+                        </StackPanel>
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
+                            <ComboBox x:Name="EnhanceBox" />
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="SpeakerNameBox" Width="260" Height="32" FontSize="13" />
+                    <Button x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
+                    <Button x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
+                            IsEnabled="False" />
                 </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />

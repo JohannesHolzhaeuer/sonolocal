@@ -37,6 +37,12 @@ public sealed partial class ProfilesDialog : ContentDialog
     public ProfilesDialog(IReadOnlyList<Profile> profiles, string baseDir)
     {
         InitializeComponent();
+        // WinUI 3 ContentDialogs ignore the Width property and clamp the card
+        // to the ContentDialogMaxWidth theme resource (hardcoded default 548,
+        // microsoft-ui-xaml#424); the template clips the content to the card,
+        // so without raising the cap the right column (the second combo of
+        // each row, the last VAD box) is cut off at the card's right edge
+        Resources["ContentDialogMaxWidth"] = 820.0;
         _baseDir = baseDir;
         _profiles = [.. profiles];
 
@@ -125,6 +131,7 @@ public sealed partial class ProfilesDialog : ContentDialog
         SpellingSwitch.IsOn = profile.SpellingCorrection;
         Select(CorrectBox, profile.CorrectModel);
         CorrectBox.IsEnabled = profile.SpellingCorrection;
+        CorrectModelPanel.Visibility = profile.SpellingCorrection ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnVadToggled(object sender, RoutedEventArgs e)
@@ -132,10 +139,11 @@ public sealed partial class ProfilesDialog : ContentDialog
         SetVadEnabled(VadSwitch.IsOn);
     }
 
-    // the parameter boxes belong to a StackPanel (no IsEnabled on panels in
-    // WinUI), so each box is toggled individually
+    // the parameter boxes are hidden (not only disabled) while VAD is off, so
+    // the panel stays short enough to fit the window height
     private void SetVadEnabled(bool enabled)
     {
+        VadParamsPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         VadThresholdBox.IsEnabled = enabled;
         VadMinSpeechBox.IsEnabled = enabled;
         VadMinSilenceBox.IsEnabled = enabled;
@@ -143,8 +151,11 @@ public sealed partial class ProfilesDialog : ContentDialog
         VadOverlapBox.IsEnabled = enabled;
     }
 
+    // the correction model only applies while the switch is on; hiding it
+    // keeps the panel short enough to fit the window height
     private void OnSpellingToggled(object sender, RoutedEventArgs e)
     {
+        CorrectModelPanel.Visibility = SpellingSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
         CorrectBox.IsEnabled = SpellingSwitch.IsOn;
     }
 
