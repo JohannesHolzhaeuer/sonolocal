@@ -49,17 +49,23 @@ polishing (progress reporting, interruption handling, model re-download UX).
 ├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
+│   ├── BuildToolchain.cs            # self-provisioned portable gcc/ninja/cmake/Vulkan build toolchain
+│   ├── Diarization.cs               # pyannote RTTM to transcript speaker merge
 │   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud/ffmpeg/plaud-cloud) + prebuilt asset matching
-│   ├── Provisioner.cs               # check / download / build from source / install
+│   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
 │   ├── ModelStore.cs                # model download/cache under models/<family>/
 │   ├── Plaud.cs                     # plaude CLI invocations, per-recording layout, JSON parsing, exit codes
 │   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
 │   ├── PlaudCloud.cs                # official @plaud-ai/cli contract: command builders, table/URL parsing, exit codes
 │   ├── PlaudCloudToolchain.cs       # self-provisioning of Node.js + @plaud-ai/cli (pinned, npm --prefix)
+│   ├── PyannoteToolchain.cs         # pinned Python + pyannote venv (speaker attribution)
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC (imported local files)
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
+│   ├── TranscriptCorrector.cs       # llama spelling correction
+│   ├── Vad.cs                       # whisper VAD settings
+│   ├── WhisperPrompt.cs             # initial prompt from recording type and dictionary
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
 │   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → summarize)
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
@@ -67,20 +73,21 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
 │   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 2)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
-│   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge)
+│   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
 ├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
+│   ├── SpeakerNamesDialog.xaml(.cs) # the speaker-naming dialog (profile pool ∪ the file's saved names)
 │   ├── Settings/                    # non-modal settings pages shown over the current page:
 │   │                                #   environment check + setup, profiles (SettingsPage base)
 │   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context +
 │   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
 │   │                                #   file lists with per-file profiles) /Processing pages
-│   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (866 tests)
+│   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (917 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
