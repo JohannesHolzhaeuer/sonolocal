@@ -3,31 +3,41 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
-    <StackPanel Spacing="16" MaxWidth="640" HorizontalAlignment="Left">
+    <StackPanel Spacing="16">
         <TextBlock Text="Your system" FontSize="24" FontWeight="SemiBold" />
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Detecting your system ..." />
         <Border x:Name="FactsBox" Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <TextBlock x:Name="FactsText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />
         </Border>
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
             <TextBlock Text="whisper backend" VerticalAlignment="Center" />
-            <ComboBox x:Name="WhisperBackendCombo" Width="200" SelectionChanged="OnWhisperBackendChanged">
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" x:Name="WhisperBackendCombo"
+                      SelectionChanged="OnWhisperBackendChanged">
                 <ComboBoxItem Content="Auto (recommended)" IsSelected="True" />
                 <ComboBoxItem Content="NVIDIA CUDA" />
                 <ComboBoxItem Content="Vulkan" />
                 <ComboBoxItem Content="CPU" />
             </ComboBox>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="12">
+        </Grid>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
             <TextBlock Text="llama backend" VerticalAlignment="Center" />
-            <ComboBox x:Name="LlamaBackendCombo" Width="200" SelectionChanged="OnLlamaBackendChanged">
+            <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" x:Name="LlamaBackendCombo"
+                      SelectionChanged="OnLlamaBackendChanged">
                 <ComboBoxItem Content="Auto (recommended)" IsSelected="True" />
                 <ComboBoxItem Content="NVIDIA CUDA" />
                 <ComboBoxItem Content="Intel SYCL (Intel GPU)" />
                 <ComboBoxItem Content="Vulkan" />
                 <ComboBoxItem Content="CPU" />
             </ComboBox>
-        </StackPanel>
+        </Grid>
         <TextBlock x:Name="HintText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
     </StackPanel>
 </wz:WizardPage>

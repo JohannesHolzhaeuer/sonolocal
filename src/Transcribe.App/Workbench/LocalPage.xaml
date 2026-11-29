@@ -6,7 +6,7 @@
     AllowDrop="True"
     DragOver="OnDragOver"
     Drop="OnDrop">
-    <StackPanel Spacing="16" MaxWidth="720" HorizontalAlignment="Left">
+    <StackPanel Spacing="16">
         <TextBlock Text="Audio files on this machine" FontSize="24" FontWeight="SemiBold" />
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                    Text="Add or drop the audio files to process (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF). Anything that is not FLAC is converted first; the result is stored next to the other recordings. Tick the files to process and pick a profile for each (unprocessed files are ticked by default)." />

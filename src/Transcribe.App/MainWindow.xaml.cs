@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Transcribe.App.Settings;
 using Transcribe.App.Wizard;
 using Transcribe.App.Workbench;
 using Transcribe.Core;
 using WinRT.Interop;
-using Windows.Graphics;
 
 namespace Transcribe.App;
 
@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        ResizeToDesired();
+        StartMaximized();
         StartMinSizeHook();
         _service = new SetupService();
         _wizardContext = new SetupContext();
@@ -448,18 +448,17 @@ public sealed partial class MainWindow : Window
     // -- minimum window size -------------------------------------------------------------
 
     // The window has no XAML MinWidth/MinHeight (a WinUI 3 gap), and below a
-    // certain size the layout falls apart: the page column is 720 DIU wide
-    // (the widest rows - the two 300-DIU model pickers, the five 100-DIU VAD
-    // boxes - only fit at that width, plus the paddings), and header + content
-    // + nav bar need a minimum height. The minimum is therefore enforced on
-    // the native window procedure: every WM_GETMINMAXINFO is answered with it,
-    // which covers manual resizing, the maximize toggle and the DWM. The
-    // values are device-independent; WM_GETMINMAXINFO expects physical pixels,
-    // so they are converted with the window's DPI when the hook is installed.
-    private const int MinWidthDiu = 834;   // 720 DIU page column + margins
+    // certain size the layout falls apart: the pages span the window's full
+    // width, but the widest rows (the profile editor's model pickers and the
+    // five VAD number boxes, the file lists' rows) need a minimum width, and
+    // header + content + nav bar need a minimum height. The minimum is
+    // therefore enforced on the native window procedure: every
+    // WM_GETMINMAXINFO is answered with it, which covers manual resizing, the
+    // maximize toggle and the DWM. The values are device-independent;
+    // WM_GETMINMAXINFO expects physical pixels, so they are converted with the
+    // window's DPI when the hook is installed.
+    private const int MinWidthDiu = 834;   // the widest page rows + margins
     private const int MinHeightDiu = 540;  // header + a full page + the nav bar
-    private const int DesiredWidthDiu = 1200;
-    private const int DesiredHeightDiu = 780;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Point
@@ -490,20 +489,16 @@ public sealed partial class MainWindow : Window
     private static int _minTrackHeight;
 
     /// <summary>
-    /// Opens the window at the smaller of the desired size and the work area,
-    /// so the title bar stays on screen on any monitor.
+    /// The window starts maximized: the pages are built to span the window's
+    /// full width, and the maximized state is where they get that space.
+    /// Restoring to a floating window stays possible.
     /// </summary>
-    private void ResizeToDesired()
+    private void StartMaximized()
     {
-        var scale = PrimaryScreenDpi() / 96.0;
-        if (!SystemParametersInfo(SPI_GETWORKAREA, 0, out var work, 0))
-        {
-            return;
-        }
-
-        var width = (int)Math.Min(DesiredWidthDiu * scale, work.Right - work.Left);
-        var height = (int)Math.Min(DesiredHeightDiu * scale, work.Bottom - work.Top);
-        AppWindow.Resize(new SizeInt32(width, height));
+        // Windows App SDK 2.x: the window's presenter is the
+        // Microsoft.UI.Windowing.OverlappedPresenter (the old
+        // DesktopWindowPresenter was renamed), maximized through Maximize()
+        ((OverlappedPresenter)AppWindow.Presenter).Maximize();
     }
 
     /// <summary>
@@ -573,44 +568,4 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
 
-    [DllImport("user32.dll")]
-    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out Rect pvParam, uint fWinIni);
-
-    [DllImport("user32.dll")]
-    private static extern bool GetCursorPos(out Point point);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(Point point, uint dwFlags);
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr hMonitor, uint dpiType, out uint dpiX, out uint dpiY);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Rect
-    {
-        public int Left;
-        public int Top;
-        public int Right;
-        public int Bottom;
-    }
-
-    private const uint SPI_GETWORKAREA = 0x0030;
-    private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
-    private const uint MDT_EFFECTIVE_DPI = 0;
-
-    /// <summary>The effective DPI of the monitor the cursor is on (96 on failure).</summary>
-    private static uint PrimaryScreenDpi()
-    {
-        if (GetCursorPos(out var pos))
-        {
-            var monitor = MonitorFromPoint(pos, MONITOR_DEFAULTTONEAREST);
-            if (monitor != IntPtr.Zero
-                && GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, out var dpi, out _) == 0 && dpi > 0)
-            {
-                return dpi;
-            }
-        }
-
-        return 96;
-    }
 }
