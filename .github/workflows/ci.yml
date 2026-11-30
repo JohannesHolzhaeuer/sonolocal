@@ -29,7 +29,7 @@ permissions:
   # CODECOV_TOKEN secret is configured it takes precedence over OIDC.
   id-token: write
   # Deleting the previous transcribe-msix artifact so the (2 GB on the free
-  # plan) artifact storage never fills up - every run uploads a ~90 MB MSIX.
+  # plan) artifact storage never fills up - every run uploads a ~12 MB MSIX.
   actions: write
 
 jobs:
@@ -91,25 +91,40 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           use_oidc: ${{ secrets.CODECOV_TOKEN == '' }}
 
-      - name: Build MSIX (release artifact)
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
+      - name: Build framework-dependent MSIX (release configuration)
+        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
 
-      # VALIDATE the artifact: exactly one app MSIX (the bundled
-      # WindowsAppRuntime dependency MSIXes do not count), and its name
-      # carries the release version from Directory.Build.props.
+      # VALIDATE the artifact: exactly one app MSIX (dependency MSIXes do not
+      # count), its name carries the release version, and it declares the
+      # externally installed Windows App Runtime instead of bundling it.
       - name: Validate MSIX artifact
         shell: pwsh
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msix = Get-ChildItem -Recurse dist/AppPackages -Filter *.msix |
-            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' }
+          $msix = @(Get-ChildItem -Recurse dist/AppPackages -Filter *.msix |
+            Where-Object { $_.Name -notlike '*WindowsAppRuntime*' })
           if ($msix.Count -ne 1) {
             throw "expected exactly one app MSIX, found $($msix.Count)"
           }
           if ($msix[0].Name -ne "Transcribe.App_${ver}.0_x64.msix") {
             throw "unexpected MSIX name: $($msix[0].Name) (expected Transcribe.App_${ver}.0_x64.msix)"
           }
-          Write-Output "MSIX validation OK: $($msix[0].Name)"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($msix[0].FullName)
+          try {
+            $entry = $archive.GetEntry('AppxManifest.xml')
+            if ($null -eq $entry) { throw 'the MSIX has no AppxManifest.xml' }
+            $reader = [IO.StreamReader]::new($entry.Open())
+            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $runtime = @($manifest.Package.Dependencies.PackageDependency | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' })
+            if ($runtime.Count -ne 1) { throw 'the MSIX must depend on Microsoft.WindowsAppRuntime.2' }
+            $payload = @($archive.Entries.FullName)
+            foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
+              if ($payload -contains $unused) { throw "unused Windows AI payload found: $unused" }
+            }
+          }
+          finally { $archive.Dispose() }
+          Write-Output "MSIX validation OK: $($msix[0].Name) ($([math]::Round($msix[0].Length / 1MB, 1)) MiB)"
 
       # The previous runs' MSIX artifacts are pruned right before the upload:
       # at most one is kept at any time, so the artifact storage (2 GB on the

@@ -18,6 +18,7 @@ Thanks for your interest in `transcribe`!
 | --- | --- |
 | `src/Transcribe.Core/` | Platform-neutral setup logic (net11.0) — **all** testable code; imports without WinUI/GPU tooling. |
 | `src/Transcribe.App/` | WinUI 3 UI: setup wizard + main view (net11.0-windows, MSIX, x64). Not unit-tested (Codecov-ignored). |
+| `installer/Install-Transcribe.ps1` | Direct-download bootstrapper; installs the .NET and Windows App runtimes with WinGet before installing the signed MSIX. |
 | `tests/Transcribe.Core.Tests/` | xunit v3 suite + coverlet.msbuild (100 % line-coverage floor). |
 | `Transcribe.slnx` | Solution; maps the App project to `x64`. |
 | `Directory.Build.props` | Shared build settings + the release version (release-please-managed). |
@@ -69,9 +70,12 @@ committed.
   2. `dotnet build Transcribe.slnx` (Core + App as x64 + tests).
   3. `dotnet test` with **coverlet** → `coverage.cobertura.xml` uploaded to
      **Codecov**.
-  4. `dotnet publish` MSIX + **artifact validation** (exactly one app MSIX,
-     named `Transcribe.App_<version>.0_x64.msix`), uploaded as a workflow
-     artifact from PRs for manual testing.
+  4. Framework-dependent `dotnet publish` MSIX + **artifact validation**
+     (exactly one app MSIX, named `Transcribe.App_<version>.0_x64.msix`,
+     declaring `Microsoft.WindowsAppRuntime.2` and excluding unused AI/ML
+     payloads), uploaded as an unsigned workflow artifact from PRs for
+     inspection/testing on a machine with the prerequisites and certificate
+     trust configured.
   5. **commitlint** — the PR title and every commit must be Conventional
      Commits (`feat:`, `fix:`, `chore:`, `ci:`, `docs:`, `refactor:`,
      `test:`, ...). See `.github/workflows/commitlint.yml` and
@@ -86,11 +90,18 @@ committed.
   `Directory.Build.props` and the appxmanifest `Identity Version` via its
   `extra-files` xml entries. It does not create the GitHub release itself;
   `.github/workflows/release-please.yml` detects the new version and calls
-  `.github/workflows/release-artifact.yml`, which builds the MSIX on
-  windows-latest, creates a **draft** release, uploads it, and then
-  publishes it. The draft step is required because this repository uses
-  **immutable releases**: once published, assets can no longer be added.
-  release-please optionally uses the `holzhaeuer-release` GitHub App
+  `.github/workflows/release-artifact.yml`, which builds a **signed
+  framework-dependent MSIX**, its WinGet prerequisite installer, and the two
+  self-contained offline zips on windows-latest, creates a **draft** release,
+  uploads all four assets, and then publishes it. The draft step is required
+  because this repository uses **immutable releases**: once published, assets
+  can no longer be added. Configure the `TRANSCRIBE_CERT_BASE64` repository
+  secret with a base64-encoded PFX whose subject is `CN=Transcribe` and whose
+  certificate is trusted by target machines; set `TRANSCRIBE_CERT_PASSWORD`
+  when the PFX has a password. The workflow writes the PFX only to the runner
+  temp directory and removes it in an `always()` cleanup step. It never
+  installs a root certificate on users' machines. release-please optionally
+  uses the `holzhaeuer-release` GitHub App
   (repository variable `HOLZHAEUER_RELEASE_APP_ID`, secret
   `HOLZHAEUER_RELEASE_PRIVATE_KEY`).
 * **Coverage is a merge gate.** `dotnet test` runs with coverlet.msbuild;

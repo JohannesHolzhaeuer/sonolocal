@@ -1,25 +1,21 @@
 name: release-artifact
 
-# Builds the self-contained app and attaches it to a GitHub Release. Invoked
-# by `.github/workflows/release-please.yml` as a reusable workflow when a
-# release PR has bumped the version. Published releases are immutable, so
-# this workflow creates the release as a DRAFT (when it does not exist yet),
-# uploads the artifact, and only then publishes it, so the asset is part of
-# the immutable snapshot.
+# Builds the signed framework-dependent MSIX and offline fallbacks, then
+# attaches them to a GitHub Release. Invoked by release-please.yml as a
+# reusable workflow when a release PR has bumped the version. Published
+# releases are immutable, so this workflow creates a DRAFT, uploads every
+# artifact, and only then publishes it.
 #
-# The release gets two artifacts, both UNPACKAGED and self-contained (no MSIX
-# installation, and therefore no trusted certificate required — MSIX
-# sideloading needs one). The packaged MSIX is still built and validated by
-# the CI workflow (PR artifact), but is not attached to releases:
+# The primary artifact is `transcribe-<version>-windows-x64.msix` (about
+# 12 MiB): it contains the app but not the .NET or Windows App SDK runtimes.
+# The companion Install-Transcribe.ps1 uses WinGet to install those runtimes
+# before installing the signed MSIX. The signing certificate must be trusted
+# by the target machines; the workflow never installs a root certificate.
 #
-# * `transcribe-<version>-windows-x64.zip` — the self-contained publish
-#   folder (Windows App SDK redist included); runs on a clean machine,
-#   fastest start (nothing to extract at runtime).
-# * `transcribe-<version>-windows-x64-singlefile.zip` — a SINGLE
-#   `Transcribe.App.exe` (no DLLs next to it; Windows App SDK single-file
-#   publish). Simplest to handle: extract one file and run it. The cost is
-#   size and a one-time extraction of the bundled assemblies to %TEMP% at
-#   each start.
+# The two self-contained zips remain available for offline/advanced use:
+# `transcribe-<version>-windows-x64.zip` is the publish folder and
+# `transcribe-<version>-windows-x64-singlefile.zip` contains one exe. They
+# need no runtime installation or certificate, but are much larger.
 #
 # Built on windows-latest because the app targets Windows only.
 
@@ -27,7 +23,7 @@ on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the release zip to
+        description: Release tag to attach the release artifacts to
         required: true
         type: string
       sha:
@@ -36,10 +32,17 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the zip
+        description: Publish the draft release after uploading the artifacts
         required: false
         default: true
         type: boolean
+    secrets:
+      TRANSCRIBE_CERT_BASE64:
+        description: Base64-encoded PFX for the trusted MSIX signing certificate
+        required: true
+      TRANSCRIBE_CERT_PASSWORD:
+        description: Password for the MSIX signing certificate
+        required: false
 # Manual runs go through release-artifact-manual.yml, a plain caller
 # workflow that grants the permissions below on the calling job (the
 # documented pattern for reusable workflows). The permissions here declare
@@ -68,16 +71,73 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      # Unpackaged, self-contained: the publish output folder contains
-      # Transcribe.App.exe plus the .NET runtime and the Windows App SDK
-      # runtime, so it runs on a clean machine with no install step and no
-      # certificate. WindowsPackageType=None (per publish, never in the
-      # csproj) is required for a RID-specified unpackaged publish, or the
-      # MSIX tooling takes over and the MSIX build breaks.
-      - name: Build self-contained app
+      - name: Prepare MSIX signing certificate
+        shell: pwsh
+        env:
+          TRANSCRIBE_CERT_BASE64: ${{ secrets.TRANSCRIBE_CERT_BASE64 }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TRANSCRIBE_CERT_BASE64)) {
+            throw 'TRANSCRIBE_CERT_BASE64 is required to publish a signed MSIX.'
+          }
+          $certPath = Join-Path $env:RUNNER_TEMP 'transcribe-signing.pfx'
+          $bytes = [Convert]::FromBase64String($env:TRANSCRIBE_CERT_BASE64)
+          [IO.File]::WriteAllBytes($certPath, $bytes)
+          "TRANSCRIBE_CERT_FILE=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # The release MSIX is framework-dependent: the installer provides the
+      # .NET Desktop Runtime and Windows App Runtime separately. Keep the RID
+      # explicit so native assets for other architectures are not packaged.
+      - name: Build signed framework-dependent MSIX
+        shell: pwsh
+        env:
+          TRANSCRIBE_CERT_PASSWORD: ${{ secrets.TRANSCRIBE_CERT_PASSWORD }}
+        run: |
+          dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true "-p:TranscribeCertFile=$env:TRANSCRIBE_CERT_FILE" "-p:TranscribeCertPassword=$env:TRANSCRIBE_CERT_PASSWORD"
+
+      - name: Validate and stage signed MSIX
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+          $msix = @(Get-ChildItem -Recurse dist/AppPackages -Filter *.msix | Where-Object { $_.Name -notlike '*WindowsAppRuntime*' })
+          $expected = "Transcribe.App_${ver}.0_x64.msix"
+          if ($msix.Count -ne 1) { throw "Expected exactly 1 app MSIX, found $($msix.Count)" }
+          $msix = $msix[0]
+          if ($msix.Name -ne $expected) { throw "Expected $expected, got $($msix.Name)" }
+
+          $signature = Get-AuthenticodeSignature -FilePath $msix.FullName
+          if ($signature.Status -eq 'NotSigned' -or $null -eq $signature.SignerCertificate) {
+            throw 'The release MSIX is not signed.'
+          }
+          Write-Output "MSIX signature: $($signature.Status), $($signature.SignerCertificate.Subject)"
+
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
+          try {
+            $entry = $archive.GetEntry('AppxManifest.xml')
+            if ($null -eq $entry) { throw 'The MSIX has no AppxManifest.xml.' }
+            $reader = [IO.StreamReader]::new($entry.Open())
+            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            $runtime = @($manifest.Package.Dependencies.PackageDependency | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' })
+            if ($runtime.Count -ne 1) { throw 'The MSIX must depend on Microsoft.WindowsAppRuntime.2.' }
+            $payload = @($archive.Entries.FullName)
+            foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
+              if ($payload -contains $unused) { throw "Unused Windows AI payload found: $unused" }
+            }
+          }
+          finally { $archive.Dispose() }
+
+          Copy-Item $msix.FullName "transcribe-$ver-windows-x64.msix"
+          Copy-Item installer/Install-Transcribe.ps1 "transcribe-$ver-windows-x64-install.ps1"
+          Write-Output "Framework-dependent MSIX OK: $($msix.Name) ($([math]::Round($msix.Length / 1MB, 1)) MiB)"
+
+      # Offline fallback: the publish output folder contains Transcribe.App.exe
+      # plus both runtimes, so it runs without an install step or certificate.
+      # WindowsPackageType=None is required for a RID-specified unpackaged
+      # publish, or the MSIX tooling takes over and the build breaks.
+      - name: Build self-contained offline app
         run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o publish
 
-      # Single-file: one exe without any DLLs next to it. Windows App SDK
+      # Single-file offline fallback: one exe without any DLLs next to it. Windows App SDK
       # validates the configuration (its SingleFile targets require
       # WindowsPackageType=None + EnableMsixTooling + self-contained) and
       # bundles everything, including the native runtime, into the exe.
@@ -154,17 +214,23 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      # Upload exactly the validated release zips (folder + single-file).
-      - name: Upload release zips to draft release
+      # Upload exactly the validated MSIX, installer, and offline zips.
+      - name: Upload release artifacts to draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          foreach ($zip in @("transcribe-$ver-windows-x64.zip", "transcribe-$ver-windows-x64-singlefile.zip")) {
-            if (-not (Test-Path $zip)) { throw "release zip '$zip' not found" }
-            gh release upload $env:TAG_NAME $zip --clobber
+          $assets = @(
+            "transcribe-$ver-windows-x64.msix",
+            "transcribe-$ver-windows-x64-install.ps1",
+            "transcribe-$ver-windows-x64.zip",
+            "transcribe-$ver-windows-x64-singlefile.zip"
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path $asset)) { throw "release asset '$asset' not found" }
+            gh release upload $env:TAG_NAME $asset --clobber
           }
 
       - name: Publish release
@@ -199,3 +265,8 @@ jobs:
           # a missing one is a no-op), so a retried run cannot fail here.
           gh pr edit "$pr" --add-label "autorelease: tagged"
           gh pr edit "$pr" --remove-label "autorelease: pending"
+
+      - name: Remove signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'transcribe-signing.pfx') -Force -ErrorAction SilentlyContinue

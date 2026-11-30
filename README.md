@@ -16,13 +16,46 @@ transcription and summarization run fully offline.
 
 ## Distribution & self-provisioning
 
-`transcribe` ships as a **self-contained Windows x64 download** (Windows App
-SDK, unpackaged) — no installation and no certificate required. Each release
-offers two forms:
+The primary download is a **signed, framework-dependent Windows x64 MSIX**
+(about 12 MiB). The app does not bundle the .NET Desktop Runtime or the
+Windows App Runtime, so those two prerequisites are installed separately and
+kept up to date by Windows/WinGet.
+
+1. Download `transcribe-<version>-windows-x64.msix` and the matching
+   `transcribe-<version>-windows-x64-install.ps1` into the same folder.
+2. Run the installer in PowerShell:
+
+   ```powershell
+   powershell -NoProfile -File .\transcribe-<version>-windows-x64-install.ps1
+   ```
+
+   The script finds the MSIX, checks that it is signed, installs
+   `Microsoft.DotNet.DesktopRuntime.11` and `Microsoft.WindowsAppRuntime.2`
+   with WinGet, and then runs `Add-AppxPackage`. WinGet is supplied by the
+   Microsoft **App Installer**; if it is missing, install App Installer first.
+   The script never installs or trusts a certificate. The release signing
+   certificate must already be trusted by Windows (or by your organization’s
+   normal certificate-deployment process).
+
+The prerequisites can also be installed manually before opening the MSIX:
+
+```powershell
+winget install --exact --id Microsoft.DotNet.DesktopRuntime.11
+winget install --exact --id Microsoft.WindowsAppRuntime.2
+Add-AppxPackage .\transcribe-<version>-windows-x64.msix
+```
+
+The MSIX is suitable for a WinGet `msix` manifest with those two package
+dependencies. Publishing an app listing to the separate
+`microsoft/winget-pkgs` repository is a release/submission step; the direct
+installer above works without such a listing.
+
+For offline or advanced installations, each release also retains two
+self-contained downloads (no runtime installation or certificate required):
 
 * **`transcribe-<version>-windows-x64.zip`** — a folder with
   `Transcribe.App.exe` plus the .NET and Windows App SDK runtimes: extract
-  and run, no installation required.
+  and run.
 * **`transcribe-<version>-windows-x64-singlefile.zip`** — a single
   `Transcribe.App.exe` without any DLLs next to it (slightly slower start,
   simplest to handle).
@@ -304,8 +337,9 @@ In progress. The **setup wizard** (requirement check and provisioning — the
 GUI equivalent of the old `transcribe doctor` — plus the Plaud Note
 recordings setup) and the **recordings workbench** (recordings from the
 Plaud Note device, from local audio files, or from the Plaud cloud, with
-local transcription and summarization) are implemented and ship as a
-self-contained zip (see the
+local transcription and summarization) are implemented and ship as a signed
+MSIX with a small prerequisite installer, plus self-contained offline zips
+(see the
 [releases](https://github.com/JohannesHolzhaeuer/transcribe-local/releases)).
 
 ## Development
@@ -317,7 +351,7 @@ repository tour.
 ```powershell
 dotnet build Transcribe.slnx                                                        # builds Core, App (x64), tests
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj                # Core test suite
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true   # MSIX
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o publish   # self-contained exe folder (a release artifact)
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -o publish-singlefile   # single exe, no DLLs (a release artifact)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true   # framework-dependent MSIX (release configuration)
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o publish   # self-contained offline exe folder
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -o publish-singlefile   # single offline exe, no DLLs
 ```
