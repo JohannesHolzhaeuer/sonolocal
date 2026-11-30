@@ -453,7 +453,7 @@ public sealed partial class MainWindow : Window
 
     // The window has no XAML MinWidth/MinHeight (a WinUI 3 gap), and below a
     // certain size the layout falls apart: the pages span the window's full
-    // width, but the widest rows (the profile editor's model pickers and the
+    // width, but the widest rows (the profile editor's settings and the
     // five VAD number boxes, the file lists' rows) need a minimum width, and
     // header + content + nav bar need a minimum height. The minimum is
     // therefore enforced on the native window procedure: every

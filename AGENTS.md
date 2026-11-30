@@ -25,8 +25,8 @@ Distribution & self-provisioning design:
   only has to fit in the RAM on its own: the largest model that fits wins,
   with an 8 GiB headroom) and offers a variety of models with estimated
   execution time and RAM usage; the user can pick any model in the wizard's
-  Models step (workbench profiles override the models per recording) - the
-  choice persists in `plaud.json`.
+  Models step. These environment-wide choices apply to every recording
+  (profiles do not select models) and persist in `plaud.json`.
 
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /

@@ -107,24 +107,21 @@ public sealed record FileSettings
 
 /// <summary>
 /// A named settings bundle the user can apply to individual recordings
-/// (saved in <c>plaud.json</c> under <c>profiles</c>): the whisper/llama
-/// models (<see langword="null"/> = the workbench's choice for the run), the
-/// recording's language, the whisper hint (recording type + dictionary), the
-/// speaker attribution, the pool of speaker names (the suggestions the
-/// naming dialog offers after the diarization; <see langword="null"/> =
-/// none), the audio enhancement (<see langword="null"/> = follow the
-/// run-wide setting), the optional spelling correction of the transcript
-/// (with its llama model, <see langword="null"/> = the effective
-/// summarization model), and the Voice Activity Detection settings (on by
-/// default with the whisper.cpp Silero values). A recording whose <see
+/// (saved in <c>plaud.json</c> under <c>profiles</c>): the recording's
+/// language, the whisper hint (recording type + dictionary), the speaker
+/// attribution, the pool of speaker names (the suggestions the naming dialog
+/// offers after the diarization; <see langword="null"/> = none), the audio
+/// enhancement (<see langword="null"/> = follow the run-wide setting), the
+/// optional spelling correction of the transcript, and the Voice Activity
+/// Detection settings (on by default with the whisper.cpp Silero values).
+/// Models are deliberately not part of a profile: environment setup owns the
+/// whisper and llama selections for every recording. A recording whose <see
 /// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
 /// with this profile's settings instead of the run-wide ones (<see
 /// cref="Resolve"/>).
 /// </summary>
 public sealed record Profile(
     string Name,
-    string? WhisperModel = null,
-    string? LlamaModel = null,
     string Language = "auto",
     string RecordingType = "general",
     string? Dictionary = null,
@@ -139,7 +136,6 @@ public sealed record Profile(
     /// </summary>
     IReadOnlyList<string>? Speakers = null,
     bool? AudioEnhance = null,
-    string? CorrectModel = null,
     bool SpellingCorrection = false,
     bool VadEnabled = true,
     double VadThreshold = 0.50,
@@ -169,16 +165,6 @@ public sealed record Profile(
         get
         {
             var parts = new List<string>();
-            if (WhisperModel is not null)
-            {
-                parts.Add("whisper " + Models.Resolve("whisper", WhisperModel).Name);
-            }
-
-            if (LlamaModel is not null)
-            {
-                parts.Add("llama " + Models.Resolve("llama", LlamaModel).Name);
-            }
-
             parts.Add(Models.Languages.FirstOrDefault(l => l.Code == Language)?.Name ?? Language);
             parts.Add(WhisperPrompt.Types.FirstOrDefault(t => t.Value == RecordingType)?.Name ?? RecordingType);
             if (Speakers is { Count: > 0 })
@@ -198,9 +184,7 @@ public sealed record Profile(
 
             if (SpellingCorrection)
             {
-                parts.Add(CorrectModel is not null
-                    ? "spelling correction (" + Models.Resolve("llama", CorrectModel).Name + ")"
-                    : "spelling correction");
+                parts.Add("spelling correction");
             }
 
             // VAD on with the defaults is the norm and not shown
@@ -217,19 +201,20 @@ public sealed record Profile(
     /// The processing settings one recording gets: the file's profile
     /// (matched by name against <paramref name="profiles"/>), or the
     /// run-wide values when the file has no profile (or it no longer
-    /// exists). With a profile: its models when set, its language always,
-    /// its speaker attribution always, its whisper hint always (a profile
-    /// without a hint means no hint; the run-wide hint only applies to
-    /// recordings without a profile), its audio enhancement when it is not
-    /// <see langword="null"/> (else the run-wide one), its spelling
-    /// correction always (the run has no spelling correction), and its
-    /// VAD settings always. Without a profile: the run-wide language and
-    /// VAD-on with the whisper.cpp Silero defaults. The result is final:
-    /// the values are what the run passes to the service for the recording.
+    /// exists). With a profile: its language always, its speaker attribution
+    /// always, its whisper hint always (a profile without a hint means no
+    /// hint; the run-wide hint only applies to recordings without a profile),
+    /// its audio enhancement when it is not <see langword="null"/> (else the
+    /// run-wide one), its spelling correction always (the run has no spelling
+    /// correction), and its VAD settings always. Models are not resolved here:
+    /// the environment's selections are supplied to the service for the run.
+    /// Without a profile: the run-wide language and VAD-on with the
+    /// whisper.cpp Silero defaults. The result is final: the values are what
+    /// the run passes to the service for the recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
-        ModelInfo runWhisper, string? runPrompt, string runLanguage,
+        string? runPrompt, string runLanguage,
         bool runAttribution, bool runEnhance)
     {
         var profile = file?.Profile is { } name
@@ -238,21 +223,16 @@ public sealed record Profile(
         if (profile is null)
         {
             return new ResolvedProfile(
-                null, runWhisper, null, runPrompt, runAttribution, runEnhance,
-                false, null, runLanguage, new VadSettings());
+                null, runPrompt, runAttribution, runEnhance,
+                false, runLanguage, new VadSettings());
         }
 
         return new ResolvedProfile(
             profile,
-            profile.WhisperModel is { } whisper ? Models.Resolve("whisper", whisper) : runWhisper,
-            profile.LlamaModel is { } llama ? Models.Resolve("llama", llama) : null,
             profile.Prompt ?? "", // explicit: a profile without a hint means no hint
             profile.SpeakerAttribution,
             profile.AudioEnhance ?? runEnhance,
             profile.SpellingCorrection,
-            profile.SpellingCorrection && profile.CorrectModel is { } correct
-                ? Models.Resolve("llama", correct)
-                : null,
             profile.Language,
             profile.Vad);
     }
@@ -260,23 +240,19 @@ public sealed record Profile(
 
 /// <summary>
 /// The resolved processing settings for one recording (see <see
-/// cref="Profile.Resolve"/>): final, ready to pass to the service.
-/// <see cref="LlamaModel"/> of <see langword="null"/> keeps the run's
-/// selection (including the language-based one); <see
-/// cref="InitialPrompt"/> of <see langword="null"/> means no prompt, the
-/// empty string is an explicit "no hint" on a profile (whisper runs
-/// without <c>--prompt</c> either way). <see cref="Vad"/> of
-/// <see langword="null"/> = VAD off.
+/// cref="Profile.Resolve"/>): final, ready to pass to the service. Models are
+/// intentionally absent; environment setup supplies them to the service.
+/// <see cref="InitialPrompt"/> of <see langword="null"/> means no prompt, the
+/// empty string is an explicit "no hint" on a profile (whisper runs without
+/// <c>--prompt</c> either way). <see cref="Vad"/> of <see langword="null"/> =
+/// VAD off.
 /// </summary>
 public sealed record ResolvedProfile(
     Profile? Profile,
-    ModelInfo WhisperModel,
-    ModelInfo? LlamaModel,
     string? InitialPrompt,
     bool AttributeSpeakers,
     bool AudioEnhance,
     bool SpellingCorrection,
-    ModelInfo? CorrectModel,
     string Language,
     VadSettings? Vad);
 
@@ -293,14 +269,16 @@ public sealed record ResolvedProfile(
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
 /// profiles), schema 8 (no audio enhancement), schema 9 (no remembered
-/// input source) and schema 10 (no custom model directory) files load with
-/// the defaults filled in. Older files may still carry per-file language /
+/// input source), schema 10 (no custom model directory) and schema 11
+/// (profiles could contain model selections) files load with the defaults
+/// filled in; legacy profile model keys are ignored. Older files may still
+/// carry per-file language /
 /// VAD settings that predate their move into the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -311,6 +289,7 @@ public static class PlaudState
     private const int LegacySchemaVersion8 = 8;
     private const int LegacySchemaVersion9 = 9;
     private const int LegacySchemaVersion10 = 10;
+    private const int LegacySchemaVersion11 = 11;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -334,7 +313,7 @@ public static class PlaudState
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
-                        or LegacySchemaVersion10)))
+                        or LegacySchemaVersion10 or LegacySchemaVersion11)))
             {
                 return null;
             }
@@ -510,17 +489,16 @@ public static class PlaudState
             }
 
             profileNames.Add(name);
+            // Model keys from schema 11 and older are intentionally ignored:
+            // environment setup owns the models for every recording.
             profiles.Add(new Profile(
                 name,
-                GetString(entry, "whisper_model"),
-                GetString(entry, "llama_model"),
                 language ?? "auto",
                 recordingType ?? "general",
                 GetString(entry, "dictionary"),
                 GetBool(entry, "speaker_attribution"),
                 speakers.Count > 0 ? speakers : null,
                 GetBoolOrNull(entry, "audio_enhance"),
-                GetString(entry, "correct_model"),
                 GetBool(entry, "spelling_correction"),
                 GetBool(entry, "vad_enabled", true),
                 GetDouble(entry, "vad_threshold", 0.50),
@@ -543,16 +521,6 @@ public static class PlaudState
             ["recording_type"] = profile.RecordingType,
             ["speaker_attribution"] = profile.SpeakerAttribution,
         };
-        if (profile.WhisperModel is not null)
-        {
-            entry["whisper_model"] = profile.WhisperModel;
-        }
-
-        if (profile.LlamaModel is not null)
-        {
-            entry["llama_model"] = profile.LlamaModel;
-        }
-
         if (profile.Dictionary is not null)
         {
             entry["dictionary"] = profile.Dictionary;
@@ -569,15 +537,10 @@ public static class PlaudState
             entry["audio_enhance"] = enhance;
         }
 
-        // the optional spelling correction: its off state and its default
-        // model (the effective summarization model) are omitted
+        // the optional spelling correction: its off state is omitted
         if (profile.SpellingCorrection)
         {
             entry["spelling_correction"] = true;
-            if (profile.CorrectModel is not null)
-            {
-                entry["correct_model"] = profile.CorrectModel;
-            }
         }
 
         // VAD: the on/off is always written (like speaker attribution); the

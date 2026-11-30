@@ -573,9 +573,9 @@ public sealed class RecordingService
     /// recording's language (whisper's <c>-l</c>, <c>auto</c> = detect);
     /// <paramref name="Vad"/> is its Voice Activity Detection settings
     /// (<see langword="null"/> = VAD off). The model/prompt/attribution
-    /// parameters are per-item overrides (from the recording's profile, see
-    /// <see cref="Profile.Resolve"/>): <see langword="null"/> keeps the
-    /// run-wide value, except <see cref="InitialPrompt"/> where the empty
+    /// parameters are optional per-item overrides supplied by the caller:
+    /// <see langword="null"/> keeps the run-wide value, except
+    /// <see cref="InitialPrompt"/> where the empty
     /// string is an explicit "no hint". <paramref name="AudioEnhance"/>
     /// turns on the audio preprocessing for this recording (its audio is
     /// enhanced and the enhanced copy is what gets transcribed), and
@@ -608,12 +608,13 @@ public sealed class RecordingService
     /// the audio preprocessing), transcribe, attribute the speakers (when
     /// enabled), gives the caller a chance to assign speaker names, corrects
     /// the spelling (when the item carries one), then summarizes. Each item
-    /// carries its own language and VAD settings, and its
-    /// profile's overrides (whisper/llama model, whisper prompt, speaker
-    /// attribution, audio enhancement, spelling correction - see
-    /// <see cref="Profile.Resolve"/>); the run-wide values are the fallback.
-    /// For an item in a concrete non-English language without a profile
-    /// llama model, the summary model follows the language (the
+    /// carries its own language and VAD settings, and optional per-item
+    /// overrides (whisper/llama model, whisper prompt, speaker attribution,
+    /// audio enhancement, spelling correction); the run-wide values are the
+    /// fallback. The workbench supplies the environment's models and does
+    /// not set model overrides from profiles. For an item in a concrete
+    /// non-English language without an item llama model, the summary model
+    /// follows the language (the
     /// multilingual Qwen3 recommendation for <paramref name="system"/>)
     /// instead of the run-wide <paramref name="llama"/>. Sequential, one
     /// recording at a time (BLE is the bottleneck); steps are idempotent, a
@@ -658,7 +659,7 @@ public sealed class RecordingService
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
-            // the item's profile overrides (see Profile.Resolve); null = run-wide
+            // optional caller-supplied item overrides; null = run-wide
             var itemWhisper = item.WhisperModel ?? whisper;
             var itemPrompt = item.InitialPrompt ?? initialPrompt;
             if (item.AudioEnhance)

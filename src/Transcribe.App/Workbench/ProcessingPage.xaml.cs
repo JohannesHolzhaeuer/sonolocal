@@ -94,32 +94,29 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
         try
         {
-            // the recording's profile (models, language, VAD, whisper hint,
-            // speaker attribution) overrides the run-wide values; without a
-            // profile the run-wide language and VAD-on defaults apply (see
-            // Profile.Resolve)
+            // the recording's profile (language, VAD, whisper hint, speaker
+            // attribution) overrides the run-wide values; models always come
+            // from environment setup. Without a profile the run-wide language
+            // and VAD-on defaults apply (see Profile.Resolve)
             var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
             var done = await _recordings.ProcessItemsAsync(
                 context.Items.Select(i =>
                 {
                     var resolved = Profile.Resolve(
-                        i.Settings, context.Profiles, whisper, runPrompt, context.Language,
+                        i.Settings, context.Profiles, runPrompt, context.Language,
                         context.SpeakerAttribution, context.AudioEnhance);
                     return i.Item with
                     {
                         Language = resolved.Language,
                         Vad = resolved.Vad,
-                        WhisperModel = resolved.WhisperModel,
-                        LlamaModel = resolved.LlamaModel,
                         InitialPrompt = resolved.InitialPrompt,
                         AttributeSpeakers = resolved.AttributeSpeakers,
                         AudioEnhance = resolved.AudioEnhance,
-                        // the profile's correction model, or the effective
-                        // summarization model (profile's, else the run's)
+                        // spelling correction uses the environment's llama
+                        // selection, just like the run's summarization default
                         Spelling = resolved.SpellingCorrection
                             ? new RecordingService.SpellingSettings(
-                                resolved.CorrectModel ?? resolved.LlamaModel ?? llama,
-                                resolved.Profile?.Dictionary ?? context.Dictionary)
+                                llama, resolved.Profile?.Dictionary ?? context.Dictionary)
                             : null,
                     };
                 }).ToList(),

@@ -6,11 +6,11 @@ using Transcribe.Core;
 namespace Transcribe.App.Settings;
 
 /// <summary>
-/// The profile management: named settings bundles (whisper/llama model,
-/// language, recording type, dictionary, the VAD settings, speaker
-/// attribution, the pool of speaker names (the suggestions the naming
-/// dialog offers), the tri-state audio enhancement, and the optional
-/// spelling correction with its model).
+/// The profile management: named settings bundles (language, recording type,
+/// dictionary, the VAD settings, speaker attribution, the pool of speaker
+/// names (the suggestions the naming dialog offers), the tri-state audio
+/// enhancement, and the optional spelling correction). Models are selected in
+/// environment setup and are not profile settings.
 /// A page in the main window (not a modal dialog): the page the user came
 /// from stays alive underneath. "Save" persists the list to
 /// <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the new
@@ -20,11 +20,6 @@ namespace Transcribe.App.Settings;
 /// </summary>
 public sealed partial class ProfilesPage : SettingsPage
 {
-    private sealed record Choice(string? File, string Name)
-    {
-        public override string ToString() => Name;
-    }
-
     /// <summary>One option of the tri-state audio-enhance box (null = follow the run).</summary>
     private sealed record EnhanceChoice(bool? Value, string Name)
     {
@@ -41,29 +36,6 @@ public sealed partial class ProfilesPage : SettingsPage
     public ProfilesPage()
     {
         InitializeComponent();
-
-        // the model boxes lead with "(inherit)" = the workbench's choice for the run
-        WhisperBox.Items.Add(new Choice(null, "(inherit)"));
-        foreach (var model in Models.WhisperModels)
-        {
-            WhisperBox.Items.Add(new Choice(model.File, model.Name));
-        }
-
-        LlamaBox.Items.Add(new Choice(null, "(inherit)"));
-        foreach (var model in Models.LlamaModels)
-        {
-            LlamaBox.Items.Add(new Choice(model.File, model.Name));
-        }
-
-        // the correction model box mirrors the llama box; "(the summarization
-        // model)" = whatever model summarizes the recording
-        CorrectBox.Items.Add(new Choice(null, "(the summarization model)"));
-        foreach (var model in Models.LlamaModels)
-        {
-            CorrectBox.Items.Add(new Choice(model.File, model.Name));
-        }
-
-        CorrectBox.SelectedItem = CorrectBox.Items[0];
 
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
@@ -123,8 +95,6 @@ public sealed partial class ProfilesPage : SettingsPage
     {
         ErrorText.Visibility = Visibility.Collapsed;
         NameBox.Text = profile.Name;
-        Select(WhisperBox, profile.WhisperModel);
-        Select(LlamaBox, profile.LlamaModel);
         LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == profile.Language)
             ?? Models.Languages[0];
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == profile.RecordingType)
@@ -142,9 +112,6 @@ public sealed partial class ProfilesPage : SettingsPage
         EnhanceBox.SelectedItem = EnhanceBox.Items
             .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == profile.AudioEnhance);
         SpellingSwitch.IsOn = profile.SpellingCorrection;
-        Select(CorrectBox, profile.CorrectModel);
-        CorrectBox.IsEnabled = profile.SpellingCorrection;
-        CorrectModelPanel.Visibility = profile.SpellingCorrection ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnVadToggled(object sender, RoutedEventArgs e)
@@ -162,14 +129,6 @@ public sealed partial class ProfilesPage : SettingsPage
         VadMinSilenceBox.IsEnabled = enabled;
         VadSpeechPadBox.IsEnabled = enabled;
         VadOverlapBox.IsEnabled = enabled;
-    }
-
-    // the correction model only applies while the switch is on; hiding it
-    // keeps the panel short enough to fit the window height
-    private void OnSpellingToggled(object sender, RoutedEventArgs e)
-    {
-        CorrectModelPanel.Visibility = SpellingSwitch.IsOn ? Visibility.Visible : Visibility.Collapsed;
-        CorrectBox.IsEnabled = SpellingSwitch.IsOn;
     }
 
     // -- the speaker name pool --------------------------------------------------------
@@ -219,15 +178,6 @@ public sealed partial class ProfilesPage : SettingsPage
         if (SpeakersList.SelectedItem is not null)
         {
             SpeakersList.Items.Remove(SpeakersList.SelectedItem);
-        }
-    }
-
-    private static void Select(ComboBox box, string? file)
-    {
-        var item = box.Items.OfType<Choice>().FirstOrDefault(i => i.File == file);
-        if (item is not null)
-        {
-            box.SelectedItem = item;
         }
     }
 
@@ -303,15 +253,12 @@ public sealed partial class ProfilesPage : SettingsPage
             : null;
         var profile = new Profile(
             name,
-            (WhisperBox.SelectedItem as Choice)?.File,
-            (LlamaBox.SelectedItem as Choice)?.File,
             (LanguageBox.SelectedItem as Language)?.Code ?? "auto",
             (RecordingTypeBox.SelectedItem as WhisperPrompt.RecordingType)?.Value ?? "general",
             dictionary.Length == 0 ? null : dictionary,
             AttributionSwitch.IsOn,
             speakers,
             (EnhanceBox.SelectedItem as EnhanceChoice)?.Value,
-            SpellingSwitch.IsOn ? (CorrectBox.SelectedItem as Choice)?.File : null,
             SpellingSwitch.IsOn,
             VadSwitch.IsOn,
             VadThresholdBox.Value,

@@ -2192,25 +2192,25 @@ public class RecordingServiceTests : IDisposable
         using var s = new Setup(null, null);
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000002"), "wav");
-        var profileWhisper = Models.Resolve("whisper", "ggml-small.bin");
-        var profileLlama = Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf");
+        var itemWhisper = Models.Resolve("whisper", "ggml-small.bin");
+        var itemLlama = Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf");
 
         await s.Service.ProcessItemsAsync(
             [
                 new RecordingService.WorkItem(
-                    "1730000001", "local", WhisperModel: profileWhisper, LlamaModel: profileLlama),
+                    "1730000001", "local", WhisperModel: itemWhisper, LlamaModel: itemLlama),
                 new RecordingService.WorkItem("1730000002", "local"),
             ],
             s.Whisper, s.Llama);
 
         var whisperCommands = s.ModelRunner.Commands
             .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "whisper").ToList();
-        Assert.Contains(profileWhisper.File, whisperCommands[0]); // the profile model
+        Assert.Contains(itemWhisper.File, whisperCommands[0]); // the item model
         Assert.Contains(s.Whisper.File, whisperCommands[1]); // the run-wide model
 
         var llamaCommands = s.ModelRunner.Commands
             .Where(c => Path.GetFileNameWithoutExtension(c[0]) == "llama").ToList();
-        Assert.Contains(profileLlama.File, llamaCommands[0]); // the profile model
+        Assert.Contains(itemLlama.File, llamaCommands[0]); // the item model
         Assert.Contains(s.Llama.File, llamaCommands[1]); // the run-wide model
     }
 
@@ -2364,7 +2364,7 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessItemsAsync_CorrectionUsesTheProfilesModelAndTheSummaryTheRunModel()
+    public async Task ProcessItemsAsync_CorrectionUsesTheItemModelAndTheSummaryTheRunModel()
     {
         using var s = new Setup(null, null);
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");

@@ -4,13 +4,13 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:sp="using:Transcribe.App.Settings">
     <!-- the page lives in the window's page host (which scrolls), so the
-         content only needs the window's width: 280 DIU list column + the
-         edit column, which takes the rest. The VAD parameter boxes and the
-         correction model stay hidden while their switches are off, so the
-         panel stays short. The panel is tall (all switches on) and scrolls
-         in the page host's ScrollViewer; the "Save" action is the nav bar's
-         action button, pinned at the window's bottom, so it is always
-         reachable -->
+        content only needs the window's width: 280 DIU list column + the
+        edit column, which takes the rest. The VAD parameter boxes stay
+        hidden while their switch is off, so the panel stays short. Models
+        are selected in environment setup, not here. The panel is tall (all
+        switches on) and scrolls in the page host's ScrollViewer; the "Save"
+        action is the nav bar's action button, pinned at the window's bottom,
+        so it is always reachable -->
     <StackPanel Spacing="16">
         <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" />
         <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
@@ -41,20 +41,6 @@
                     <TextBlock Text="Name" FontSize="12" Opacity="0.7" />
                     <TextBox x:Name="NameBox" Height="32" FontSize="13" />
                 </StackPanel>
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="whisper model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="WhisperBox" HorizontalAlignment="Stretch" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Text="llama model" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LlamaBox" HorizontalAlignment="Stretch" />
-                    </StackPanel>
-                </Grid>
                 <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -147,18 +133,12 @@
                             </ToggleSwitch.Header>
                         </ToggleSwitch>
                         <ToggleSwitch x:Name="SpellingSwitch"
-                                      OnContent="On" OffContent="Off"
-                                      Toggled="OnSpellingToggled">
+                                      OnContent="On" OffContent="Off">
                             <ToggleSwitch.Header>
-                                <TextBlock Text="Correct the transcript's spelling before summarizing"
+                                <TextBlock Text="Correct the transcript's spelling before summarizing (uses the environment's llama model)"
                                            TextWrapping="Wrap" />
                             </ToggleSwitch.Header>
                         </ToggleSwitch>
-                        <!-- hidden while the switch is off (OnSpellingToggled) -->
-                        <StackPanel x:Name="CorrectModelPanel" Spacing="2">
-                            <TextBlock Text="Correction model" FontSize="12" Opacity="0.7" />
-                            <ComboBox x:Name="CorrectBox" IsEnabled="False" HorizontalAlignment="Stretch" />
-                        </StackPanel>
                     </StackPanel>
                     <StackPanel Grid.Column="1" Spacing="8">
                         <StackPanel Spacing="6">
