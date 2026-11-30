@@ -9,7 +9,7 @@ namespace Transcribe.App.Settings;
 /// The profile management: named settings bundles (language, recording type,
 /// dictionary, the VAD settings, speaker attribution, the pool of speaker
 /// names (the suggestions the naming dialog offers), the audio enhancement
-/// checkbox (checked by default), and the optional spelling correction). Models are selected in
+/// toggle (On by default), and the optional spelling correction). Models are selected in
 /// environment setup and are not profile settings.
 /// A page in the main window (not a modal dialog): the page the user came
 /// from stays alive underneath. "Save" persists the list to
@@ -97,7 +97,7 @@ public sealed partial class ProfilesPage : SettingsPage
         VadOverlapBox.Value = profile.VadOverlap;
         AttributionSwitch.IsOn = profile.SpeakerAttribution;
         SeedSpeakers(profile.Speakers);
-        EnhanceBox.IsChecked = profile.AudioEnhance;
+        EnhanceSwitch.IsOn = profile.AudioEnhance;
         SpellingSwitch.IsOn = profile.SpellingCorrection;
     }
 
@@ -245,7 +245,7 @@ public sealed partial class ProfilesPage : SettingsPage
             dictionary.Length == 0 ? null : dictionary,
             AttributionSwitch.IsOn,
             speakers,
-            EnhanceBox.IsChecked ?? true,
+            EnhanceSwitch.IsOn,
             SpellingSwitch.IsOn,
             VadSwitch.IsOn,
             VadThresholdBox.Value,
