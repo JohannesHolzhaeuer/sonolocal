@@ -1,5 +1,62 @@
 # Changelog
 
+## [0.16.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.15.0...v0.16.0) (2026-11-30)
+
+
+### Features
+
+* add a default input directory for local file input ([#92](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/92)) ([9350003](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/935000353ff0687609b64aeaa92239b6f98ee6f8))
+* add fluent icons to app UI ([#108](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/108)) ([de42946](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/de42946ef0b632ff7a2f62c01695ec9257fe7064))
+* add model download details and custom storage ([#93](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/93)) ([1557b09](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/1557b09ee3681ebbe090799ea95add372631a056))
+* always store local imports as FLAC ([#103](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/103)) ([f8a1e1d](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f8a1e1d95b1b9318f2808949d4dd450c68720533))
+* cancel a running transcription job ([#85](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/85)) ([b7e8a56](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b7e8a56280a9944a51e0240be5dbcb6bf270305a))
+* complete MSIX Store assets and metadata ([#100](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/100)) ([b9dc2dc](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b9dc2dc0c2bccd09d0330c27721a69937438e45b))
+* distribute framework-dependent MSIX ([#98](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/98)) ([d71f969](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d71f969b7d3c14918e7b012b3543d0aab9c0fb31))
+* name speakers before summarization ([#94](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/94)) ([14af983](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/14af983f8293cd406c5367a347497254a842f8e1))
+* offer the profile's speaker names as suggestions in the naming dialog ([#74](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/74)) ([e467240](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/e467240edf18069e7223a8deb5a885cc38c5fbd0))
+* open the window maximized and stretch the pages to the full width ([#81](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/81)) ([b3b4762](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b3b47622381c944dbc3e4bd8424332333c38270e))
+* remember the workbench's input source to skip the source step ([#78](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/78)) ([b2438fa](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b2438fac00cb2f83e445a1fdc42dc7d64df37969))
+* restructure the workbench around profiles ([#72](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/72)) ([4fed09d](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/4fed09da584a7f6d3d5682d45db1411e1907943c))
+* resumable downloads with progress ([#84](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/84)) ([26254cc](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/26254cc90cd539597439fc7d88b9f0e90a18b2bd))
+* show the profiles and environment settings as pages, not dialogs ([#76](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/76)) ([edf9bfc](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/edf9bfcfa4e66decf876eed16c25160a695a6e08))
+* use checkbox for profile audio enhancement ([#104](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/104)) ([e18e545](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/e18e545bfc5e5094d61df0f0514df69ce3f0bb29))
+* use On/Off toggle for audio enhancement ([#106](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/106)) ([6ef80e6](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/6ef80e65be789d5bea0e63020401760f1bd568d8))
+
+
+### Bug Fixes
+
+* enforce subprocess timeouts ([#82](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/82)) ([4374aad](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/4374aadf9099799d7c53452d140c1520da69d4c9))
+* keep speaker name controls with their list ([#96](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/96)) ([97f2375](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/97f237531ebed8457b19a0c8efb5852122290cbd))
+* make audio enhancement explicitly on or off ([#97](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/97)) ([63ff27b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/63ff27be9a6b818dd02ac960d93544bab3c75783))
+* make development builds self-contained ([#102](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/102)) ([240b66e](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/240b66e66d63aea3fc87b48a628ee670bc2e5186))
+* make the settings page overlay opaque ([#77](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/77)) ([cd4ff52](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/cd4ff521f92195a5c4408f803dab8c1a695ebe5c))
+* place the speaker-name add/remove controls next to the list ([#91](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/91)) ([d310270](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d310270e5b53dce7c236a5da003a033200a40aa6)), closes [#80](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/80)
+* rename profile management buttons ([#105](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/105)) ([d5212e1](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d5212e171fd65bcb12de6b1144d764a5a76c5096))
+* rename settings file to transcribe.json ([#107](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/107)) ([5d392cd](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/5d392cd677ae51f1331223fa924ca6baf7748c0b))
+* resolve solution build warnings ([#101](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/101)) ([2dfd6c4](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/2dfd6c4fc86e2d400823d479b3dc28dfb1c8c11f))
+* stop the settings dialogs cutting off their content ([#75](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/75)) ([f078acd](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f078acd0894c08f333d354b7c973bdcd0619859c))
+* stop the wizard from wiping the saved Hugging Face token ([#89](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/89)) ([c5d2624](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/c5d2624a1e72017658513c4b994988a868493abb))
+* verify download checksums ([#86](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/86)) ([01cab0f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/01cab0fe652e6975c0a9c939e3e8f19fd819c00f))
+
+
+### Refactoring
+
+* consolidate process seams ([#83](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/83)) ([a5ec5a1](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/a5ec5a1d93e7404cffedc6272cfdeffa699f5e0e))
+* move model selection to environment setup ([#95](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/95)) ([7bbae4e](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/7bbae4ef86633d6ffb9bc47e589103df2d0290a3))
+
+
+### Documentation
+
+* clarify Plaud independence ([#99](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/99)) ([dc07f69](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/dc07f69a2daa0f37c4a0a9d7de209063b0f42060))
+* refresh AGENTS.md repository layout ([#88](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/88)) ([32d61c0](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/32d61c003efa1b1c29442f77ce9164f09e359528))
+
+
+### CI / Build
+
+* cache NuGet packages and cancel superseded PR runs ([#87](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/87)) ([78bd6fd](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/78bd6fd826727fe6423c2ed986415ebf93521fe6))
+* **deps:** bump actions/cache from 4 to 6 ([#90](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/90)) ([94f9050](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/94f90509b089b44c4b484ad1ec1f3a8cebba7bd2))
+* **deps:** bump actions/setup-dotnet from 5 to 6 ([#11](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/11)) ([b5c8a81](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b5c8a81bdb298232da8e9bc0409247e63616bc3d))
+
 ## [0.15.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.14.0...v0.15.0) (2026-11-28)
 
 
