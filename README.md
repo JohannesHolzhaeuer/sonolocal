@@ -216,6 +216,9 @@ VAD on with the whisper.cpp Silero values). The profiles are saved in
 `plaud.json`, and each recording's choice (and the speaker names it picks
 up) is saved per recording, so the same recording keeps its settings on the
 next run. Legacy profile model keys are ignored when older settings load.
+The profile editor keeps the speaker-name list, new-name field, and Add/Remove
+controls together in a full-width section so they remain usable in a narrow
+window.
 
 A concrete language is passed to Whisper's `-l` flag instead of
 auto-detection and steers the summarization of that recording: a concrete
