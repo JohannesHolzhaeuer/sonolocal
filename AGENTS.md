@@ -49,9 +49,10 @@ llama.cpp provisioning, model recommendations, plus the recordings-directory
 setup and the optional self-provisioning of the plaude CLI and the official
 Plaud cloud CLI) **and the recordings workbench**: recordings arrive from
 three sources — the Plaud Note device (plaude CLI, BLE or USB), audio files
-from the machine (converted to FLAC with a self-provisioned ffmpeg), and the
-Plaud cloud (the official @plaud-ai/cli hands out a 24-hour presigned URL);
-each lands in its own subdirectory, is transcribed with whisper and
+from the machine (moved into the recordings directory as FLAC, converting
+non-FLAC sources with a self-provisioned ffmpeg first), and the Plaud cloud
+(the official @plaud-ai/cli hands out a 24-hour presigned URL); each lands in
+its own subdirectory, is transcribed with whisper and
 summarized with a Llama model, both written next to the audio. Later steps:
 polishing (progress reporting, interruption handling, model re-download UX).
 
@@ -88,7 +89,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 13)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 14)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)

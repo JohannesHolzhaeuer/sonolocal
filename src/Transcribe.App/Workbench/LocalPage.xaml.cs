@@ -53,16 +53,10 @@ public sealed partial class LocalPage : WorkbenchPage
             AddRow(path, committed: true);
         }
 
-        // the saved input directory and its handling
+        // the saved input directory
         var saved = PlaudState.Load(context.BaseDir);
         _suppressInputEvents = true;
         InputDirBox.Text = saved?.InputDir ?? "";
-        HandlingBox.SelectedIndex = saved?.InputHandling switch
-        {
-            InputFileHandling.Delete => 1,
-            InputFileHandling.Move => 2,
-            _ => 0,
-        };
         _suppressInputEvents = false;
 
         // the files in the input directory are always added to the list
@@ -199,22 +193,6 @@ public sealed partial class LocalPage : WorkbenchPage
         InputDirBox.Text = "";
         _suppressInputEvents = false;
         PlaudState.SaveInputDir(null, context.BaseDir);
-    }
-
-    private void OnHandlingChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_suppressInputEvents || _context is not { } context)
-        {
-            return;
-        }
-
-        var handling = HandlingBox.SelectedIndex switch
-        {
-            1 => InputFileHandling.Delete,
-            2 => InputFileHandling.Move,
-            _ => InputFileHandling.Keep,
-        };
-        PlaudState.SaveInputHandling(handling, context.BaseDir);
     }
 
     // -- drag and drop ------------------------------------------------------------------

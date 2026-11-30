@@ -1110,7 +1110,7 @@ public class RecordingServiceTests : IDisposable
     // -- local file import ---------------------------------------------------------
 
     [Fact]
-    public async Task ImportAsync_CopiesFlacFilesAsIs()
+    public async Task ImportAsync_MovesFlacFilesAsIs()
     {
         using var s = new Setup(null, null);
         var source = Path.Combine(s.BaseDir, "Q3 review.flac");
@@ -1120,12 +1120,13 @@ public class RecordingServiceTests : IDisposable
 
         Assert.Equal(Path.Combine(s.RecordingsDir, "Q3 review", "Q3 review.flac"), audio);
         Assert.Equal("FLACDATA", File.ReadAllText(audio));
+        Assert.False(File.Exists(source));
         // already-FLAC files do not touch ffmpeg
         Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
     }
 
     [Fact]
-    public async Task ImportAsync_ConvertsOtherFormatsWithFfmpeg()
+    public async Task ImportAsync_ConvertsOtherFormatsAndMovesThemToFlac()
     {
         using var s = new Setup(null, null);
         var source = Path.Combine(s.BaseDir, "talk.mp3");
@@ -1134,82 +1135,12 @@ public class RecordingServiceTests : IDisposable
         var audio = await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
 
         Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), audio);
+        Assert.Equal("flac", File.ReadAllText(audio));
+        Assert.False(File.Exists(source));
         var command = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
         Assert.Equal("C:\\tools\\ffmpeg.exe", command[0]);
         Assert.Equal(source, command[Array.IndexOf(command, "-i") + 1]);
         Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), command[^1]);
-    }
-
-    [Fact]
-    public async Task ImportAsync_KeepLeavesTheSourceInPlace()
-    {
-        using var s = new Setup(null, null);
-        PlaudState.SaveInputHandling(InputFileHandling.Keep, s.BaseDir);
-        var source = Path.Combine(s.BaseDir, "Q3 review.flac");
-        File.WriteAllText(source, "FLACDATA");
-
-        await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
-
-        Assert.True(File.Exists(source));
-    }
-
-    [Fact]
-    public async Task ImportAsync_DeleteRemovesTheFlacSourceAfterImport()
-    {
-        using var s = new Setup(null, null);
-        PlaudState.SaveInputHandling(InputFileHandling.Delete, s.BaseDir);
-        var source = Path.Combine(s.BaseDir, "Q3 review.flac");
-        File.WriteAllText(source, "FLACDATA");
-
-        var audio = await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(Path.Combine(s.RecordingsDir, "Q3 review", "Q3 review.flac"), audio);
-        Assert.Equal("FLACDATA", File.ReadAllText(audio));
-        Assert.False(File.Exists(source)); // the source is gone
-    }
-
-    [Fact]
-    public async Task ImportAsync_DeleteRemovesTheConvertedSource()
-    {
-        using var s = new Setup(null, null);
-        PlaudState.SaveInputHandling(InputFileHandling.Delete, s.BaseDir);
-        var source = Path.Combine(s.BaseDir, "talk.mp3");
-        File.WriteAllText(source, "MP3");
-
-        var audio = await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), audio);
-        Assert.False(File.Exists(source));
-    }
-
-    [Fact]
-    public async Task ImportAsync_MoveRelocatesTheFlacSource()
-    {
-        using var s = new Setup(null, null);
-        PlaudState.SaveInputHandling(InputFileHandling.Move, s.BaseDir);
-        var source = Path.Combine(s.BaseDir, "Q3 review.flac");
-        File.WriteAllText(source, "FLACDATA");
-
-        var audio = await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(Path.Combine(s.RecordingsDir, "Q3 review", "Q3 review.flac"), audio);
-        Assert.Equal("FLACDATA", File.ReadAllText(audio));
-        Assert.False(File.Exists(source)); // moved, not copied
-        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
-    }
-
-    [Fact]
-    public async Task ImportAsync_MoveConvertsAndDeletesTheNonFlacSource()
-    {
-        using var s = new Setup(null, null);
-        PlaudState.SaveInputHandling(InputFileHandling.Move, s.BaseDir);
-        var source = Path.Combine(s.BaseDir, "talk.mp3");
-        File.WriteAllText(source, "MP3");
-
-        var audio = await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
-
-        Assert.Equal(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), audio);
-        Assert.False(File.Exists(source));
     }
 
     [Fact]
@@ -1247,6 +1178,8 @@ public class RecordingServiceTests : IDisposable
 
         Assert.Contains("ffmpeg failed", exc.Message);
         Assert.Contains("invalid data", exc.Message);
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(Path.Combine(s.RecordingsDir, "bad", "bad.flac")));
     }
 
     [Fact]
@@ -2674,6 +2607,7 @@ public class RecordingServiceTests : IDisposable
         using var cts = new CancellationTokenSource();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => s.Service.ImportAsync(source, cts.Token));
+        Assert.True(File.Exists(source));
         Assert.False(File.Exists(Path.Combine(s.RecordingsDir, "talk", "talk.flac")));
     }
 

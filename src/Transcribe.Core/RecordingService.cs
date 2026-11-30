@@ -876,9 +876,10 @@ public sealed class RecordingService
 
     /// <summary>
     /// Imports one audio file from the machine: it gets a recording
-    /// subdirectory named after the file, and its audio is converted to FLAC
-    /// with ffmpeg (already-FLAC files are copied as-is). Returns the audio
-    /// path. Re-running with the same file is a no-op.
+    /// subdirectory named after the file, and its audio is moved there as FLAC
+    /// (already-FLAC files are moved as-is; other formats are converted with
+    /// ffmpeg and the source is removed only after a successful conversion).
+    /// Returns the audio path. Re-running with the same file is a no-op.
     /// </summary>
     public async Task<string> ImportAsync(string sourceFile, CancellationToken cancellationToken = default)
     {
@@ -896,7 +897,6 @@ public sealed class RecordingService
             return existing;
         }
 
-        var handling = PlaudState.Load(BaseDir)?.InputHandling ?? InputFileHandling.Keep;
         var dest = Path.Combine(Plaud.RecordingDir(RecordingsDir, id), id + ".flac");
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var extension = Path.GetExtension(sourceFile).ToLowerInvariant();
@@ -905,14 +905,7 @@ public sealed class RecordingService
             if (extension == ".flac")
             {
                 Milestone($"importing {Path.GetFileName(sourceFile)} ...");
-                if (handling == InputFileHandling.Move)
-                {
-                    await Task.Run(() => File.Move(sourceFile, dest), cancellationToken).ConfigureAwait(false);
-                }
-                else
-                {
-                    await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true), cancellationToken).ConfigureAwait(false);
-                }
+                await Task.Run(() => File.Move(sourceFile, dest), cancellationToken).ConfigureAwait(false);
             }
             else
             {
@@ -931,9 +924,9 @@ public sealed class RecordingService
             throw;
         }
 
-        // "delete" removes the source once a FLAC is in the recordings directory;
-        // "move" already relocated a FLAC source, and a converted source is deleted too.
-        if (handling == InputFileHandling.Delete || (handling == InputFileHandling.Move && extension != ".flac"))
+        // A converted source is removed only after ffmpeg has produced the FLAC;
+        // a FLAC source was already relocated above.
+        if (extension != ".flac")
         {
             Provisioner.TryDelete(sourceFile);
         }

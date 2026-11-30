@@ -211,10 +211,10 @@ workbench is a short wizard-like flow — source, file list, run:
    FLAC with a self-provisioned
    [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
    before the pipeline runs. An optional **input directory** can be set:
-   its audio files are always added to the list, and after a file is
-   imported the source can be kept, deleted, or moved into the recordings
-   directory (non-FLAC sources are converted and then deleted). On all
-   three pages the recordings appear as a
+   its audio files are always added to the list. Every import moves the
+   recording into the recordings directory as FLAC: FLAC sources are moved
+   as-is, while other formats are converted first and removed only after the
+   conversion succeeds. On all three pages the recordings appear as a
    list: each row has a checkbox (ticked by default when the recording has
    not been processed yet), the import status (already downloaded /
    already imported, where re-processing skips the steps that already
@@ -243,7 +243,7 @@ local, everything next to the audio:
 │   ├── transcript.txt     # Whisper output
 │   └── summary.md         # Llama output
 ├── Q3 planning/           # an imported file or a cloud recording
-│   ├── Q3 planning.flac   # audio (imports are converted to FLAC)
+│   ├── Q3 planning.flac   # audio (local imports are stored as FLAC)
 │   ├── transcript.txt     # with "Speaker N: " prefixes when attribution is on
 │   ├── speakers.rttm      # raw diarization, when speaker attribution ran
 │   └── summary.md
