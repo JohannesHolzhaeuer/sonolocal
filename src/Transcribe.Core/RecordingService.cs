@@ -15,13 +15,13 @@ namespace Transcribe.Core;
 public sealed class RecordingService
 {
     private readonly Func<string?> _findPlaud;
-    private readonly Plaud.PlaudCommand _plaude;
+    private readonly ProcessRunner.CommandRunner _plaude;
     private readonly SystemDetector.Runner _runner;
     private readonly Func<ModelInfo, Task<string>> _ensureModel;
     private readonly Func<ToolSpec, string> _findTool;
     private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
     private readonly Func<(string Node, string Cli)?> _findPlaudCloud;
-    private readonly PlaudCloud.CloudCommand _cloudCommand;
+    private readonly ProcessRunner.CommandRunner _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
     private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
     private readonly Func<(string Python, string Script)?> _findPyannote;
@@ -57,56 +57,66 @@ public sealed class RecordingService
     /// </summary>
     public Action<string>? LogLine { get; }
 
-    private readonly Transcriber.StreamingRunner _streaming;
+    private readonly ProcessRunner.StreamingRunner _streaming;
 
-    // Only the callers that created their log line callback (a non-null
-    // LogLine) ever invoke this, so the invocation itself cannot miss.
-    private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
+        // Only the callers that created their log line callback (a non-null
+        // LogLine) ever invoke this, so the invocation itself cannot miss.
+        private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
 
-    public RecordingService(
-        string baseDir,
-        string recordingsDir,
-        Action<string>? milestone = null,
-        Func<string?>? findPlaud = null,
-        Plaud.PlaudCommand? plaudeCommand = null,
-        SystemDetector.Runner? runner = null,
-        Func<ModelInfo, Task<string>>? ensureModel = null,
-        Func<ToolSpec, string>? findTool = null,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
-        Func<(string Node, string Cli)?>? findPlaudCloud = null,
-        PlaudCloud.CloudCommand? cloudCommand = null,
-        Func<string?>? findFfmpeg = null,
-        Func<Task<ToolStatus>>? ensureFfmpeg = null,
-        Func<(string Python, string Script)?>? findPyannote = null,
-        Func<Task<ToolStatus>>? ensurePyannote = null,
-        Action<double?>? progress = null,
-        Transcriber.StreamingRunner? streaming = null,
-        Action<string>? logLine = null,
-        ProcessRunner.StreamingRunner? lineStreaming = null)
-    {
-        BaseDir = baseDir;
-        RecordingsDir = recordingsDir;
-        Threads = Environment.ProcessorCount;
-        Milestone = milestone ?? (_ => { });
-        Progress = progress;
-        LogLine = logLine;
-        _streaming = streaming ?? Transcriber.DefaultStreamingRunner();
-        _lineStreaming = lineStreaming;
-        _findPlaud = findPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
-        _plaude = plaudeCommand ?? Plaud.DefaultPlaudCommand;
-        _runner = runner ?? SystemDetector.DefaultRunner;
-        // default: the model store reports its downloads through the same
-        // milestone lines the run uses, so a missing model shows up in the log
-        _ensureModel = ensureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone).EnsureAsync(model));
-        _findTool = findTool ?? (spec => DefaultFindTool(BaseDir, spec));
-        _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
-        _findPlaudCloud = findPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
-        _cloudCommand = cloudCommand ?? PlaudCloud.DefaultCloudCommand;
-        _findFfmpeg = findFfmpeg ?? DefaultFindFfmpeg;
-        _ensureFfmpeg = ensureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
-        _findPyannote = findPyannote ?? (() => PyannoteToolchain.FindInstalled(BaseDir));
-        _ensurePyannote = ensurePyannote ?? (() => new PyannoteToolchain(BaseDir, milestone: Milestone).EnsureAsync());
-    }
+        /// <summary>
+        /// The injectable seams of a <see cref="RecordingService"/>. Every property
+        /// is optional: a <see langword="null"/> property falls back to the real
+        /// implementation (the same default the old constructor used).
+        /// </summary>
+        public sealed record RecordingServiceSeams
+        {
+            public Func<string?>? FindPlaud { get; init; }
+            public ProcessRunner.CommandRunner? PlaudeCommand { get; init; }
+            public SystemDetector.Runner? Runner { get; init; }
+            public Func<ModelInfo, Task<string>>? EnsureModel { get; init; }
+            public Func<ToolSpec, string>? FindTool { get; init; }
+            public Func<Uri, string, Action<long>?, Task<string>>? DownloadFile { get; init; }
+            public Func<(string Node, string Cli)?>? FindPlaudCloud { get; init; }
+            public ProcessRunner.CommandRunner? CloudCommand { get; init; }
+            public Func<string?>? FindFfmpeg { get; init; }
+            public Func<Task<ToolStatus>>? EnsureFfmpeg { get; init; }
+            public Func<(string Python, string Script)?>? FindPyannote { get; init; }
+            public Func<Task<ToolStatus>>? EnsurePyannote { get; init; }
+            public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
+            public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
+        }
+
+        public RecordingService(
+            string baseDir,
+            string recordingsDir,
+            Action<string>? milestone = null,
+            Action<double?>? progress = null,
+            Action<string>? logLine = null,
+            RecordingServiceSeams? seams = null)
+        {
+            BaseDir = baseDir;
+            RecordingsDir = recordingsDir;
+            Threads = Environment.ProcessorCount;
+            Milestone = milestone ?? (_ => { });
+            Progress = progress;
+            LogLine = logLine;
+            _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
+            _lineStreaming = seams?.LineStreaming;
+            _findPlaud = seams?.FindPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
+            _plaude = seams?.PlaudeCommand ?? ProcessRunner.DefaultCommandRunner("plaude");
+            _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
+            // default: the model store reports its downloads through the same
+            // milestone lines the run uses, so a missing model shows up in the log
+            _ensureModel = seams?.EnsureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone).EnsureAsync(model));
+            _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
+            _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
+            _findPlaudCloud = seams?.FindPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
+            _cloudCommand = seams?.CloudCommand ?? ProcessRunner.DefaultCommandRunner("the plaud cloud CLI");
+            _findFfmpeg = seams?.FindFfmpeg ?? DefaultFindFfmpeg;
+            _ensureFfmpeg = seams?.EnsureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
+            _findPyannote = seams?.FindPyannote ?? (() => PyannoteToolchain.FindInstalled(BaseDir));
+            _ensurePyannote = seams?.EnsurePyannote ?? (() => new PyannoteToolchain(BaseDir, milestone: Milestone).EnsureAsync());
+        }
 
     /// <summary>The plaude binary (self-provisioned first, then PATH), or <see langword="null"/>.</summary>
     public string? FindPlaud() => _findPlaud();

@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Transcribe.Core;
@@ -18,22 +17,6 @@ public static class Transcriber
     /// long recording can need hours; this is a safety net, not an estimate.
     /// </summary>
     public const int DefaultTimeoutMs = 8 * 60 * 60 * 1000;
-
-    /// <summary>
-    /// A process seam that streams stderr lines while the process runs (whisper's
-    /// progress lines arrive this way); returns the exit code and the combined
-    /// output.
-    /// </summary>
-    public delegate (int ReturnCode, string Output) StreamingRunner(
-        string[] command, int timeoutMs, Action<string> onStderrLine);
-
-    /// <summary>The default streaming seam: the shared process runner, stderr line by line.</summary>
-    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static StreamingRunner DefaultStreamingRunner() => (command, timeoutMs, onStderrLine) =>
-    {
-        var (rc, stdout, stderr) = ProcessRunner.Run(command, timeoutMs, null, "whisper", onStderrLine);
-        return (rc, stdout + "\n" + stderr);
-    };
 
     /// <summary>
     /// The whisper-cli command line for one transcription. <paramref name="language"/>
@@ -204,20 +187,27 @@ public static class Transcriber
         string? initialPrompt = null,
         Action<int>? onProgress = null,
         Action<string>? onLogLine = null,
-        StreamingRunner? streaming = null,
+        ProcessRunner.StreamingRunner? streaming = null,
         string language = "auto",
         VadSettings? vad = null,
         string? vadModel = null)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
-        (int rc, string output) = onProgress is null && onLogLine is null
-            ? runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                language: language, vad: vad, vadModel: vadModel), null, timeoutMs)
-            : (streaming ??= DefaultStreamingRunner())(
+        int rc;
+        string output;
+        if (onProgress is null && onLogLine is null)
+        {
+            (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
+                language: language, vad: vad, vadModel: vadModel), null, timeoutMs);
+        }
+        else
+        {
+            var (streamRc, stdout, stderr) = (streaming ??= ProcessRunner.DefaultStreamingRunner("whisper"))(
                 BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
                     progress: onProgress is not null, language: language, vad: vad, vadModel: vadModel),
                 timeoutMs,
-                line =>
+                onStdoutLine: null,
+                onStderrLine: line =>
                 {
                     if (onProgress is not null && TryParseProgress(line, out var percent))
                     {
@@ -226,6 +216,10 @@ public static class Transcriber
 
                     onLogLine?.Invoke(line);
                 });
+            rc = streamRc;
+            output = stdout + "\n" + stderr;
+        }
+
         if (rc != 0)
         {
             throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");

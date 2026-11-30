@@ -150,7 +150,7 @@ public class TranscriberTests
             },
             _ => { }, 4,
             onProgress: seen.Add,
-            streaming: (cmd, _, line) =>
+            streaming: (cmd, _, _, line) =>
             {
                 command = cmd;
                 line("read_audio_data: reading audio data ...");
@@ -158,7 +158,7 @@ public class TranscriberTests
                 line("whisper_print_progress_callback: progress =  90%");
                 line("whisper_print_progress_callback: progress = 100%");
                 File.WriteAllText(baseName + ".txt", "hello");
-                return (0, "ok");
+                return (0, "ok", "");
             });
 
         Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
@@ -187,13 +187,13 @@ public class TranscriberTests
             },
             _ => { }, 4,
             onLogLine: logLines.Add,
-            streaming: (cmd, _, line) =>
+            streaming: (cmd, _, _, line) =>
             {
                 command = cmd;
                 line("read_audio_data: reading audio data ...");
                 line("whisper_print_progress_callback: progress =  42%");
                 File.WriteAllText(baseName + ".txt", "hello");
-                return (0, "ok");
+                return (0, "ok", "");
             });
 
         Assert.False(plainRunnerCalled);
@@ -217,11 +217,11 @@ public class TranscriberTests
             _ => { }, 4,
             onProgress: seen.Add,
             onLogLine: logLines.Add,
-            streaming: (_, _, line) =>
+            streaming: (_, _, _, line) =>
             {
                 line("whisper_print_progress_callback: progress =  42%");
                 File.WriteAllText(baseName + ".txt", "hello");
-                return (0, "ok");
+                return (0, "ok", "");
             });
 
         Assert.Equal(new[] { 42 }, seen);
@@ -238,7 +238,7 @@ public class TranscriberTests
                 runner: (_, _, _) => throw new InvalidOperationException(),
                 _ => { }, 4,
                 onProgress: _ => { },
-                streaming: (_, _, _) => (3, "out of memory")));
+                streaming: (_, _, _, _) => (3, "out of memory", "")));
         Assert.Contains("whisper failed (exit code 3)", exc.Message);
         Assert.Contains("out of memory", exc.Message);
     }

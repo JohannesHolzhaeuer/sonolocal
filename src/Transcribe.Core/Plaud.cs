@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text.Json;
 
@@ -199,9 +197,6 @@ public static class Plaud
         return new PlaudException(generic);
     }
 
-    /// <summary><c>cmd -&gt; (returncode, stdout, stderr)</c>; expected failures are reported, never raised.</summary>
-    public delegate (int ReturnCode, string Stdout, string Stderr) PlaudCommand(string[] command, int timeoutMs);
-
     /// <summary>How long a <c>files list</c> may take (a slow device link is the only realistic delay).</summary>
     public const int ListTimeoutMs = 120_000;
 
@@ -211,11 +206,6 @@ public static class Plaud
     /// </summary>
     public const int PullTimeoutMs = 4 * 60 * 60 * 1000;
 
-    /// <summary>Runs one plaude command with a timeout, capturing both streams.</summary>
-    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static (int, string, string) DefaultPlaudCommand(string[] command, int timeoutMs) =>
-        ProcessRunner.Run(command, timeoutMs, toolName: "plaude");
-
     /// <summary>
     /// Lists the recordings on the device through an injected runner.
     /// Note: over BLE only *unsynced* recordings are reported; use the USB
@@ -223,7 +213,7 @@ public static class Plaud
     /// </summary>
     public static IReadOnlyList<Recording> ListRecordings(
         string plaude,
-        PlaudCommand command,
+        ProcessRunner.CommandRunner command,
         string backend = "ble",
         string? mount = null)
     {
@@ -241,7 +231,7 @@ public static class Plaud
         }
 
         cmd.AddRange(["files", "list", "--output", "json"]);
-        var (rc, stdout, stderr) = command(cmd.ToArray(), ListTimeoutMs);
+        var (rc, stdout, stderr) = command(cmd.ToArray(), ListTimeoutMs, null);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stderr);
@@ -259,7 +249,7 @@ public static class Plaud
     /// </summary>
     public static string PullOne(
         string plaude,
-        PlaudCommand command,
+        ProcessRunner.CommandRunner command,
         string recordingId,
         string destDir,
         string backend = "ble",
@@ -284,7 +274,7 @@ public static class Plaud
         cmd.Add((PullTimeoutMs / 1000).ToString(CultureInfo.InvariantCulture));
         cmd.AddRange(["files", "pull-one", recordingId, "-o", destDir, "--resume"]);
 
-        var (rc, stdout, stderr) = command(cmd.ToArray(), PullTimeoutMs);
+                var (rc, stdout, stderr) = command(cmd.ToArray(), PullTimeoutMs, null);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stderr);
