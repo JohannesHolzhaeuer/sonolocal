@@ -80,8 +80,8 @@ The first start opens a guided wizard that mirrors what the old
    after the other, never in parallel, so each only has to fit in the RAM on
    its own - the largest model that does wins (whisper large-v3 already on a
    32 GiB machine). The step shows the full model catalog with estimated
-   runtime and RAM usage; the choices are the run-wide defaults afterwards
-   (a profile can override the models per recording). The model directory can
+   runtime and RAM usage; the choices are the environment-wide defaults for
+   every recording (profiles do not select models). The model directory can
    also be changed here (default: `%APPDATA%\transcribe\models`); Whisper and
    Llama subfolders are created below it. Changing it does not move existing
    models, so previously downloaded models can be copied over manually.
@@ -204,17 +204,18 @@ local, everything next to the audio:
 ```
 
 **Settings profiles** bundle the processing settings for one kind of
-recording: the Whisper and Llama models (default: the wizard's choice for
-the run), the recording's language (auto-detect by default), the whisper
+recording: the recording's language (auto-detect by default), the whisper
 hints (see below), the speaker attribution, the pool of speaker names (the
 suggestions the naming dialog offers, see below), the optional audio
-preprocessing (see below), the optional spelling correction (see
-below), and the voice activity detection settings (see below). In the file
-list, every recording can pick a profile; without one, the run-wide
-defaults apply (the wizard's language, VAD on with the whisper.cpp Silero
-values). The profiles are saved in `plaud.json`, and each recording's
-choice (and the speaker names it picks up) is saved per recording, so the
-same recording keeps its settings on the next run.
+preprocessing (see below), the optional spelling correction (see below), and
+the voice activity detection settings (see below). Whisper and Llama models
+are selected only in environment setup and apply to every recording; they
+are not profile settings. In the file list, every recording can pick a
+profile; without one, the run-wide defaults apply (the wizard's language,
+VAD on with the whisper.cpp Silero values). The profiles are saved in
+`plaud.json`, and each recording's choice (and the speaker names it picks
+up) is saved per recording, so the same recording keeps its settings on the
+next run. Legacy profile model keys are ignored when older settings load.
 
 A concrete language is passed to Whisper's `-l` flag instead of
 auto-detection and steers the summarization of that recording: a concrete
@@ -255,8 +256,9 @@ the speaker labels and the dictionary's terms (the words whisper was told
 to prefer) stay as they are. The uncorrected text is kept next to it as
 `transcript.raw.txt`, which makes the step idempotent: a transcript no
 newer than its raw copy has already been corrected, and a re-transcription
-(or a speaker re-label) triggers the correction again. The profile picks
-the correction model (default: the profile's summarization model).
+(or a speaker re-label) triggers the correction again. Correction uses
+the Llama model selected in environment setup; profiles only choose
+whether the step runs.
 
 The speaker attribution (see the wizard's Speakers step) can also be
 picked per profile: when enabled, the pyannote pipeline runs on each
