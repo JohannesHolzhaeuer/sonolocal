@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Transcribe.App (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Transcribe.App (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
