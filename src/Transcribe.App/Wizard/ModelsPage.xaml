@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16">
-        <TextBlock Text="Models" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="List" VerticalAlignment="Center" />
+            <TextBlock Text="Models" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="10">
                 <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
@@ -33,7 +36,12 @@
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="ModelDirBox" FontFamily="Cascadia Mono" FontSize="12"
                                  TextChanged="OnModelDirChanged" VerticalContentAlignment="Center" />
-                        <Button Grid.Column="1" Content="Browse ..." Click="OnChooseModelDir" />
+                        <Button Grid.Column="1" Click="OnChooseModelDir">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <SymbolIcon Symbol="Folder" />
+                                <TextBlock Text="Browse ..." VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
                     <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap"
                                Text="Downloaded Whisper and Llama models are kept here, in whisper and llama subfolders. Existing models are not moved." />

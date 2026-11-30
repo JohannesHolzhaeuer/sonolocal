@@ -12,7 +12,10 @@
         action is the nav bar's action button, pinned at the window's bottom,
         so it is always reachable -->
     <StackPanel Spacing="16">
-        <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="People" VerticalAlignment="Center" />
+            <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
                    Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
         <Grid ColumnSpacing="16">
@@ -32,8 +35,18 @@
                     </ListView.ItemTemplate>
                 </ListView>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="NewButton" Content="New" Click="OnNew" />
-                    <Button x:Name="DeleteButton" Content="Delete" Click="OnDelete" IsEnabled="False" />
+                    <Button x:Name="NewButton" Click="OnNew">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Add" />
+                            <TextBlock Text="New" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="DeleteButton" Click="OnDelete" IsEnabled="False">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <SymbolIcon Symbol="Delete" />
+                            <TextBlock Text="Delete" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
                 </StackPanel>
             </StackPanel>
             <StackPanel x:Name="EditPanel" Grid.Column="1" Spacing="10">
@@ -161,10 +174,20 @@
                                  MinWidth="0" HorizontalAlignment="Stretch"
                                  PlaceholderText="New speaker name"
                                  AutomationProperties.Name="New speaker name" />
-                        <Button Grid.Column="1" x:Name="SpeakerAddButton" Content="Add"
-                                MinWidth="0" Click="OnSpeakerAdd" />
-                        <Button Grid.Column="2" x:Name="SpeakerRemoveButton" Content="Remove"
-                                MinWidth="0" Click="OnSpeakerRemove" IsEnabled="False" />
+                        <Button Grid.Column="1" x:Name="SpeakerAddButton"
+                                MinWidth="0" Click="OnSpeakerAdd">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <SymbolIcon Symbol="Add" />
+                                <TextBlock Text="Add" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" x:Name="SpeakerRemoveButton"
+                                MinWidth="0" Click="OnSpeakerRemove" IsEnabled="False">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <SymbolIcon Symbol="Delete" />
+                                <TextBlock Text="Remove" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </Grid>
                 </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"

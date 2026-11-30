@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Transcribe.App.Settings;
 using Transcribe.App.Wizard;
 using Transcribe.App.Workbench;
@@ -140,7 +141,9 @@ public sealed partial class MainWindow : Window
         var page = _wizardPages[_wizardIndex];
         StepText.Text = $"{page.Title}  ({_wizardIndex + 1} of {_wizardPages.Length})";
         BackButton.IsEnabled = _wizardIndex > 0;
-        NextButton.Content = _wizardIndex == _wizardPages.Length - 1 ? "Finish" : "Next";
+        SetNextAction(
+            _wizardIndex == _wizardPages.Length - 1 ? "Finish" : "Next",
+            _wizardIndex == _wizardPages.Length - 1 ? Symbol.Accept : Symbol.Forward);
         NextButton.IsEnabled = page.CanGoForward(_wizardContext);
     }
 
@@ -273,8 +276,16 @@ public sealed partial class MainWindow : Window
         StepText.Text = $"{steps[step]}  ({step + 1} of {steps.Length})";
         BackButton.IsEnabled = _workbenchIndex != 0;
         // the file list is the last step before the run starts
-        NextButton.Content = _workbenchIndex is 1 or 2 or 3 ? "Transcribe" : "Next";
+        SetNextAction(
+            _workbenchIndex is 1 or 2 or 3 ? "Transcribe" : "Next",
+            _workbenchIndex is 1 or 2 or 3 ? Symbol.Play : Symbol.Forward);
         NextButton.IsEnabled = _workbenchCurrent?.CanGoForward(_workbenchContext) ?? false;
+    }
+
+    private void SetNextAction(string label, Symbol symbol)
+    {
+        NextButtonText.Text = label;
+        NextButtonIcon.Symbol = symbol;
     }
 
     // the only page you can go back from is the file list, to the source page
@@ -404,7 +415,7 @@ public sealed partial class MainWindow : Window
         if (page.ActionLabel is { } label)
         {
             NextButton.Visibility = Visibility.Visible;
-            NextButton.Content = label;
+            SetNextAction(label, Symbol.Save);
             NextButton.IsEnabled = true;
         }
         else

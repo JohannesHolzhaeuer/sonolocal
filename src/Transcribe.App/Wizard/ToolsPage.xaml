@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16">
-        <TextBlock Text="Tools" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Setting" VerticalAlignment="Center" />
+            <TextBlock Text="Tools" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.85">
             whisper.cpp (transcription) and llama.cpp (summarization) are downloaded as
             prebuilt binaries for your system; when upstream ships none for your
@@ -26,6 +29,11 @@
             <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
         </ScrollViewer>
 
-        <Button x:Name="SetupButton" Content="Set up tools" MinWidth="160" Click="OnSetup" />
+        <Button x:Name="SetupButton" MinWidth="160" Click="OnSetup">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <SymbolIcon Symbol="Download" />
+                <TextBlock Text="Set up tools" VerticalAlignment="Center" />
+            </StackPanel>
+        </Button>
     </StackPanel>
 </wz:WizardPage>
