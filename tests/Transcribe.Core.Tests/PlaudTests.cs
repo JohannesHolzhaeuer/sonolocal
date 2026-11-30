@@ -398,6 +398,28 @@ public class PlaudTests
     }
 
     [Fact]
+    public void ListAudioFiles_ReturnsSortedAudioFilesOnly()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("b.mp3");
+        dir.CreateFile("a.wav");
+        dir.CreateFile("c.flac");
+        dir.CreateFile("notes.txt"); // not audio
+        dir.CreateFile("sub/d.wav"); // not recursive
+        var files = Plaud.ListAudioFiles(dir.Path);
+        Assert.Equal(
+            [Path.Combine(dir.Path, "a.wav"), Path.Combine(dir.Path, "b.mp3"), Path.Combine(dir.Path, "c.flac")],
+            files);
+    }
+
+    [Fact]
+    public void ListAudioFiles_MissingDirectoryIsEmpty()
+    {
+        using var dir = new TempDir();
+        Assert.Empty(Plaud.ListAudioFiles(Path.Combine(dir.Path, "nope")));
+    }
+
+    [Fact]
     public void FindPlaud_FindsExecutableOnPath()
     {
         using var fake = new TempDir("bin");

@@ -18,6 +18,22 @@ public static class AppPaths
 }
 
 /// <summary>
+/// What to do with a local source file after it is imported into the
+/// recordings directory (see <see cref="PlaudSettings.InputHandling"/>).
+/// </summary>
+public enum InputFileHandling
+{
+    /// <summary>Leave the source file in place (the default).</summary>
+    Keep,
+
+    /// <summary>Delete the source file after a successful import.</summary>
+    Delete,
+
+    /// <summary>Move the source file into the recordings directory (FLAC files are moved; other formats are converted and then deleted).</summary>
+    Move,
+}
+
+/// <summary>
 /// The saved Plaud settings. <see cref="Backend"/> and <see cref="Mount"/> select
 /// how recordings are pulled; <see cref="WhisperModel"/> / <see cref="LlamaModel"/>
 /// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
@@ -30,7 +46,10 @@ public static class AppPaths
 /// language (whisper's <c>-l</c> code, <c>auto</c> = auto-detect) - it is also
 /// what the model recommendation considers; <see cref="Source"/> is the
 /// remembered input source the workbench skips to on the start (<see
-/// langword="null"/> = ask on the source page).
+/// langword="null"/> = ask on the source page); <see cref="InputDir"/> is the
+/// local input directory whose audio files are always added to the local
+/// file list (<see langword="null"/> = none); <see cref="InputHandling"/>
+/// is what to do with a local source file after it is imported.
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -44,7 +63,9 @@ public sealed record PlaudSettings(
     string? HfToken = null,
     string Language = "auto",
     bool AudioEnhance = false,
-    string? Source = null)
+    string? Source = null,
+    string? InputDir = null,
+    InputFileHandling InputHandling = InputFileHandling.Keep)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -336,6 +357,13 @@ public static class PlaudState
                 source = null; // an unknown source must not skip to a page that does not exist
             }
 
+            var inputHandling = GetString(root, "input_handling") switch
+            {
+                "delete" => InputFileHandling.Delete,
+                "move" => InputFileHandling.Move,
+                _ => InputFileHandling.Keep,
+            };
+
             var profiles = ParseProfiles(root, out var profileNames);
             var files = new Dictionary<string, FileSettings>(StringComparer.Ordinal);
             if (root.TryGetProperty("files", out var filesElement) && filesElement.ValueKind == JsonValueKind.Object)
@@ -368,7 +396,9 @@ public static class PlaudState
                 GetString(root, "hf_token"),
                 language ?? "auto",
                 GetBool(root, "audio_enhance"),
-                source)
+                source,
+                GetString(root, "input_dir"),
+                inputHandling)
             {
                 Files = files,
                 Profiles = profiles,
@@ -625,6 +655,13 @@ public static class PlaudState
             ["language"] = settings.Language,
             ["audio_enhance"] = settings.AudioEnhance,
             ["source"] = settings.Source,
+            ["input_dir"] = settings.InputDir,
+            ["input_handling"] = settings.InputHandling switch
+            {
+                InputFileHandling.Delete => "delete",
+                InputFileHandling.Move => "move",
+                _ => "keep",
+            },
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
@@ -674,5 +711,24 @@ public static class PlaudState
         var current = Load(baseDir) ?? new PlaudSettings(
             AppPaths.DefaultRecordingsDir, "ble", null, null, null);
         Save(current with { Source = source }, baseDir);
+    }
+
+    /// <summary>Convenience: the saved input directory, or <see langword="null"/> when not set.</summary>
+    public static string? LoadInputDir(string? baseDir = null) => Load(baseDir)?.InputDir;
+
+    /// <summary>Convenience: remembers the input directory, keeping the other settings.</summary>
+    public static void SaveInputDir(string? inputDir, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new PlaudSettings(
+            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        Save(current with { InputDir = inputDir }, baseDir);
+    }
+
+    /// <summary>Convenience: remembers how imported input files are handled, keeping the other settings.</summary>
+    public static void SaveInputHandling(InputFileHandling handling, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new PlaudSettings(
+            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        Save(current with { InputHandling = handling }, baseDir);
     }
 }

@@ -320,6 +320,23 @@ public static class Plaud
     public static bool IsAudioFile(string path) =>
         AudioExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
 
+    /// <summary>
+    /// The audio files directly inside <paramref name="directory"/> (not
+    /// recursive), sorted by name; empty when the directory does not exist.
+    /// </summary>
+    public static IReadOnlyList<string> ListAudioFiles(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateFiles(directory)
+            .Where(IsAudioFile)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     /// <summary>True when at least one audio file of the recording is in its subdirectory.</summary>
     public static bool IsDownloaded(string recordingsDir, string recordingId) =>
         File.Exists(AsrPath(recordingsDir, recordingId))
