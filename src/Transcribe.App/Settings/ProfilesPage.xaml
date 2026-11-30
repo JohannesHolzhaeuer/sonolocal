@@ -113,9 +113,8 @@
                         </Grid>
                     </StackPanel>
                 </StackPanel>
-                <!-- the remaining settings in two columns: stacked, the panel
-                     is taller than the window and the lower settings are
-                     cut off -->
+                <!-- the toggles and audio setting share a compact two-column row;
+                     the speaker editor below gets the full edit-panel width -->
                 <Grid ColumnSpacing="16">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -125,9 +124,6 @@
                         <ToggleSwitch x:Name="AttributionSwitch"
                                       OnContent="On" OffContent="Off">
                             <ToggleSwitch.Header>
-                                <!-- short (two lines at column width): the panel
-                                     must fit the window height on a full-size
-                                     window -->
                                 <TextBlock Text="Speaker attribution (label the lines with the speaker)"
                                            TextWrapping="Wrap" />
                             </ToggleSwitch.Header>
@@ -140,33 +136,35 @@
                             </ToggleSwitch.Header>
                         </ToggleSwitch>
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="8">
-                        <StackPanel Spacing="6">
-                            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                                       Text="Speaker names (the suggestions the naming dialog offers after speaker attribution; a name is assigned to a speaker only there)" />
-                            <ListBox x:Name="SpeakersList" Height="90" SelectionMode="Single"
-                                     SelectionChanged="OnSpeakerSelected" />
-                            <!-- the add/remove controls sit right under the
-                                 list they edit (the name box stretches to the
-                                 column width) -->
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="SpeakerNameBox" Height="32" FontSize="13" />
-                                <Button Grid.Column="1" x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
-                                <Button Grid.Column="2" x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
-                                        IsEnabled="False" />
-                            </Grid>
-                        </StackPanel>
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
-                            <ComboBox x:Name="EnhanceBox" HorizontalAlignment="Stretch" />
-                        </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="2">
+                        <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
+                        <ComboBox x:Name="EnhanceBox" HorizontalAlignment="Stretch" />
                     </StackPanel>
                 </Grid>
+                <!-- Keep the list and its editor together, outside the narrow
+                     two-column row. At the minimum window width the name box
+                     and both buttons still fit without clipping. -->
+                <StackPanel Spacing="6">
+                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                               Text="Speaker names (the suggestions the naming dialog offers after speaker attribution; a name is assigned to a speaker only there)" />
+                    <ListBox x:Name="SpeakersList" Height="110" SelectionMode="Single"
+                             HorizontalAlignment="Stretch" SelectionChanged="OnSpeakerSelected" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="SpeakerNameBox" Height="32" FontSize="13"
+                                 MinWidth="0" HorizontalAlignment="Stretch"
+                                 PlaceholderText="New speaker name"
+                                 AutomationProperties.Name="New speaker name" />
+                        <Button Grid.Column="1" x:Name="SpeakerAddButton" Content="Add"
+                                MinWidth="0" Click="OnSpeakerAdd" />
+                        <Button Grid.Column="2" x:Name="SpeakerRemoveButton" Content="Remove"
+                                MinWidth="0" Click="OnSpeakerRemove" IsEnabled="False" />
+                    </Grid>
+                </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
