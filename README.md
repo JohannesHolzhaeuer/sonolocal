@@ -56,6 +56,13 @@ dependencies. Publishing an app listing to the separate
 `microsoft/winget-pkgs` repository is a release/submission step; the direct
 installer above works without such a listing.
 
+The package includes the Windows app-list, tile, Store, badge, and splash-screen
+icon assets at their supported DPI sizes, together with package and application
+descriptions in `src/Transcribe.App/Package.appxmanifest`. The descriptions
+retain the Plaud independence notice. Microsoft Store screenshots, promotional
+artwork, and the optional 300×300 Store listing icon are uploaded separately in
+Partner Center; they are not MSIX manifest assets.
+
 For offline or advanced installations, each release also retains two
 self-contained downloads (no runtime installation or certificate required):
 

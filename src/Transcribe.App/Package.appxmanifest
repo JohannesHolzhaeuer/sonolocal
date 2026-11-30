@@ -6,6 +6,7 @@
   <Properties>
     <DisplayName>transcribe</DisplayName>
     <PublisherDisplayName>Johannes Holzhäuer</PublisherDisplayName>
+    <Description>Transcribe audio locally with Whisper and summarize it locally with Llama. Optional Plaud Note and Plaud cloud interoperability. Independent project; not associated with, endorsed by, or sponsored by Plaud.</Description>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -19,8 +20,24 @@
 
   <Applications>
     <Application Id="App" Executable="Transcribe.App.exe" EntryPoint="Transcribe.App.App">
-      <uap:VisualElements DisplayName="transcribe" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" Description="Transcribe audio locally with whisper and summarize it locally with llama. Independent project; not associated with Plaud." BackgroundColor="transparent">
-        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png"/>
+      <uap:VisualElements
+        DisplayName="transcribe"
+        Description="Transcribe audio locally with Whisper and summarize it locally with Llama. Import audio files or optionally use a Plaud Note or Plaud cloud account. Audio transcription and summarization run on your PC. Independent project; not associated with, endorsed by, or sponsored by Plaud."
+        BackgroundColor="#0F6B6B"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        AppListEntry="default">
+        <uap:DefaultTile
+          ShortName="transcribe"
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png" />
+        <uap:LockScreen
+          Notification="badge"
+          BadgeLogo="Assets\BadgeLogo.png" />
+        <uap:SplashScreen
+          Image="Assets\SplashScreen.png"
+          BackgroundColor="#0F6B6B" />
       </uap:VisualElements>
     </Application>
   </Applications>
