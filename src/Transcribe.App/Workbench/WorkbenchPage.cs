@@ -88,6 +88,9 @@ public sealed class WorkbenchContext
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
 
+    /// <summary>Root directory for the downloaded models.</summary>
+    public string ModelsDir { get; set; } = ModelStore.ModelsRoot(AppPaths.BaseDir);
+
     /// <summary>The selected input source: "device" | "cloud" | "local".</summary>
     public string Source { get; set; } = "device";
 
@@ -185,4 +188,7 @@ public abstract class WorkbenchPage : UserControl
 
     /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
     public virtual void ShowProgress(double? percent) { }
+
+    /// <summary>Byte-level progress of a model download.</summary>
+    public virtual void ShowModelDownloadProgress(ModelDownloadProgress progress) { }
 }

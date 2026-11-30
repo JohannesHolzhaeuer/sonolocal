@@ -38,6 +38,12 @@ public sealed class RecordingService
     /// </summary>
     public string RecordingsDir { get; set; }
 
+    /// <summary>
+    /// Root directory for cached models. Settable so the UI can apply the
+    /// custom directory saved by environment setup.
+    /// </summary>
+    public string ModelsDir { get; set; }
+
     /// <summary>How many threads whisper/llama get (processor count by default).</summary>
     public int Threads { get; }
 
@@ -92,10 +98,12 @@ public sealed class RecordingService
             Action<string>? milestone = null,
             Action<double?>? progress = null,
             Action<string>? logLine = null,
-            RecordingServiceSeams? seams = null)
+            RecordingServiceSeams? seams = null,
+            Action<ModelDownloadProgress>? modelDownloadProgress = null)
         {
             BaseDir = baseDir;
             RecordingsDir = recordingsDir;
+            ModelsDir = ModelStore.ModelsRoot(baseDir);
             Threads = Environment.ProcessorCount;
             Milestone = milestone ?? (_ => { });
             Progress = progress;
@@ -105,11 +113,13 @@ public sealed class RecordingService
             _findPlaud = seams?.FindPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
             _plaude = seams?.PlaudeCommand ?? ProcessRunner.DefaultCommandRunner("plaude");
             _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
-            // default: the model store reports its downloads through the same
-            // milestone lines the run uses, so a missing model shows up in the log
-            _ensureModel = seams?.EnsureModel ?? ((model, cancellationToken) => new ModelStore(BaseDir, _downloadFile, Milestone, Progress).EnsureAsync(model, cancellationToken));
-            _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
             _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
+            // default: the model store reports its downloads through the same
+            // milestone lines and progress displays the run uses
+            _ensureModel = seams?.EnsureModel ?? ((model, cancellationToken) => new ModelStore(
+                BaseDir, _downloadFile, Milestone, Progress, ModelsDir, modelDownloadProgress)
+                .EnsureAsync(model, cancellationToken));
+            _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
             _findPlaudCloud = seams?.FindPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
             _cloudCommand = seams?.CloudCommand ?? ProcessRunner.DefaultCommandRunner("the plaud cloud CLI");
             _findFfmpeg = seams?.FindFfmpeg ?? DefaultFindFfmpeg;

@@ -16,8 +16,9 @@ Distribution & self-provisioning design:
 * On **first start** it shows a **setup wizard** that checks whether all
   needed tools are available and downloads or builds the missing ones
   (Whisper with GPU support, a Llama runtime, ...).
-* Runtime tools/models go to **`%APPDATA%\transcribe`**; files needed to
-  **build** anything go to **`%TEMP%\transcribe`** only.
+* Runtime tools go to **`%APPDATA%\transcribe`**; models default to its
+  `models` subdirectory, with an optional custom model directory saved in
+  `plaud.json`. Files needed to **build** anything go to **`%TEMP%\transcribe`** only.
 * At runtime it uses **system-specific binaries/builds**: NVIDIA (CUDA) or
   Vulkan when a compatible GPU is present, CPU otherwise.
 * It **recommends models per system** (the models run sequentially, so each
@@ -54,7 +55,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud/ffmpeg/plaud-cloud) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
-│   ├── ModelStore.cs                # model download/cache under models/<family>/
+│   ├── ModelStore.cs                # model download/cache under <modelsDir>/<family>/ + byte progress
 │   ├── Plaud.cs                     # plaude CLI invocations, per-recording layout, JSON parsing, exit codes
 │   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
 │   ├── PlaudCloud.cs                # official @plaud-ai/cli contract: command builders, table/URL parsing, exit codes

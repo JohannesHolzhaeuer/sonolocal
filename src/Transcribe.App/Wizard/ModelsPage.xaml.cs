@@ -1,5 +1,8 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
+using WinRT.Interop;
+using Windows.Storage.Pickers;
 
 namespace Transcribe.App.Wizard;
 
@@ -14,13 +17,15 @@ public sealed partial class ModelsPage : WizardPage
         public override string ToString() => Name;
     }
 
+    private readonly Window _window;
     private SetupContext? _context;
     private Recommendation? _recommendation;
     private bool _loading;
 
-    public ModelsPage()
+    public ModelsPage(Window window)
     {
         InitializeComponent();
+        _window = window;
     }
 
     public override string Title => "Models";
@@ -35,6 +40,8 @@ public sealed partial class ModelsPage : WizardPage
         _context = context;
         var settings = PlaudState.Load(context.BaseDir);
         context.Language = settings?.Language ?? "auto";
+        context.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(context.BaseDir);
+        ModelDirBox.Text = context.ModelsDir;
 
         // the language box goes first: its selection drives the recommendation
         _loading = true;
@@ -54,7 +61,35 @@ public sealed partial class ModelsPage : WizardPage
         return Task.CompletedTask;
     }
 
-    public override bool CanGoForward(SetupContext context) => context.System is not null;
+    public override bool CanGoForward(SetupContext context) =>
+        context.System is not null && !string.IsNullOrWhiteSpace(context.ModelsDir);
+
+    private void OnModelDirChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_context is not null)
+        {
+            _context.ModelsDir = ModelDirBox.Text.Trim();
+        }
+
+        RaiseStateChanged();
+    }
+
+    private async void OnChooseModelDir(object sender, RoutedEventArgs e)
+    {
+        if (_context is null)
+        {
+            return;
+        }
+
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Desktop };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null)
+        {
+            ModelDirBox.Text = folder.Path;
+        }
+    }
 
     private void OnModelChanged(object sender, SelectionChangedEventArgs e)
     {

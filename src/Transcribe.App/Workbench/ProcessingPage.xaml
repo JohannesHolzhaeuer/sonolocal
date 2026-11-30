@@ -18,6 +18,7 @@
                     <ProgressBar x:Name="ProgressBar" Height="8" IsIndeterminate="True" />
                     <TextBlock Grid.Column="1" x:Name="ProgressText" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
                 </Grid>
+                <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
         <ScrollViewer x:Name="LogScroll" Height="180" VerticalScrollBarVisibility="Auto">

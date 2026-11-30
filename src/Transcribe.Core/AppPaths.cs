@@ -49,7 +49,9 @@ public enum InputFileHandling
 /// langword="null"/> = ask on the source page); <see cref="InputDir"/> is the
 /// local input directory whose audio files are always added to the local
 /// file list (<see langword="null"/> = none); <see cref="InputHandling"/>
-/// is what to do with a local source file after it is imported.
+/// is what to do with a local source file after it is imported;
+/// <see cref="ModelsDir"/> is the custom model cache root (<see langword="null"/>
+/// = <c>&lt;base&gt;/models</c>).
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -65,7 +67,8 @@ public sealed record PlaudSettings(
     bool AudioEnhance = false,
     string? Source = null,
     string? InputDir = null,
-    InputFileHandling InputHandling = InputFileHandling.Keep)
+    InputFileHandling InputHandling = InputFileHandling.Keep,
+    string? ModelsDir = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -289,15 +292,15 @@ public sealed record ResolvedProfile(
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
-/// profiles), schema 8 (no audio enhancement) and schema 9 (no remembered
-/// input source) files load with the defaults filled in. Older files may
-/// still carry per-file language / VAD settings that predate their move into
-/// the profile; those are ignored.
+/// profiles), schema 8 (no audio enhancement), schema 9 (no remembered
+/// input source) and schema 10 (no custom model directory) files load with
+/// the defaults filled in. Older files may still carry per-file language /
+/// VAD settings that predate their move into the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -307,6 +310,7 @@ public static class PlaudState
     private const int LegacySchemaVersion7 = 7;
     private const int LegacySchemaVersion8 = 8;
     private const int LegacySchemaVersion9 = 9;
+    private const int LegacySchemaVersion10 = 10;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -329,7 +333,8 @@ public static class PlaudState
                 || (schema.GetInt32() is not
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
-                        or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9)))
+                        or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
+                        or LegacySchemaVersion10)))
             {
                 return null;
             }
@@ -398,7 +403,8 @@ public static class PlaudState
                 GetBool(root, "audio_enhance"),
                 source,
                 GetString(root, "input_dir"),
-                inputHandling)
+                inputHandling,
+                GetString(root, "models_dir"))
             {
                 Files = files,
                 Profiles = profiles,
@@ -662,6 +668,7 @@ public static class PlaudState
                 InputFileHandling.Move => "move",
                 _ => "keep",
             },
+            ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,

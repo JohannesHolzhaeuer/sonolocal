@@ -746,14 +746,16 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SummarizeAsync_MissingModelDownloadsItWithAMilestone()
+    public async Task SummarizeAsync_MissingModelUsesTheCustomDirectoryAndReportsDetails()
     {
         // the default ensureModel (no injection) downloads the missing model through
-        // the injected downloadFile and reports the download as a milestone line
+        // the injected downloadFile and reports milestones and byte-level progress
         _spareBase = new TempDir();
         var recordings = Path.Combine(_spareBase.Path, "recordings");
+        var models = Path.Combine(_spareBase.Path, "custom-models");
         var download = new FakeDownload();
         var milestones = new List<string>();
+        var details = new List<ModelDownloadProgress>();
         var service = new RecordingService(
             _spareBase.Path,
             recordings,
@@ -765,17 +767,26 @@ public class RecordingServiceTests : IDisposable
                 Runner = new FakeModels().Run,
                 FindTool = spec => "C:\\tools\\llama.exe",
                 DownloadFile = download.Run,
-            });
+            },
+            modelDownloadProgress: details.Add)
+        {
+            ModelsDir = models,
+        };
         WriteRecordingFile(Plaud.TranscriptPath(recordings, "1730000000"), "TRANSCRIPT");
         var llama = Models.LlamaModels[0];
         download.Hash = llama.Sha256!;
+        download.ProgressReports.Add((4, 8));
 
         var summary = await service.SummarizeAsync("1730000000", llama);
 
         Assert.Equal(Plaud.SummaryPath(recordings, "1730000000"), summary);
-        Assert.True(File.Exists(Path.Combine(_spareBase.Path, "models", "llama", llama.File)));
+        Assert.True(File.Exists(Path.Combine(models, "llama", llama.File)));
         Assert.Equal(llama.DownloadUrl, download.Urls.Single());
         Assert.Contains($"downloading model {llama.Name} ({llama.File}) ...", milestones);
+        var detail = Assert.Single(details);
+        Assert.Same(llama, detail.Model);
+        Assert.Equal(4, detail.BytesDownloaded);
+        Assert.Equal(8, detail.TotalBytes);
     }
 
     [Fact]

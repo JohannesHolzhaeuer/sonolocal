@@ -67,7 +67,9 @@ public sealed partial class EnvironmentPage : SettingsPage
                 .ToList();
         });
         var plaudeOk = _service.PlaudeAvailable();
-        var recordingsDir = PlaudState.LoadRecordingsDir(baseDir);
+        var settings = PlaudState.Load(baseDir);
+        var recordingsDir = settings?.RecordingsDir;
+        var modelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(baseDir);
         var pyannote = await Task.Run(() => new PyannoteToolchain(baseDir).Check());
 
         SystemText.Text = $"{_system.Describe()}   (compute backend: whisper {_whisperBackend} / llama {_llamaBackend})";
@@ -85,6 +87,7 @@ public sealed partial class EnvironmentPage : SettingsPage
         StatusPanel.Children.Add(StatusLine(
             recordingsDir is not null, "recordings directory",
             recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
+        StatusPanel.Children.Add(StatusLine(true, "model directory", modelsDir));
         StatusPanel.Children.Add(StatusLine(pyannote.Ok, "speaker attribution (optional)",
             pyannote.Ok ? $"pyannote {pyannote.Version} installed" : "not set up"));
 

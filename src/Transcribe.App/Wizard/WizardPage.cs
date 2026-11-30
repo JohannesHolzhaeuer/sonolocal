@@ -25,6 +25,9 @@ public sealed class SetupContext
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;
 
+    /// <summary>Root directory for the downloaded models.</summary>
+    public string ModelsDir { get; set; } = ModelStore.ModelsRoot(AppPaths.BaseDir);
+
     /// <summary>Whisper model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
     public string? WhisperModel { get; set; }
 
