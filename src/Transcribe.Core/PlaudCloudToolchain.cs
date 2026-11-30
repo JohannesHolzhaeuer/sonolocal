@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -243,11 +244,11 @@ public sealed class PlaudCloudToolchain
             ["tool"] = Tools.PlaudCloud.Name,
             ["version"] = CliVersion,
             ["source"] = $"npm:{PlaudCloud.NpmPackage}@{CliVersion} + nodejs:{NodeVersion}",
-            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(
             Path.Combine(ToolDir, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(manifest, Provisioner.IndentedJsonOptions) + "\n");
         _milestone("plaud cloud CLI ready.");
     }
 

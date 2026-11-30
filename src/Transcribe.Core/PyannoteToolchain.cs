@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -289,11 +290,11 @@ public sealed class PyannoteToolchain
             ["source"] =
                 $"python:{PythonVersion} + pypi:pyannote.audio=={PyannoteVersion},torchcodec=={TorchcodecVersion},soundfile=={SoundfileVersion}"
                 + $" + pytorch-cpu:torch=={TorchVersion},torchaudio=={TorchaudioVersion}",
-            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(
             Path.Combine(ToolDir, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(manifest, Provisioner.IndentedJsonOptions) + "\n");
         _milestone("pyannote ready.");
     }
 

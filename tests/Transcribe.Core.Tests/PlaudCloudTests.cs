@@ -4,6 +4,11 @@ namespace Transcribe.Core.Tests;
 
 public class PlaudCloudTests
 {
+    private static readonly string[] ExpectedLoginCommand = ["node", "cli", "login"];
+    private static readonly string[] ExpectedFilesCommand = ["node", "cli", "files", "-p", "1", "-s", "100"];
+    private static readonly string[] ExpectedSmallFilesCommand = ["node", "cli", "files", "-p", "1", "-s", "50"];
+    private static readonly string[] ExpectedAudioCommand = ["node", "cli", "audio", "7f3a"];
+
     // The table is fixed-width (see PlaudCloud.ParseFiles); built with string.Join
     // (never a raw string literal) so it does not inherit the source file's
     // line endings.
@@ -44,16 +49,10 @@ public class PlaudCloudTests
     [Fact]
     public void CommandBuilders_MatchTheCliContract()
     {
-        Assert.Equal(new[] { "node", "cli", "login" }, PlaudCloud.LoginCommand("node", "cli"));
-        Assert.Equal(
-            new[] { "node", "cli", "files", "-p", "1", "-s", "100" },
-            PlaudCloud.FilesCommand("node", "cli"));
-        Assert.Equal(
-            new[] { "node", "cli", "files", "-p", "1", "-s", "50" },
-            PlaudCloud.FilesCommand("node", "cli", pageSize: 50));
-        Assert.Equal(
-            new[] { "node", "cli", "audio", "7f3a" },
-            PlaudCloud.AudioUrlCommand("node", "cli", "7f3a"));
+        Assert.Equal(ExpectedLoginCommand, PlaudCloud.LoginCommand("node", "cli"));
+        Assert.Equal(ExpectedFilesCommand, PlaudCloud.FilesCommand("node", "cli"));
+        Assert.Equal(ExpectedSmallFilesCommand, PlaudCloud.FilesCommand("node", "cli", pageSize: 50));
+        Assert.Equal(ExpectedAudioCommand, PlaudCloud.AudioUrlCommand("node", "cli", "7f3a"));
     }
 
     // -- files table ---------------------------------------------------------------
@@ -228,11 +227,11 @@ public class PlaudCloudTests
 
     private sealed class FakeCommand
     {
-        public List<(string[] Command, int TimeoutMs, IDictionary<string, string> Environment)> Calls { get; } = [];
+        public List<(string[] Command, int TimeoutMs, IDictionary<string, string>? Environment)> Calls { get; } = [];
         public int Exit { get; set; }
         public string Stdout { get; set; } = "";
 
-        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string> environment, CancellationToken cancellationToken)
+        public (int, string, string) Run(string[] command, int timeoutMs, IDictionary<string, string>? environment, CancellationToken cancellationToken)
         {
             Calls.Add((command, timeoutMs, environment));
             return (Exit, Stdout, "");

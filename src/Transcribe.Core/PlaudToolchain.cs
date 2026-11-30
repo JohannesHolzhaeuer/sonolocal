@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -371,11 +372,11 @@ public sealed class PlaudToolchain
             ["tool"] = Tools.Plaud.Name,
             ["version"] = Branch,
             ["source"] = $"build:{Branch} --no-default-features",
-            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(
             Path.Combine(ToolDir, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(manifest, Provisioner.IndentedJsonOptions) + "\n");
         _milestone("plaude installed.");
     }
 

@@ -509,7 +509,7 @@ public sealed class BuildToolchain
         return tag["vulkan-sdk-".Length..];
     }
 
-    private void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
+    private static void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
     {
         if (result.ReturnCode != 0)
         {

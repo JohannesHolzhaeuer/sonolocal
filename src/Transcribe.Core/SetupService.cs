@@ -18,14 +18,15 @@ public sealed class SetupService
     }
 
     /// <summary>Detects the host system (OS, CPU, RAM, GPUs, Vulkan).</summary>
-    public SystemInfo DetectSystem(SystemDetector.Runner? runner = null) => SystemDetector.Detect(runner);
+    public static SystemInfo DetectSystem(SystemDetector.Runner? runner = null) => SystemDetector.Detect(runner);
 
     /// <summary>Picks the machine-wide backend for this system (override wins).</summary>
-    public string PickBackend(SystemInfo system, string? override_ = null) => Backends.Pick(system, override_);
+    public static string PickBackend(SystemInfo system, string? backendOverride = null) =>
+        Backends.Pick(system, backendOverride);
 
     /// <summary>Picks the backend for one tool (whisper or llama; override wins).</summary>
-    public string PickToolBackend(SystemInfo system, string tool, string? override_ = null) =>
-        Backends.PickForTool(system, tool, override_);
+    public static string PickToolBackend(SystemInfo system, string tool, string? backendOverride = null) =>
+        Backends.PickForTool(system, tool, backendOverride);
 
     /// <summary>
     /// True when the environment is fully configured: the state file is
@@ -106,6 +107,6 @@ public sealed class SetupService
         new Provisioner(BaseDir).RecordEnvironment(backend, statuses, backendsByTool);
 
     /// <summary>Recommends whisper + llama models for this machine (and the recording's language).</summary>
-    public Recommendation RecommendModels(SystemInfo system, string backend, string language = "auto") =>
+    public static Recommendation RecommendModels(SystemInfo system, string backend, string language = "auto") =>
         Models.Recommend(system, backend, language);
 }

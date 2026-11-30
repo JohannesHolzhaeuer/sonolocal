@@ -4,18 +4,25 @@ namespace Transcribe.Core.Tests;
 
 public class FfmpegTests
 {
+    private static readonly string[] ExpectedConvertCommand =
+    [
+        "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+        "-i", "in.mp3", "-vn", "-c:a", "flac", "out.flac",
+    ];
+    private static readonly string[] ExpectedEnhanceCommand =
+    [
+        "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+        "-i", "in.wav", "-vn",
+        "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
+        "-c:a", "flac", "out.flac",
+    ];
+    private static readonly string[] ExpectedConvertLog = ["", "Stream mapping:", "size= 11KiB time=00:00:01.00 speed=34.9x"];
+    private static readonly string[] ExpectedEnhanceLog = ["size= 11KiB time=00:00:01.00 speed=34.9x"];
+
     [Fact]
     public void BuildConvertCommand_MatchesTheContract()
     {
-        Assert.Equal(
-            new[]
-            {
-                "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
-                "-i", "in.mp3",
-                "-vn", "-c:a", "flac",
-                "out.flac",
-            },
-            Ffmpeg.BuildConvertCommand("ffmpeg", "in.mp3", "out.flac"));
+        Assert.Equal(ExpectedConvertCommand, Ffmpeg.BuildConvertCommand("ffmpeg", "in.mp3", "out.flac"));
     }
 
     [Fact]
@@ -31,7 +38,7 @@ public class FfmpegTests
             commands.Add(c);
             File.WriteAllText(c[^1], "flac");
             return (0, "");
-        }, milestones.Add);
+        }, milestones.Add, cancellationToken: CancellationToken.None);
 
         Assert.Equal(dest, result);
         Assert.Equal(Ffmpeg.BuildConvertCommand("ffmpeg", source, dest), commands[0]);
@@ -54,16 +61,16 @@ public class FfmpegTests
             streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 command = cmd;
-                onStdoutLine("");
-                onStderrLine("Stream mapping:");
-                onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");
+                onStdoutLine!("");
+                onStderrLine!("Stream mapping:");
+                onStderrLine!("size= 11KiB time=00:00:01.00 speed=34.9x");
                 File.WriteAllText(cmd[^1], "flac");
                 return (0, "", "Stream mapping:\nsize= 11KiB time=00:00:01.00 speed=34.9x");
-            });
+            }, cancellationToken: CancellationToken.None);
 
         Assert.Equal(dest, result);
         Assert.Equal(Ffmpeg.BuildConvertCommand("ffmpeg", source, dest), command);
-        Assert.Equal(new[] { "", "Stream mapping:", "size= 11KiB time=00:00:01.00 speed=34.9x" }, logLines);
+        Assert.Equal(ExpectedConvertLog, logLines);
     }
 
     [Fact]
@@ -76,7 +83,7 @@ public class FfmpegTests
                 "ffmpeg", source, dir.CreateFile("out.flac"),
                 (_, _, _) => (0, ""), _ => { },
                 onLogLine: _ => { },
-                streaming: (_, _, _, _, _) => (1, "bad input", "")));
+                streaming: (_, _, _, _, _) => (1, "bad input", ""), cancellationToken: CancellationToken.None));
         Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
         Assert.Contains("bad input", exc.Message);
     }
@@ -89,7 +96,7 @@ public class FfmpegTests
             Ffmpeg.Convert(
                 "definitely-not-a-real-binary", dir.CreateFile("in.mp3"), dir.CreateFile("out.flac"),
                 (_, _, _) => (0, ""), _ => { },
-                onLogLine: _ => { }));
+                onLogLine: _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
     }
 
@@ -104,7 +111,7 @@ public class FfmpegTests
         {
             timeout = t;
             return (0, "");
-        }, _ => { }, timeoutMs: 1234);
+        }, _ => { }, timeoutMs: 1234, cancellationToken: CancellationToken.None);
         Assert.Equal(1234, timeout);
     }
 
@@ -117,7 +124,7 @@ public class FfmpegTests
         var source = dir.CreateFile("in.mp3", "mp3");
         var dest = Path.Combine(dir.Path, "out.flac");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (exit, output), _ => { }));
+            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (exit, output), _ => { }, cancellationToken: CancellationToken.None));
         Assert.Equal(expected, exc.Message);
     }
 
@@ -128,7 +135,7 @@ public class FfmpegTests
         var source = dir.CreateFile("in.mp3", "mp3");
         var dest = Path.Combine(dir.Path, "out.flac");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }));
+            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("produced no audio file", exc.Message);
     }
 
@@ -139,7 +146,7 @@ public class FfmpegTests
         var source = dir.CreateFile("in.mp3", "mp3");
         var dest = dir.CreateFile("out.flac");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }));
+            Ffmpeg.Convert("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("produced no audio file", exc.Message);
     }
 
@@ -148,14 +155,7 @@ public class FfmpegTests
     [Fact]
     public void BuildEnhanceCommand_DefaultSettingsAreHighPassPlusLoudnorm()
     {
-        Assert.Equal(
-            new[]
-            {
-                "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
-                "-i", "in.wav", "-vn",
-                "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
-                "-c:a", "flac", "out.flac",
-            },
+        Assert.Equal(ExpectedEnhanceCommand,
             Ffmpeg.BuildEnhanceCommand("ffmpeg", "in.wav", "out.flac", new AudioEnhanceSettings()));
     }
 
@@ -225,7 +225,7 @@ public class FfmpegTests
             commands.Add(c);
             File.WriteAllText(c[^1], "flac");
             return (0, "");
-        }, milestones.Add, settings);
+        }, milestones.Add, settings, cancellationToken: CancellationToken.None);
 
         Assert.Equal(dest, result);
         Assert.Equal(Ffmpeg.BuildEnhanceCommand("ffmpeg", source, dest, settings), commands[0]);
@@ -248,14 +248,14 @@ public class FfmpegTests
             streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 command = cmd;
-                onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");
+                onStderrLine!("size= 11KiB time=00:00:01.00 speed=34.9x");
                 File.WriteAllText(cmd[^1], "flac");
                 return (0, "", "size= 11KiB time=00:00:01.00 speed=34.9x");
-            });
+            }, cancellationToken: CancellationToken.None);
 
         Assert.Equal(dest, result);
         Assert.Equal(Ffmpeg.BuildEnhanceCommand("ffmpeg", source, dest, new AudioEnhanceSettings()), command);
-        Assert.Equal(new[] { "size= 11KiB time=00:00:01.00 speed=34.9x" }, logLines);
+        Assert.Equal(ExpectedEnhanceLog, logLines);
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public class FfmpegTests
             Ffmpeg.Enhance(
                 "definitely-not-a-real-binary", dir.CreateFile("in.wav"), dir.CreateFile("out.flac"),
                 (_, _, _) => (0, ""), _ => { }, new AudioEnhanceSettings(),
-                onLogLine: _ => { }));
+                onLogLine: _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
     }
 
@@ -277,7 +277,7 @@ public class FfmpegTests
         var source = dir.CreateFile("in.wav", "wav");
         var dest = Path.Combine(dir.Path, "out.flac");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (3, "boom"), _ => { }, new AudioEnhanceSettings()));
+            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (3, "boom"), _ => { }, new AudioEnhanceSettings(), cancellationToken: CancellationToken.None));
         Assert.Contains("ffmpeg failed (exit code 3)", exc.Message);
         Assert.Contains("boom", exc.Message);
     }
@@ -289,7 +289,7 @@ public class FfmpegTests
         var source = dir.CreateFile("in.wav", "wav");
         var dest = Path.Combine(dir.Path, "out.flac");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }, new AudioEnhanceSettings()));
+            Ffmpeg.Enhance("ffmpeg", source, dest, (_, _, _) => (0, ""), _ => { }, new AudioEnhanceSettings(), cancellationToken: CancellationToken.None));
         Assert.Contains("produced no audio file", exc.Message);
     }
 
@@ -304,7 +304,7 @@ public class FfmpegTests
             timeout = t;
             File.WriteAllText(c[^1], "flac");
             return (0, "");
-        }, _ => { }, new AudioEnhanceSettings(), timeoutMs: 4321);
+        }, _ => { }, new AudioEnhanceSettings(), timeoutMs: 4321, cancellationToken: CancellationToken.None);
         Assert.Equal(4321, timeout);
     }
 }

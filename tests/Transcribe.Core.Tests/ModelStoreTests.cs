@@ -37,7 +37,7 @@ public class ModelStoreTests
             },
             modelsDir: modelsDir);
 
-        var path = await store.EnsureAsync(Whisper);
+        var path = await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(modelsDir, store.ModelsDir);
         Assert.Equal(Path.Combine(modelsDir, "whisper", "ggml-base.bin"), path);
@@ -55,7 +55,7 @@ public class ModelStoreTests
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, "model");
 
-        Assert.Equal(path, await store.EnsureAsync(Whisper));
+        Assert.Equal(path, await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class ModelStoreTests
                 return Task.FromResult("sha");
             },
             milestone: milestones.Add);
-        var path = await store.EnsureAsync(Whisper);
+        var path = await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(store.ModelPath(Whisper), path);
         Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
@@ -98,7 +98,7 @@ public class ModelStoreTests
                 return Task.FromResult("sha");
             },
             milestone: milestones.Add);
-        var path = await store.EnsureAsync(Whisper);
+        var path = await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(path));
         Assert.False(File.Exists(part));
         Assert.Contains("resuming model download base at 1 B", milestones);
@@ -116,7 +116,7 @@ public class ModelStoreTests
                 File.WriteAllBytes(dest, [9]);
                 throw new HttpRequestException("offline");
             });
-        var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(Whisper));
+        var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("could not download model base (ggml-base.bin): offline", exc.Message);
         Assert.True(File.Exists(part));
         Assert.False(File.Exists(part[..^5]));
@@ -140,7 +140,7 @@ public class ModelStoreTests
                 return Task.FromResult("sha");
             },
             progress: reported.Add);
-        await store.EnsureAsync(Whisper);
+        await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal([0d, 1d, 50d, 100d], reported);
     }
@@ -160,7 +160,7 @@ public class ModelStoreTests
                 return Task.FromResult("sha");
             },
             progress: reported.Add);
-        await store.EnsureAsync(Whisper);
+        await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
 
                 Assert.Equal([(double?)null], reported);
             }
@@ -183,7 +183,7 @@ public class ModelStoreTests
                     },
                     downloadProgress: reported.Add);
 
-                await store.EnsureAsync(Whisper);
+                await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
 
                 var update = Assert.Single(reported);
                 Assert.Same(Whisper, update.Model);
@@ -196,7 +196,7 @@ public class ModelStoreTests
             {
                 using var dir = new TempDir();
                 var model = new ModelInfo(
-                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, null, "abc123");
+                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, "", "abc123");
                 var store = new ModelStore(
                     dir.Path,
                     downloadFile: (_, dest, _, _) =>
@@ -205,7 +205,7 @@ public class ModelStoreTests
                         return Task.FromResult("deadbeef");
                     });
                 var part = store.ModelPath(model) + ".part";
-                var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(model));
+                var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(model, cancellationToken: TestContext.Current.CancellationToken));
                 Assert.Contains("checksum mismatch for ggml-base.bin: expected abc123, got deadbeef", exc.Message);
                 Assert.False(File.Exists(part));
                 Assert.False(File.Exists(store.ModelPath(model)));
@@ -216,7 +216,7 @@ public class ModelStoreTests
             {
                 using var dir = new TempDir();
                 var model = new ModelInfo(
-                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, null, "abc123");
+                    "whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.2f, 0.03f, "", "abc123");
                 var store = new ModelStore(
                     dir.Path,
                     downloadFile: (_, dest, _, _) =>
@@ -224,7 +224,7 @@ public class ModelStoreTests
                         File.WriteAllBytes(dest, [1, 2, 3]);
                         return Task.FromResult("abc123");
                     });
-                var path = await store.EnsureAsync(model);
+                var path = await store.EnsureAsync(model, cancellationToken: TestContext.Current.CancellationToken);
                 Assert.Equal(store.ModelPath(model), path);
                 Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
                 Assert.False(File.Exists(path + ".part"));

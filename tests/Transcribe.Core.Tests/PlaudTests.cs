@@ -4,6 +4,10 @@ namespace Transcribe.Core.Tests;
 
 public class PlaudTests
 {
+    private static readonly string[] ExpectedListCommand = ["plaude", "--backend", "ble", "files", "list", "--output", "json"];
+    private static readonly string[] ExpectedUsbListCommand = ["plaude", "--backend", "usb", "--mount", "E:\\", "files", "list", "--output", "json"];
+    private static readonly string[] ExpectedBackends = ["ble", "usb"];
+
     private const string ValidPayload = """
         [
           {"id": "rec-1", "kind": "asr", "started_at_unix_seconds": 1730000000, "wav_size": 0, "asr_size": 1600},
@@ -167,25 +171,25 @@ public class PlaudTests
     [Fact]
     public void ListRecordings_BuildsCommandAndParses()
     {
-        (string[] Command, int Timeout)?[] seen = [(null, 0)];
-        var recordings = Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, ValidPayload, "")));
+        (string[] Command, int Timeout)?[] seen = [null];
+        var recordings = Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, ValidPayload, "")), cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(2, recordings.Count);
-        Assert.Equal(new[] { "plaude", "--backend", "ble", "files", "list", "--output", "json" }, seen[0].Value.Command);
-        Assert.Equal(Plaud.ListTimeoutMs, seen[0].Value.Timeout);
+        Assert.Equal(ExpectedListCommand, seen[0]!.Value.Command);
+        Assert.Equal(Plaud.ListTimeoutMs, seen[0]!.Value.Timeout);
     }
 
     [Fact]
     public void ListRecordings_UsbWithMount()
     {
-        (string[] Command, int Timeout)?[] seen = [(null, 0)];
-        Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, "[]", "")), backend: "usb", mount: "E:\\");
-        Assert.Equal(new[] { "plaude", "--backend", "usb", "--mount", "E:\\", "files", "list", "--output", "json" }, seen[0].Value.Command);
+        (string[] Command, int Timeout)?[] seen = [null];
+        Plaud.ListRecordings("plaude", Capturing(seen, (Plaud.ExitOk, "[]", "")), backend: "usb", mount: "E:\\", cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(ExpectedUsbListCommand, seen[0]!.Value.Command);
     }
 
     [Fact]
     public void ListRecordings_UnknownBackendThrows()
     {
-        var exc = Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", Ok("[]"), backend: "wifi"));
+        var exc = Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", Ok("[]"), backend: "wifi", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("unknown plaude backend", exc.Message);
     }
 
@@ -193,13 +197,13 @@ public class PlaudTests
     public void ListRecordings_NonZeroExitThrowsMappedError()
     {
         ProcessRunner.CommandRunner runner = (_, _, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
-        Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", runner));
+        Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", runner, cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public void ListRecordings_EmptyList()
     {
-        Assert.Empty(Plaud.ListRecordings("plaude", Ok("[]")));
+        Assert.Empty(Plaud.ListRecordings("plaude", Ok("[]"), cancellationToken: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -207,7 +211,7 @@ public class PlaudTests
     {
         using var dir = new TempDir();
         var dest = Plaud.RecordingDir(dir.Path, "1730000000");
-        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        (string[] Command, int Timeout)?[] seen = [null];
         var runner = (ProcessRunner.CommandRunner)((cmd, timeoutMs, _, _) =>
         {
             seen[0] = (cmd, timeoutMs);
@@ -215,17 +219,17 @@ public class PlaudTests
             File.WriteAllText(Path.Combine(dest, "1730000000.wav"), "wav");
             return (Plaud.ExitOk, "", "");
         });
-        var wav = Plaud.PullOne("plaude", runner, "1730000000", dest);
+        var wav = Plaud.PullOne("plaude", runner, "1730000000", dest, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(Path.Combine(dest, "1730000000.wav"), wav);
         Assert.Equal(
             new[]
             {
                 "plaude", "--backend", "ble",
-                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(),
+                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "files", "pull-one", "1730000000", "-o", dest, "--resume",
             },
-            seen[0].Value.Command);
-        Assert.Equal(Plaud.PullTimeoutMs, seen[0].Value.Timeout);
+            seen[0]!.Value.Command);
+        Assert.Equal(Plaud.PullTimeoutMs, seen[0]!.Value.Timeout);
     }
 
     [Fact]
@@ -233,7 +237,7 @@ public class PlaudTests
     {
         using var dir = new TempDir();
         var dest = Plaud.RecordingDir(dir.Path, "1730000001");
-        (string[] Command, int Timeout)?[] seen = [(null, 0)];
+        (string[] Command, int Timeout)?[] seen = [null];
         var runner = (ProcessRunner.CommandRunner)((cmd, _, _, _) =>
         {
             seen[0] = (cmd, 0);
@@ -241,15 +245,15 @@ public class PlaudTests
             File.WriteAllText(Path.Combine(dest, "1730000001.wav"), "wav");
             return (Plaud.ExitOk, "", "");
         });
-        Plaud.PullOne("plaude", runner, "1730000001", dest, backend: "usb", mount: "E:\\");
+        Plaud.PullOne("plaude", runner, "1730000001", dest, backend: "usb", mount: "E:\\", cancellationToken: TestContext.Current.CancellationToken);
         Assert.Equal(
             new[]
             {
                 "plaude", "--backend", "usb", "--mount", "E:\\",
-                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(),
+                "--timeout", (Plaud.PullTimeoutMs / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "files", "pull-one", "1730000001", "-o", dest, "--resume",
             },
-            seen[0].Value.Command);
+            seen[0]!.Value.Command);
     }
 
     [Fact]
@@ -257,7 +261,7 @@ public class PlaudTests
     {
         using var dir = new TempDir();
         var exc = Assert.Throws<PlaudException>(
-            () => Plaud.PullOne("plaude", Ok(""), "1", dir.Path, backend: "wifi"));
+            () => Plaud.PullOne("plaude", Ok(""), "1", dir.Path, backend: "wifi", cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("unknown plaude backend", exc.Message);
     }
 
@@ -266,7 +270,7 @@ public class PlaudTests
     {
         using var dir = new TempDir();
         ProcessRunner.CommandRunner runner = (_, _, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
-        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", runner, "1", dir.Path));
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", runner, "1", dir.Path, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("unreachable", exc.Message);
     }
 
@@ -274,7 +278,7 @@ public class PlaudTests
     public void PullOne_NoFileAppearedThrows()
     {
         using var dir = new TempDir();
-        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1", dir.Path));
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1", dir.Path, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("no file for 1 appeared", exc.Message);
     }
 
@@ -285,7 +289,7 @@ public class PlaudTests
         var dest = Plaud.RecordingDir(dir.Path, "1730000002");
         Directory.CreateDirectory(dest);
         File.WriteAllText(Plaud.AsrPath(dir.Path, "1730000002"), "asr");
-        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1730000002", dest));
+        var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", Ok(""), "1730000002", dest, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Contains("no playable WAV was produced", exc.Message);
         Assert.NotEmpty(exc.Hint);
     }
@@ -459,7 +463,7 @@ public class PlaudTests
         Assert.Equal(69, Plaud.ExitDeviceUnreachable);
         Assert.Equal(77, Plaud.ExitAuthRequired);
         Assert.Equal(78, Plaud.ExitTokenRejected);
-        Assert.Equal(new[] { "ble", "usb" }, Plaud.Backends);
+        Assert.Equal(ExpectedBackends, Plaud.Backends);
     }
 
     // -- multi-source audio files ------------------------------------------------------

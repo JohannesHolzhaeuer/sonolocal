@@ -627,8 +627,8 @@ public sealed class RecordingService
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        SystemInfo? system = null, string backend = "cpu", CancellationToken cancellationToken = default,
-        Func<string, CancellationToken, Task>? nameSpeakers = null)
+        SystemInfo? system = null, string backend = "cpu",
+        Func<string, CancellationToken, Task>? nameSpeakers = null, CancellationToken cancellationToken = default)
     {
         if (items.Count == 0)
         {
@@ -746,7 +746,7 @@ public sealed class RecordingService
         return await ProcessItemsAsync(
             [.. pending.Select(r => new WorkItem(r.Id, backend, mount, Language: language, Vad: vad))],
             whisper, llama, initialPrompt, attributeSpeakers, hfToken,
-            system, computeBackend, cancellationToken).ConfigureAwait(false);
+            system, computeBackend, cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------

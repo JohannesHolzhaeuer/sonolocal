@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -144,11 +145,11 @@ public sealed class FfmpegToolchain
             ["version"] = Release,
             ["source"] = $"release:{Asset}",
             ["sha256"] = sha256,
-            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(
             Path.Combine(ToolDir, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(manifest, Provisioner.IndentedJsonOptions) + "\n");
         _milestone("ffmpeg installed.");
     }
 }

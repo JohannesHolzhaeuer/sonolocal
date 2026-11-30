@@ -4,44 +4,31 @@ namespace Transcribe.Core.Tests;
 
 public class TranscriptCorrectorTests
 {
+    private static readonly string[] ExpectedCommand =
+    [
+        "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
+        "--no-display-prompt", "--no-warmup",
+        "-c", "32768", "-n", "16384",
+        "-ctk", "q8_0", "-ctv", "q8_0",
+        "--temp", "0.1", "-t", "8",
+    ];
+    private static readonly string[] ExpectedLogLines = ["generated text line", "llama banner line"];
+    private static readonly string[] RealisticLines =
+    [
+        "", "", "Loading model...", "", "██ ██", "build      : b12681-d141011c2", "model      : m.gguf", "",
+        "> /no_think", "Correct the spelling of the transcript below.", "<<TRANSCRIPT", "helo wrld", "CORRECTION>>>",
+        "hello world", "", "[ Prompt: 297.0 t/s | Generation: 34.2 t/s ]",
+    ];
+
     // Joined (not a multi-line raw string): a raw string would inherit the
     // file's line endings, which differ between local checkouts and CI.
-    private static readonly string RealisticStdout = string.Join(
-        "\n",
-        new[]
-        {
-            "",
-            "",
-            "Loading model...",
-            "",
-            "██ ██",
-            "build      : b12681-d141011c2",
-            "model      : m.gguf",
-            "",
-            "> /no_think",
-            "Correct the spelling of the transcript below.",
-            "<<TRANSCRIPT",
-            "helo wrld",
-            "CORRECTION>>>",
-            "hello world",
-            "",
-            "[ Prompt: 297.0 t/s | Generation: 34.2 t/s ]",
-        });
+    private static readonly string RealisticStdout = string.Join("\n", RealisticLines);
 
     [Fact]
     public void BuildCommand_UsesSingleTurnNonInteractiveFlags()
     {
         var command = TranscriptCorrector.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8, 32768);
-        Assert.Equal(
-            new[]
-            {
-                "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
-                "--no-display-prompt", "--no-warmup",
-                "-c", "32768", "-n", "16384",
-                "-ctk", "q8_0", "-ctv", "q8_0",
-                "--temp", "0.1", "-t", "8",
-            },
-            command);
+        Assert.Equal(ExpectedCommand, command);
     }
 
     [Fact]
@@ -126,7 +113,7 @@ public class TranscriptCorrectorTests
         var milestones = new List<string>();
 
         var path = TranscriptCorrector.Correct(
-            "llama", "m.gguf", transcriptPath, null, outPath, runner, milestones.Add, 4, promptDir: promptDir);
+            "llama", "m.gguf", transcriptPath, null, outPath, runner, milestones.Add, 4, promptDir: promptDir, cancellationToken: CancellationToken.None);
 
         Assert.Equal(outPath, path);
         Assert.Equal("hello world\n", File.ReadAllText(outPath));
@@ -150,7 +137,7 @@ public class TranscriptCorrectorTests
 
         TranscriptCorrector.Correct(
             "llama", "m.gguf", dir.CreateFile("t.txt", "x"), "Osteochondrom",
-            Path.Combine(dir.Path, "o.txt"), runner, _ => { }, 4, promptDir: promptDir);
+            Path.Combine(dir.Path, "o.txt"), runner, _ => { }, 4, promptDir: promptDir, cancellationToken: CancellationToken.None);
 
         Assert.Contains("exactly this spelling: Osteochondrom", seenPrompt);
     }
@@ -166,21 +153,21 @@ public class TranscriptCorrectorTests
         var streaming = (ProcessRunner.StreamingRunner)((cmd, timeoutMs, onStdoutLine, onStderrLine, _) =>
         {
             command = cmd;
-            onStdoutLine("generated text line");
-            onStderrLine("llama banner line");
+            onStdoutLine!("generated text line");
+            onStderrLine!("llama banner line");
             return (0, RealisticStdout, "llama banner line");
         });
 
         var path = TranscriptCorrector.Correct(
             "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
             (_, _, _) => (0, ""), _ => { }, 4, promptDir: promptDir,
-            onLogLine: logLines.Add, streaming: streaming);
+            onLogLine: logLines.Add, streaming: streaming, cancellationToken: CancellationToken.None);
 
         Assert.Equal(outPath, path);
         Assert.Equal("hello world\n", File.ReadAllText(outPath));
-        Assert.Equal(new[] { "generated text line", "llama banner line" }, logLines);
+        Assert.Equal(ExpectedLogLines, logLines);
         // the context is computed from the prompt (a short one stays at the floor)
-        Assert.Equal(TranscriptCorrector.MinContext.ToString(), command![Array.IndexOf(command, "-c") + 1]);
+        Assert.Equal(TranscriptCorrector.MinContext.ToString(System.Globalization.CultureInfo.InvariantCulture), command![Array.IndexOf(command, "-c") + 1]);
     }
 
     [Fact]
@@ -192,7 +179,7 @@ public class TranscriptCorrectorTests
                 "definitely-not-a-real-binary", "m.gguf", dir.CreateFile("t.txt", "x"), null,
                 Path.Combine(dir.Path, "o.txt"),
                 (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
-                onLogLine: _ => { }));
+                onLogLine: _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("llama failed (exit code 1)", exc.Message);
     }
 
@@ -205,7 +192,7 @@ public class TranscriptCorrectorTests
                 "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
                 (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
                 onLogLine: _ => { },
-                streaming: (_, _, _, _, _) => (3, "model error", "")));
+                streaming: (_, _, _, _, _) => (3, "model error", ""), cancellationToken: CancellationToken.None));
         Assert.Contains("llama failed (exit code 3)", exc.Message);
         Assert.Contains("model error", exc.Message);
     }
@@ -218,7 +205,7 @@ public class TranscriptCorrectorTests
         var exc = Assert.Throws<ProcessingException>(() =>
             TranscriptCorrector.Correct(
                 "llama", "m.gguf", transcriptPath, null, Path.Combine(dir.Path, "o.txt"),
-                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path));
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path, cancellationToken: CancellationToken.None));
         Assert.Contains("the transcript is empty; nothing to correct", exc.Message);
     }
 
@@ -230,7 +217,7 @@ public class TranscriptCorrectorTests
         var exc = Assert.Throws<ProcessingException>(() =>
             TranscriptCorrector.Correct(
                 "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
-                (_, _, _) => (0, "only a banner"), _ => { }, 1, promptDir: dir.Path));
+                (_, _, _) => (0, "only a banner"), _ => { }, 1, promptDir: dir.Path, cancellationToken: CancellationToken.None));
         Assert.Contains("could not locate the model output", exc.Message);
         Assert.False(File.Exists(Path.Combine(dir.Path, "o.txt")));
     }
@@ -243,7 +230,7 @@ public class TranscriptCorrectorTests
         var exc = Assert.Throws<ProcessingException>(() =>
             TranscriptCorrector.Correct(
                 "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
-                (_, _, _) => (0, output), _ => { }, 1, promptDir: dir.Path));
+                (_, _, _) => (0, output), _ => { }, 1, promptDir: dir.Path, cancellationToken: CancellationToken.None));
         Assert.Contains("produced no corrected transcript", exc.Message);
         Assert.False(File.Exists(Path.Combine(dir.Path, "o.txt")));
     }
@@ -255,7 +242,7 @@ public class TranscriptCorrectorTests
         var exc = Assert.Throws<ProcessingException>(() =>
             TranscriptCorrector.Correct(
                 "llama", "m.gguf", dir.CreateFile("t.txt", "x"), null, Path.Combine(dir.Path, "o.txt"),
-                (_, _, _) => (3, "model error"), _ => { }, 1, promptDir: dir.Path));
+                (_, _, _) => (3, "model error"), _ => { }, 1, promptDir: dir.Path, cancellationToken: CancellationToken.None));
         Assert.Contains("llama failed (exit code 3)", exc.Message);
         Assert.Contains("model error", exc.Message);
     }

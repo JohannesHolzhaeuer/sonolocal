@@ -4,13 +4,34 @@ namespace Transcribe.Core.Tests;
 
 public class TranscriberTests
 {
+    private static readonly string[] ExpectedAutoCommand =
+        ["whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8"];
+    private static readonly string[] ExpectedPromptCommand =
+    [
+        "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
+        "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
+    ];
+    private static readonly string[] ExpectedProgressCommand =
+    [
+        "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
+        "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
+    ];
+    private static readonly string[] ExpectedVadCommand =
+    [
+        "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8",
+        "--vad", "--vad-model", "m/vad.bin", "--vad-threshold", "0.75", "--vad-min-speech-duration-ms", "300",
+        "--vad-min-silence-duration-ms", "700", "--vad-speech-pad-ms", "400", "--vad-samples-overlap", "0.35",
+    ];
+    private static readonly int[] ExpectedProgressValues = [40, 90, 100];
+    private static readonly int[] ExpectedSingleProgress = [42];
+    private static readonly string[] ExpectedLogLines = ["read_audio_data: reading audio data ...", "whisper_print_progress_callback: progress =  42%"];
+    private static readonly string[] ExpectedSingleProgressLog = ["whisper_print_progress_callback: progress =  42%"];
+
     [Fact]
     public void BuildCommand_UsesAutoLanguageAndTxtOutput()
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8);
-        Assert.Equal(
-            new[] { "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8" },
-            command);
+        Assert.Equal(ExpectedAutoCommand, command);
     }
 
     [Fact]
@@ -18,13 +39,7 @@ public class TranscriberTests
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
             "This is a doctor appointment. Frequently used terms: osteochondroma.");
-        Assert.Equal(
-            new[]
-            {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
-                "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
-            },
-            command);
+        Assert.Equal(ExpectedPromptCommand, command);
     }
 
     [Theory]
@@ -53,13 +68,7 @@ public class TranscriberTests
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
             "This is a team meeting.", progress: true);
-        Assert.Equal(
-            new[]
-            {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
-                "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
-            },
-            command);
+        Assert.Equal(ExpectedProgressCommand, command);
     }
 
     [Fact]
@@ -74,19 +83,7 @@ public class TranscriberTests
     {
         var command = Transcriber.BuildCommand("whisper-cli", "model.bin", "a.wav", "out/transcript", 8,
             vad: new VadSettings(0.75, 300, 700, 400, 0.35), vadModel: "m/vad.bin");
-        Assert.Equal(
-            new[]
-            {
-                "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
-                "-t", "8",
-                "--vad", "--vad-model", "m/vad.bin",
-                "--vad-threshold", "0.75",
-                "--vad-min-speech-duration-ms", "300",
-                "--vad-min-silence-duration-ms", "700",
-                "--vad-speech-pad-ms", "400",
-                "--vad-samples-overlap", "0.35",
-            },
-            command);
+        Assert.Equal(ExpectedVadCommand, command);
     }
 
     [Fact]
@@ -153,19 +150,19 @@ public class TranscriberTests
             streaming: (cmd, _, _, line, _) =>
             {
                 command = cmd;
-                line("read_audio_data: reading audio data ...");
-                line("whisper_print_progress_callback: progress =  40%");
-                line("whisper_print_progress_callback: progress =  90%");
-                line("whisper_print_progress_callback: progress = 100%");
+                line!("read_audio_data: reading audio data ...");
+                line!("whisper_print_progress_callback: progress =  40%");
+                line!("whisper_print_progress_callback: progress =  90%");
+                line!("whisper_print_progress_callback: progress = 100%");
                 File.WriteAllText(baseName + ".txt", "hello");
                 return (0, "ok", "");
-            });
+            }, cancellationToken: CancellationToken.None);
 
         Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
         Assert.False(plainRunnerCalled);
         Assert.NotNull(command);
         Assert.Equal("--print-progress", command![^1]);
-        Assert.Equal(new[] { 40, 90, 100 }, seen);
+        Assert.Equal(ExpectedProgressValues, seen);
     }
 
     [Fact]
@@ -190,14 +187,14 @@ public class TranscriberTests
             streaming: (cmd, _, _, line, _) =>
             {
                 command = cmd;
-                line("read_audio_data: reading audio data ...");
-                line("whisper_print_progress_callback: progress =  42%");
+                line!("read_audio_data: reading audio data ...");
+                line!("whisper_print_progress_callback: progress =  42%");
                 File.WriteAllText(baseName + ".txt", "hello");
                 return (0, "ok", "");
-            });
+            }, cancellationToken: CancellationToken.None);
 
         Assert.False(plainRunnerCalled);
-        Assert.Equal(new[] { "read_audio_data: reading audio data ...", "whisper_print_progress_callback: progress =  42%" }, logLines);
+        Assert.Equal(ExpectedLogLines, logLines);
         // no progress callback: the verbose lines are logged, no progress flag
         Assert.DoesNotContain("--print-progress", command!);
     }
@@ -219,13 +216,13 @@ public class TranscriberTests
             onLogLine: logLines.Add,
             streaming: (_, _, _, line, _) =>
             {
-                line("whisper_print_progress_callback: progress =  42%");
+                line!("whisper_print_progress_callback: progress =  42%");
                 File.WriteAllText(baseName + ".txt", "hello");
                 return (0, "ok", "");
-            });
+            }, cancellationToken: CancellationToken.None);
 
-        Assert.Equal(new[] { 42 }, seen);
-        Assert.Equal(new[] { "whisper_print_progress_callback: progress =  42%" }, logLines);
+        Assert.Equal(ExpectedSingleProgress, seen);
+        Assert.Equal(ExpectedSingleProgressLog, logLines);
     }
 
     [Fact]
@@ -238,7 +235,7 @@ public class TranscriberTests
                 runner: (_, _, _) => throw new InvalidOperationException(),
                 _ => { }, 4,
                 onProgress: _ => { },
-                streaming: (_, _, _, _, _) => (3, "out of memory", "")));
+                streaming: (_, _, _, _, _) => (3, "out of memory", ""), cancellationToken: CancellationToken.None));
         Assert.Contains("whisper failed (exit code 3)", exc.Message);
         Assert.Contains("out of memory", exc.Message);
     }
@@ -252,7 +249,7 @@ public class TranscriberTests
                 "definitely-not-a-real-binary", "m.bin", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "t"),
                 runner: (_, _, _) => throw new InvalidOperationException(),
                 _ => { }, 4,
-                onProgress: _ => { }));
+                onProgress: _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("whisper failed", exc.Message);
     }
 
@@ -270,7 +267,7 @@ public class TranscriberTests
             return (0, "done");
         });
 
-        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", wav, Path.Combine(dir.Path, "transcript"), runner, milestones.Add, 4);
+        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", wav, Path.Combine(dir.Path, "transcript"), runner, milestones.Add, 4, cancellationToken: CancellationToken.None);
         Assert.Equal(Path.Combine(dir.Path, "transcript.txt"), transcript);
         Assert.Equal("hello", File.ReadAllText(transcript));
         Assert.Contains("transcribing a.wav ...", milestones);
@@ -292,7 +289,7 @@ public class TranscriberTests
             return (0, "done");
         });
 
-        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4, cancellationToken: CancellationToken.None);
         Assert.Equal(
             "start\tend\tspeaker\ttext\n0.000\t2.500\t\tHallo\n2.500\t9.000\t\tWelt\n",
             File.ReadAllText(baseName + ".tsv"));
@@ -309,7 +306,7 @@ public class TranscriberTests
             return (0, "done");
         });
 
-        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4, cancellationToken: CancellationToken.None);
         Assert.False(File.Exists(baseName + ".tsv"));
     }
 
@@ -325,7 +322,7 @@ public class TranscriberTests
             return (0, "done");
         });
 
-        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4);
+        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4, cancellationToken: CancellationToken.None);
         Assert.Equal("hello", File.ReadAllText(transcript));
         Assert.False(File.Exists(baseName + ".tsv"));
     }
@@ -336,7 +333,7 @@ public class TranscriberTests
         using var dir = new TempDir();
         SystemDetector.Runner runner = (_, _, _) => (2, "boom");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), dir.CreateFile("t"), runner, _ => { }, 1));
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), dir.CreateFile("t"), runner, _ => { }, 1, cancellationToken: CancellationToken.None));
         Assert.Contains("whisper failed (exit code 2)", exc.Message);
         Assert.Contains("boom", exc.Message);
         Assert.Empty(exc.Hint);
@@ -348,7 +345,7 @@ public class TranscriberTests
         using var dir = new TempDir();
         SystemDetector.Runner runner = (_, _, _) => (0, "");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "nope"), runner, _ => { }, 1));
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), Path.Combine(dir.Path, "nope"), runner, _ => { }, 1, cancellationToken: CancellationToken.None));
         Assert.Contains("produced no transcript", exc.Message);
     }
 
@@ -360,7 +357,7 @@ public class TranscriberTests
         File.WriteAllText(baseName + ".txt", "");
         SystemDetector.Runner runner = (_, _, _) => (0, "");
         var exc = Assert.Throws<ProcessingException>(() =>
-            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1));
+            Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1, cancellationToken: CancellationToken.None));
         Assert.Contains("produced no transcript", exc.Message);
     }
 
@@ -419,7 +416,7 @@ public class TranscriberTests
             return (0, "done");
         });
 
-        var transcript = Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1);
+        var transcript = Transcriber.Transcribe("w", "m", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 1, cancellationToken: CancellationToken.None);
         Assert.Equal("Anfang.\nLoop.\nEnde.", File.ReadAllText(transcript));
     }
 

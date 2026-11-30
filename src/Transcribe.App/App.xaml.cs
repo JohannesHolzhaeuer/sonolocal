@@ -31,7 +31,7 @@ public partial class App : Application
     // window.
     protected override void OnLaunched(LaunchActivatedEventArgs args) => CreateWindow();
 
-    private void OnActivated(object sender, AppActivationArguments args) => CreateWindow();
+    private void OnActivated(object? sender, AppActivationArguments args) => CreateWindow();
 
     private void CreateWindow()
     {

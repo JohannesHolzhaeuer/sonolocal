@@ -49,7 +49,7 @@ public class SystemInfoTests
     {
         var output = "\n, 1024, 550.0\nNVIDIA T4, notanumber\n";
         var gpus = SystemDetector.ParseNvidiaSmi(output);
-        Assert.Equal(1, gpus.Count);
+        Assert.Single(gpus);
         Assert.Equal("NVIDIA T4", gpus[0].Name);
         Assert.Null(gpus[0].VramBytes); // unparseable MiB
         Assert.Null(gpus[0].DriverVersion);

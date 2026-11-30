@@ -243,7 +243,7 @@ public static class Diarization
 
             // GetString() is never null once ValueKind is String
             var text = entry.TryGetProperty("text", out var textElement) && textElement.ValueKind == System.Text.Json.JsonValueKind.String
-                ? textElement.GetString().TrimStart()
+                ? textElement.GetString()!.TrimStart()
                 : "";
             rows.Add((
                 (from.GetDouble() / 1000.0).ToString("0.000", CultureInfo.InvariantCulture),
@@ -382,7 +382,7 @@ public static class Diarization
                 }
             }
 
-            best ??= current ?? speakers.FirstOrDefault(); // inherit, or the first speaker at all
+            best ??= current ?? (speakers.Count > 0 ? speakers[0] : null); // inherit, or the first speaker at all
             current = best;
             result.Add((best, line.Text));
         }

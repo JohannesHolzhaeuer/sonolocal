@@ -15,7 +15,7 @@ public class ProcessRunnerTests
 
         var sw = Stopwatch.StartNew();
         var (rc, stdout, stderr) = ProcessRunner.Run(
-            ["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 30"], 1000);
+            ["powershell", "-NoProfile", "-Command", "Start-Sleep -Seconds 30"], 1000, cancellationToken: TestContext.Current.CancellationToken);
         sw.Stop();
 
         Assert.Equal(1, rc);

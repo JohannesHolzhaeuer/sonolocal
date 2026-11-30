@@ -19,8 +19,7 @@ public class SetupServiceTests
     [Fact]
     public void DetectSystem_UsesInjectedRunner()
     {
-        var service = new SetupService();
-        var system = service.DetectSystem((_, _, _) => (1, ""));
+        var system = SetupService.DetectSystem((_, _, _) => (1, ""));
         Assert.Equal("windows", system.OsName);
         Assert.False(system.HasGpu);
     }
@@ -33,43 +32,38 @@ public class SetupServiceTests
     [InlineData(false, false, "cuda", "cuda")]
     public void PickBackend(bool gpu, bool vulkan, string? override_, string expected)
     {
-        var service = new SetupService();
-        Assert.Equal(expected, service.PickBackend(Machine(gpu, vulkan), override_));
+        Assert.Equal(expected, SetupService.PickBackend(Machine(gpu, vulkan), override_));
     }
 
     [Fact]
     public void PickToolBackend_WhisperNeverGetsSycl()
     {
-        var service = new SetupService();
         var intel = new SystemInfo("windows", "x86_64", 8, 16L << 30, [], VulkanAvailable: false, IntelGpu: "Intel Arc");
-        Assert.Equal("cpu", service.PickToolBackend(intel, "whisper"));
+        Assert.Equal("cpu", SetupService.PickToolBackend(intel, "whisper"));
     }
 
     [Fact]
     public void PickToolBackend_LlamaGetsSyclOnIntel()
     {
-        var service = new SetupService();
         var intel = new SystemInfo("windows", "x86_64", 8, 16L << 30, [], VulkanAvailable: false, IntelGpu: "Intel Arc");
-        Assert.Equal("sycl", service.PickToolBackend(intel, "llama"));
-        Assert.Equal("vulkan", service.PickToolBackend(intel, "llama", "vulkan"));
-        Assert.Throws<ArgumentException>(() => service.PickToolBackend(intel, "llama", "metal"));
+        Assert.Equal("sycl", SetupService.PickToolBackend(intel, "llama"));
+        Assert.Equal("vulkan", SetupService.PickToolBackend(intel, "llama", "vulkan"));
+        Assert.Throws<ArgumentException>(() => SetupService.PickToolBackend(intel, "llama", "metal"));
     }
 
     [Fact]
     public void PickToolBackend_NvidiaWinsOverIntel()
     {
-        var service = new SetupService();
         var both = new SystemInfo("windows", "x86_64", 8, 16L << 30,
             [new Gpu("NVIDIA T4000", 8L << 30, "551")], VulkanAvailable: false, IntelGpu: "Intel Arc");
-        Assert.Equal("cuda", service.PickToolBackend(both, "whisper"));
-        Assert.Equal("cuda", service.PickToolBackend(both, "llama"));
+        Assert.Equal("cuda", SetupService.PickToolBackend(both, "whisper"));
+        Assert.Equal("cuda", SetupService.PickToolBackend(both, "llama"));
     }
 
     [Fact]
     public void RecommendModels_DelegatesToCatalog()
     {
-        var service = new SetupService();
-        var recommendation = service.RecommendModels(Machine(ramGb: 24), "cpu");
+        var recommendation = SetupService.RecommendModels(Machine(ramGb: 24), "cpu");
         Assert.Equal("large-v3", recommendation.Whisper.Name);
         Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
     }

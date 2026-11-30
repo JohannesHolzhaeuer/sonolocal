@@ -153,7 +153,7 @@ public class PyannoteToolchainTests
         using var baseDir = new TempDir();
         Assert.Null(PyannoteToolchain.FindInstalled(baseDir.Path));
         InstallFake(baseDir);
-        var installed = PyannoteToolchain.FindInstalled(baseDir.Path).Value;
+        var installed = PyannoteToolchain.FindInstalled(baseDir.Path)!.Value;
         Assert.Equal(Path.Combine(baseDir.Path, "tools", "pyannote", "venv", "Scripts", "python.exe"), installed.Python);
         Assert.Equal(Path.Combine(baseDir.Path, "tools", "pyannote", "diarize.py"), installed.Script);
     }

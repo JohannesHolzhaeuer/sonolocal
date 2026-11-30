@@ -5,6 +5,9 @@ namespace Transcribe.Core.Tests;
 
 public class StateTests
 {
+    private static Dictionary<string, object?> WithNullableValues(Dictionary<string, object> state) =>
+        state.ToDictionary(pair => pair.Key, pair => (object?)pair.Value);
+
     [Fact]
     public void Save_Load_RoundTripsBackendAndTools()
     {
@@ -124,7 +127,7 @@ public class StateTests
                 ["whisper"] = ("tools/whisper/bin/whisper-cli.exe", "1"),
                 ["llama"] = ("tools/llama/bin/llama-cli.exe", "2"),
             });
-        Assert.True(EnvironmentState.IsCurrent(state, dir.Path));
+        Assert.True(EnvironmentState.IsCurrent(WithNullableValues(state), dir.Path));
     }
 
     [Fact]
@@ -138,7 +141,7 @@ public class StateTests
                 ["whisper"] = ("tools/whisper/bin/whisper-cli.exe", "1"),
                 ["llama"] = ("tools/llama/bin/llama-cli.exe", "2"), // file absent
             });
-        Assert.False(EnvironmentState.IsCurrent(state, dir.Path));
+        Assert.False(EnvironmentState.IsCurrent(WithNullableValues(state), dir.Path));
     }
 
     [Fact]
@@ -146,7 +149,7 @@ public class StateTests
     {
         using var dir = new TempDir();
         var emptyTools = EnvironmentState.Save(dir.Path, "cpu", new Dictionary<string, (string, string)>());
-        Assert.False(EnvironmentState.IsCurrent(emptyTools, dir.Path));
+        Assert.False(EnvironmentState.IsCurrent(WithNullableValues(emptyTools), dir.Path));
 
         var noToolsKey = new Dictionary<string, object?> { ["backend"] = "cpu" };
         Assert.False(EnvironmentState.IsCurrent(noToolsKey, dir.Path));
