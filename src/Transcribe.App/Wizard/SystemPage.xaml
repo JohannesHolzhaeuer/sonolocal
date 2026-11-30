@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16">
-        <TextBlock Text="Your system" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Setting" VerticalAlignment="Center" />
+            <TextBlock Text="Your system" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Detecting your system ..." />
         <Border x:Name="FactsBox" Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <TextBlock x:Name="FactsText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />

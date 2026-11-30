@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16">
-        <TextBlock Text="Speakers" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="People" VerticalAlignment="Center" />
+            <TextBlock Text="Speakers" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.85">
             Optionally, every transcript line is labeled with the speaker who talked then
             ("Speaker 1: ..."). This runs the pyannote speaker-diarization pipeline
@@ -31,10 +34,14 @@
                 <TextBlock Text="pyannote pipeline (self-provisioned)" FontWeight="SemiBold" />
                 <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="13" />
                 <Button x:Name="SetupButton"
-                        Content="Set up now (Python + pyannote, about 600 MB, a few minutes)"
                         HorizontalAlignment="Left"
                         Visibility="Collapsed"
-                        Click="OnSetup" />
+                        Click="OnSetup">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Download" />
+                        <TextBlock Text="Set up now (Python + pyannote, about 600 MB, a few minutes)" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
                               Visibility="Collapsed">
                     <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />

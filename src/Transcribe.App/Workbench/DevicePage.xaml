@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wb="using:Transcribe.App.Workbench">
     <StackPanel Spacing="16">
-        <TextBlock Text="Plaud Note device" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Microphone" VerticalAlignment="Center" />
+            <TextBlock Text="Plaud Note device" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
         <Grid ColumnSpacing="16">
             <Grid.ColumnDefinitions>
@@ -21,8 +24,18 @@
             </StackPanel>
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="ListButton" Content="List recordings" Click="OnList" />
-            <Button Content="Profiles" Click="OnNewProfile" />
+            <Button x:Name="ListButton" Click="OnList">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Refresh" />
+                    <TextBlock Text="List recordings" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button Click="OnNewProfile">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="People" />
+                    <TextBlock Text="Profiles" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </StackPanel>
         <TextBlock x:Name="ListHint" FontSize="12" Opacity="0.6" TextWrapping="Wrap"
                    Text="Over BLE only recordings that have not been synced by the Plaud app are listed; USB shows everything on the device." />

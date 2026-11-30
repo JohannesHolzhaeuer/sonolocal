@@ -4,6 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
     <StackPanel Spacing="16">
+        <Border Width="56" Height="56" CornerRadius="28"
+                Background="{ThemeResource SubtleFillColorSecondary}">
+            <SymbolIcon Symbol="Accept" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
         <TextBlock Text="You're set up" FontSize="24" FontWeight="SemiBold" />
         <TextBlock x:Name="SummaryText" TextWrapping="Wrap" FontSize="14" LineHeight="20" />
         <TextBlock x:Name="WarningsText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />

@@ -4,34 +4,56 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wb="using:Transcribe.App.Workbench">
     <StackPanel Spacing="16">
-        <TextBlock Text="Source" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Home" VerticalAlignment="Center" />
+            <TextBlock Text="Source" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                    Text="Where do the recordings for this run come from?" />
         <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
                    Text="transcribe is not associated with Plaud and is not endorsed or sponsored by Plaud. Plaud sources are optional; local audio files work without Plaud." />
         <StackPanel Spacing="12">
             <Button x:Name="DeviceButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                    Click="OnPick">
+                    MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
-                    <TextBlock Text="Plaud Note device" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13" VerticalAlignment="Center"
-                               Text="recordings on the device, pulled over Bluetooth or USB" />
+                    <Border Width="44" Height="44" CornerRadius="8"
+                            Background="{ThemeResource SubtleFillColorSecondary}">
+                        <SymbolIcon Symbol="Microphone" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="Plaud Note device" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
+                                   Text="recordings on the device, pulled over Bluetooth or USB" />
+                    </StackPanel>
                 </StackPanel>
             </Button>
             <Button x:Name="CloudButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                    Click="OnPick">
+                    MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
-                    <TextBlock Text="Plaud cloud" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13" VerticalAlignment="Center"
-                               Text="recordings in your Plaud cloud account (official CLI, your own recordings only)" />
+                    <Border Width="44" Height="44" CornerRadius="8"
+                            Background="{ThemeResource SubtleFillColorSecondary}">
+                        <FontIcon Glyph="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="22"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="Plaud cloud" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
+                                   Text="recordings in your Plaud cloud account (official CLI, your own recordings only)" />
+                    </StackPanel>
                 </StackPanel>
             </Button>
             <Button x:Name="LocalButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                    Click="OnPick">
+                    MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
-                    <TextBlock Text="Audio files on this machine" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13" VerticalAlignment="Center"
-                               Text="WAV, FLAC, MP3, M4A, ... files from anywhere on this machine" />
+                    <Border Width="44" Height="44" CornerRadius="8"
+                            Background="{ThemeResource SubtleFillColorSecondary}">
+                        <SymbolIcon Symbol="Folder" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="Audio files on this machine" FontSize="15" FontWeight="SemiBold" />
+                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
+                                   Text="WAV, FLAC, MP3, M4A, ... files from anywhere on this machine" />
+                    </StackPanel>
                 </StackPanel>
             </Button>
         </StackPanel>

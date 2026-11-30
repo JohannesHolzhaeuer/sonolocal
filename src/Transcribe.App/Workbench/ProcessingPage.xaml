@@ -4,7 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wb="using:Transcribe.App.Workbench">
     <StackPanel Spacing="16">
-        <TextBlock Text="Processing" FontSize="24" FontWeight="SemiBold" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
+            <TextBlock Text="Processing" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="14" />
         <Border Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="8">
@@ -21,6 +24,10 @@
                 <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+            <SymbolIcon Symbol="List" VerticalAlignment="Center" />
+            <TextBlock Text="Run log" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <ScrollViewer x:Name="LogScroll" Height="180" VerticalScrollBarVisibility="Auto">
             <TextBlock
                 x:Name="LogText"
@@ -35,9 +42,24 @@
             <!-- names the speakers of the attributed recordings (shows their
                  lines so the user can tell who is who); the names are saved
                  and the transcripts relabeled -->
-            <Button x:Name="NameSpeakersButton" Content="Name speakers ..." Click="OnNameSpeakers" IsEnabled="False" />
-            <Button x:Name="StartAgainButton" Content="Start again" Click="OnStartAgain" IsEnabled="False" />
-            <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel" IsEnabled="False" />
+            <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="People" />
+                    <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Refresh" />
+                    <TextBlock Text="Start again" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Cancel" />
+                    <TextBlock Text="Cancel" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </StackPanel>
     </StackPanel>
 </wb:WorkbenchPage>

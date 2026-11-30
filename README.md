@@ -187,7 +187,9 @@ recordings, and the transcription and summarization still run locally.
 When everything the app needs is already in place (whisper and llama built
 for the picked backend, a saved recordings directory, and the plaude CLI),
 the start skips the wizard and opens the recordings workbench directly. The
-workbench is a short wizard-like flow — source, file list, run:
+workbench is a short wizard-like flow — source, file list, run. Built-in
+Fluent icons identify the source choices, page sections, and common actions;
+no icon pack or network resource is needed.
 
 1. **Source** — where do the recordings of this run come from: the Plaud
    Note device, the Plaud cloud, or audio files on this machine. With

@@ -11,7 +11,14 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,16">
-            <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Border Width="32" Height="32" CornerRadius="8"
+                        Background="{ThemeResource SubtleFillColorSecondary}">
+                    <FontIcon Glyph="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="18"
+                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8"
                         HorizontalAlignment="Right" VerticalAlignment="Center">
                 <!-- icon buttons: the name for UI Automation and the tooltip carry
@@ -90,8 +97,18 @@
             HorizontalAlignment="Right"
             Margin="0,16,0,0">
             <TextBlock x:Name="StepText" Margin="0,0,16,0" VerticalAlignment="Center" />
-            <Button x:Name="BackButton" Content="Back" MinWidth="110" Margin="0,0,8,0" Click="OnBack" />
-            <Button x:Name="NextButton" Content="Next" MinWidth="110" Click="OnNext" />
+            <Button x:Name="BackButton" MinWidth="110" Margin="0,0,8,0" Click="OnBack">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Back" />
+                    <TextBlock Text="Back" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+            <Button x:Name="NextButton" MinWidth="110" Click="OnNext">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon x:Name="NextButtonIcon" Symbol="Forward" />
+                    <TextBlock x:Name="NextButtonText" Text="Next" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </StackPanel>
     </Grid>
 </Window>
