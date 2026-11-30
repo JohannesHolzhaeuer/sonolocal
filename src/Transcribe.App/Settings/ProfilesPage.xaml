@@ -136,10 +136,11 @@
                             </ToggleSwitch.Header>
                         </ToggleSwitch>
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="EnhanceBox" HorizontalAlignment="Stretch" />
-                    </StackPanel>
+                    <CheckBox Grid.Column="1" x:Name="EnhanceBox" IsChecked="True"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              VerticalAlignment="Top">
+                        <TextBlock Text="Improve the audio before transcribing" TextWrapping="Wrap" />
+                    </CheckBox>
                 </Grid>
                 <!-- Keep the list and its editor together, outside the narrow
                      two-column row. At the minimum window width the name box

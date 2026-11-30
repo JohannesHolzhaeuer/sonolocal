@@ -8,8 +8,8 @@ namespace Transcribe.App.Settings;
 /// <summary>
 /// The profile management: named settings bundles (language, recording type,
 /// dictionary, the VAD settings, speaker attribution, the pool of speaker
-/// names (the suggestions the naming dialog offers), the explicit On/Off audio
-/// enhancement (On by default), and the optional spelling correction). Models are selected in
+/// names (the suggestions the naming dialog offers), the audio enhancement
+/// checkbox (checked by default), and the optional spelling correction). Models are selected in
 /// environment setup and are not profile settings.
 /// A page in the main window (not a modal dialog): the page the user came
 /// from stays alive underneath. "Save" persists the list to
@@ -20,12 +20,6 @@ namespace Transcribe.App.Settings;
 /// </summary>
 public sealed partial class ProfilesPage : SettingsPage
 {
-    /// <summary>One option of the two-state audio-enhance box.</summary>
-    private sealed record EnhanceChoice(bool Value, string Name)
-    {
-        public override string ToString() => Name;
-    }
-
     private string _baseDir = AppPaths.BaseDir;
     private readonly List<Profile> _profiles = [];
     private Profile? _selected;
@@ -39,10 +33,6 @@ public sealed partial class ProfilesPage : SettingsPage
 
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
-
-        EnhanceBox.Items.Add(new EnhanceChoice(true, "On (improve the audio)"));
-        EnhanceBox.Items.Add(new EnhanceChoice(false, "Off (original audio)"));
-        EnhanceBox.SelectedItem = EnhanceBox.Items[0];
     }
 
     public override string Title => "Profiles";
@@ -107,9 +97,7 @@ public sealed partial class ProfilesPage : SettingsPage
         VadOverlapBox.Value = profile.VadOverlap;
         AttributionSwitch.IsOn = profile.SpeakerAttribution;
         SeedSpeakers(profile.Speakers);
-        EnhanceBox.SelectedItem = EnhanceBox.Items
-            .OfType<EnhanceChoice>().FirstOrDefault(i => i.Value == profile.AudioEnhance)
-            ?? EnhanceBox.Items[0];
+        EnhanceBox.IsChecked = profile.AudioEnhance;
         SpellingSwitch.IsOn = profile.SpellingCorrection;
     }
 
@@ -257,7 +245,7 @@ public sealed partial class ProfilesPage : SettingsPage
             dictionary.Length == 0 ? null : dictionary,
             AttributionSwitch.IsOn,
             speakers,
-            (EnhanceBox.SelectedItem as EnhanceChoice)?.Value ?? true,
+            EnhanceBox.IsChecked ?? true,
             SpellingSwitch.IsOn,
             VadSwitch.IsOn,
             VadThresholdBox.Value,
