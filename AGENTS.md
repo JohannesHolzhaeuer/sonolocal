@@ -11,8 +11,13 @@ machine.
 
 Distribution & self-provisioning design:
 
-* The app ships as a **packaged MSIX** (x64), built with
-  `dotnet publish -p:PublishAppxPackage=true`.
+* The primary app download is a **signed, framework-dependent packaged MSIX**
+  (x64, about 12 MiB), built with `dotnet publish -r win-x64
+  -p:SelfContained=false -p:WindowsAppSDKSelfContained=false
+  -p:PublishAppxPackage=true`. The companion `installer/Install-Transcribe.ps1`
+  installs the .NET Desktop Runtime 11 and Windows App Runtime 2 through
+  WinGet before installing the MSIX; it never trusts a certificate itself.
+  Self-contained offline zips remain release fallbacks.
 * On **first start** it shows a **setup wizard** that checks whether all
   needed tools are available and downloads or builds the missing ones
   (Whisper with GPU support, a Llama runtime, ...).
@@ -47,6 +52,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 ├── Transcribe.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
+├── installer/Install-Transcribe.ps1     # WinGet prerequisite bootstrapper for the signed MSIX
 ├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
@@ -88,7 +94,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
 │   │                                #   file lists with per-file profiles) /Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (917 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (935 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
@@ -132,8 +138,9 @@ dotnet build Transcribe.slnx                                   # whole solution 
 # → dist/Transcribe.App.exe (same location for Debug and Release; the csproj
 # sets WindowsAppSDKSelfContained, so the Windows App Runtime is bundled and
 # the exe runs on machines without a registered WAS framework package)
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -p:PublishAppxPackage=true
+dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
 # → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
+#   (framework-dependent; declares Microsoft.WindowsAppRuntime.2 and needs .NET Desktop Runtime 11)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
   -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None
 # → dist/publish/ (the folder the release zip is made from; self-contained,
@@ -187,10 +194,10 @@ Test-suite conventions (keep them when adding tests):
 - `feat:` → minor bump, `fix:` → patch bump, `feat!:`/`BREAKING CHANGE:` →
   major (pre-1.0, breaking bumps stay minor via `bump-minor-pre-major`).
 - Every PR/push runs `ci.yml` (windows-latest): version pre-flight, solution
-  build, `dotnet test` with coverlet → Codecov, `dotnet publish` MSIX with
-  artifact-name validation (the MSIX must be
-  `Transcribe.App_<version>.0_x64.msix`), and the MSIX is uploaded as a
-  workflow artifact from PRs.
+  build, `dotnet test` with coverlet → Codecov, and a framework-dependent
+  `dotnet publish` MSIX with artifact-name, runtime-dependency, and payload
+  validation (the MSIX must be `Transcribe.App_<version>.0_x64.msix`). The
+  unsigned test MSIX is uploaded as a workflow artifact from PRs.
 - release-please runs in **manifest mode** and reads all settings from
   `release-please-config.json` (`packages` at `.`). Never pass the action a
   `release-type` input: with that input set the action ignores the config
@@ -199,16 +206,16 @@ Test-suite conventions (keep them when adding tests):
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;
   `release-please.yml` detects the new version and `release-artifact.yml`
-  builds the two self-contained release zips (unpackaged — MSIX sideloading
-  requires a trusted certificate): `transcribe-<version>-windows-x64.zip`
-  (publish folder incl. the Windows App SDK runtime) and
-  `transcribe-<version>-windows-x64-singlefile.zip` (one
-  `Transcribe.App.exe`, no DLLs; built with
-  `-p:PublishSingleFile=true -p:WindowsPackageType=None` and validated to
-  contain exactly the exe). It creates a **draft** release, uploads both,
-  and then publishes it (releases are immutable, so assets cannot be added
-  later). The MSIX is still built and uploaded as a workflow artifact by
-  `ci.yml`.
+  builds a **signed framework-dependent MSIX**, the WinGet prerequisite
+  installer, and the two self-contained offline zips. The MSIX is validated
+  for its signature, `Microsoft.WindowsAppRuntime.2` dependency, and absence
+  of unused AI/ML payloads. The workflow requires the
+  `TRANSCRIBE_CERT_BASE64` and (if needed) `TRANSCRIBE_CERT_PASSWORD`
+  repository secrets, writes the PFX only to the runner temp directory, and
+  removes it in an `always()` cleanup step. It creates a **draft** release,
+  uploads all four assets, and then publishes it (releases are immutable, so
+  assets cannot be added later). The unsigned test MSIX is still built and
+  uploaded as a workflow artifact by `ci.yml`.
 
 ## When adding a feature
 
@@ -248,6 +255,10 @@ Test-suite conventions (keep them when adding tests):
   without a screenshot: query the window's UI Automation tree (PrintWindow
   renders WinUI 3 client areas black).
 * MSIX packaging: `dotnet build` does NOT produce the MSIX; you need
-  `dotnet publish -p:PublishAppxPackage=true` (output in `dist/AppPackages/`,
-  incl. the bundled WindowsAppRuntime dependency MSIXes under
-  `Dependencies/`).
+  `dotnet publish -p:PublishAppxPackage=true` (output in `dist/AppPackages/`).
+  Release/CI MSIX publishes pass `-r win-x64 -p:SelfContained=false
+  -p:WindowsAppSDKSelfContained=false`, so the package declares the Windows
+  App Runtime dependency instead of bundling it. The app references only the
+  WinUI, Runtime, and DWrite Windows App SDK components; the all-in-one
+  package would add unused AI/ML, Search, and Widgets payloads. Offline
+  publishes explicitly set both self-contained properties to `true`.

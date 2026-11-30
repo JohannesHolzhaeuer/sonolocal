@@ -1,8 +1,8 @@
 name: release-artifact (manual)
 
 # Manual trigger for the reusable release-artifact.yml (e.g. to re-attach
-# the artifact to a release that was published with the wrong or missing
-# asset, or to retry a failed release run).
+# the artifacts to a release that was published with the wrong or missing
+# assets, or to retry a failed release run).
 #
 # It is a separate, non-reusable caller workflow on purpose: the calling
 # job explicitly grants the permissions the release steps need
@@ -30,14 +30,14 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the zip
+        description: Publish the draft release after uploading the artifacts
         required: false
         default: true
         type: boolean
 
 jobs:
   build-and-upload:
-    name: Build + attach release zip
+    name: Build + attach release artifacts
     permissions:
       contents: write
       pull-requests: write
@@ -46,3 +46,6 @@ jobs:
       tag_name: ${{ inputs.tag_name }}
       sha: ${{ inputs.sha }}
       publish: ${{ inputs.publish }}
+    secrets:
+      TRANSCRIBE_CERT_BASE64: ${{ secrets.TRANSCRIBE_CERT_BASE64 }}
+      TRANSCRIBE_CERT_PASSWORD: ${{ secrets.TRANSCRIBE_CERT_PASSWORD }}

@@ -18,26 +18,31 @@
     <!-- the MSIX packaging output goes to the shared dist/ directory
          (defined in Directory.Build.props), not the project directory -->
     <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
-    <!-- Self-contained Windows App SDK deployment: the Windows App Runtime
-          is bundled into the build output, so dist/Transcribe.App.exe starts
-          on machines WITHOUT a registered Windows App Runtime framework
-          package (e.g. managed dev boxes where the runtime MSIX cannot be
-          installed). It also makes the MSIX self-contained (no runtime
-          package dependency). The release zips pass the same property
-          explicitly, so nothing changes for them. -->
+    <!-- Development builds stay self-contained in the Windows App SDK so
+         dist/Transcribe.App.exe starts on machines WITHOUT a registered
+         Windows App Runtime framework package (e.g. managed dev boxes where
+         the runtime MSIX cannot be installed). Release MSIX publishes override
+         this to false together with SelfContained=false; the offline release
+         zips explicitly keep both self-contained settings enabled. -->
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
   </PropertyGroup>
 
   <!-- Optional code-signing: pass -p:TranscribeCertFile=<pfx>
        (-p:TranscribeCertPassword=<pw>) to produce a signed MSIX. The
-       certificate subject must match the appxmanifest Publisher (CN=Transcribe). -->
+       certificate subject must match the appxmanifest Publisher (CN=Transcribe).
+       Public releases must use a certificate trusted by the target machines. -->
   <PropertyGroup Condition="'$(TranscribeCertFile)' != ''">
     <PackageCertificateKeyFile>$(TranscribeCertFile)</PackageCertificateKeyFile>
     <PackageCertificatePassword>$(TranscribeCertPassword)</PackageCertificatePassword>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- Reference only the components used by this app. The all-in-one
+         Microsoft.WindowsAppSDK package also brings Windows AI/ML, Search and
+         Widgets, including large ONNX/DirectML assets that this app never uses. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
