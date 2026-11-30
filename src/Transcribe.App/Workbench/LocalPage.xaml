@@ -13,19 +13,11 @@
         <StackPanel Spacing="8">
             <TextBlock Text="Input directory" FontWeight="SemiBold" />
             <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
-                       Text="The audio files in this directory are always added to the list. After a file is imported you can keep the source, delete it, or move it into the recordings directory." />
+                       Text="The audio files in this directory are always added to the list. Every import moves the recording into the recordings directory as FLAC; non-FLAC sources are converted first and removed only after the conversion succeeds." />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBox x:Name="InputDirBox" Width="360" PlaceholderText="(none)" TextChanged="OnInputDirChanged" />
                 <Button Content="Choose ..." Click="OnChooseInputDir" />
                 <Button Content="Clear" Click="OnClearInputDir" />
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="After import:" VerticalAlignment="Center" />
-                <ComboBox x:Name="HandlingBox" Width="260" SelectionChanged="OnHandlingChanged">
-                    <ComboBoxItem Content="Keep the source file" />
-                    <ComboBoxItem Content="Delete the source file" />
-                    <ComboBoxItem Content="Move into the recordings directory" />
-                </ComboBox>
             </StackPanel>
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">

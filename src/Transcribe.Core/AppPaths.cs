@@ -19,22 +19,6 @@ public static class AppPaths
 }
 
 /// <summary>
-/// What to do with a local source file after it is imported into the
-/// recordings directory (see <see cref="PlaudSettings.InputHandling"/>).
-/// </summary>
-public enum InputFileHandling
-{
-    /// <summary>Leave the source file in place (the default).</summary>
-    Keep,
-
-    /// <summary>Delete the source file after a successful import.</summary>
-    Delete,
-
-    /// <summary>Move the source file into the recordings directory (FLAC files are moved; other formats are converted and then deleted).</summary>
-    Move,
-}
-
-/// <summary>
 /// The saved Plaud settings. <see cref="Backend"/> and <see cref="Mount"/> select
 /// how recordings are pulled; <see cref="WhisperModel"/> / <see cref="LlamaModel"/>
 /// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
@@ -50,10 +34,8 @@ public enum InputFileHandling
 /// remembered input source the workbench skips to on the start (<see
 /// langword="null"/> = ask on the source page); <see cref="InputDir"/> is the
 /// local input directory whose audio files are always added to the local
-/// file list (<see langword="null"/> = none); <see cref="InputHandling"/>
-/// is what to do with a local source file after it is imported;
-/// <see cref="ModelsDir"/> is the custom model cache root (<see langword="null"/>
-/// = <c>&lt;base&gt;/models</c>).
+/// file list (<see langword="null"/> = none); <see cref="ModelsDir"/> is the
+/// custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>).
 /// </summary>
 public sealed record PlaudSettings(
     string RecordingsDir,
@@ -69,7 +51,6 @@ public sealed record PlaudSettings(
     bool AudioEnhance = true,
     string? Source = null,
     string? InputDir = null,
-    InputFileHandling InputHandling = InputFileHandling.Keep,
     string? ModelsDir = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
@@ -268,16 +249,17 @@ public sealed record ResolvedProfile(
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
 /// profiles), schema 8 (no audio enhancement), schema 9 (no remembered
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
-/// could contain model selections) and schema 12 (profiles could follow the
-/// run-wide audio enhancement) files load with the defaults filled in; legacy
-/// profile model keys are ignored and missing audio choices default to on. Older files may still
-/// carry per-file language /
-/// VAD settings that predate their move into the profile; those are ignored.
+/// could contain model selections), schema 12 (profiles could follow the
+/// run-wide audio enhancement) and schema 13 (local source handling was
+/// configurable) files load with the defaults filled in; legacy profile model
+/// keys and input handling are ignored and missing audio choices default to on.
+/// Older files may still carry per-file language / VAD settings that predate
+/// their move into the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -290,6 +272,7 @@ public static class PlaudState
     private const int LegacySchemaVersion10 = 10;
     private const int LegacySchemaVersion11 = 11;
     private const int LegacySchemaVersion12 = 12;
+    private const int LegacySchemaVersion13 = 13;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -313,7 +296,8 @@ public static class PlaudState
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
-                        or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12)))
+                        or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
+                        or LegacySchemaVersion13)))
             {
                 return null;
             }
@@ -340,13 +324,6 @@ public static class PlaudState
             {
                 source = null; // an unknown source must not skip to a page that does not exist
             }
-
-            var inputHandling = GetString(root, "input_handling") switch
-            {
-                "delete" => InputFileHandling.Delete,
-                "move" => InputFileHandling.Move,
-                _ => InputFileHandling.Keep,
-            };
 
             var profiles = ParseProfiles(root, out var profileNames);
             var files = new Dictionary<string, FileSettings>(StringComparer.Ordinal);
@@ -382,7 +359,6 @@ public static class PlaudState
                 GetBool(root, "audio_enhance", true),
                 source,
                 GetString(root, "input_dir"),
-                inputHandling,
                 GetString(root, "models_dir"))
             {
                 Files = files,
@@ -614,12 +590,6 @@ public static class PlaudState
             ["audio_enhance"] = settings.AudioEnhance,
             ["source"] = settings.Source,
             ["input_dir"] = settings.InputDir,
-            ["input_handling"] = settings.InputHandling switch
-            {
-                InputFileHandling.Delete => "delete",
-                InputFileHandling.Move => "move",
-                _ => "keep",
-            },
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
@@ -681,13 +651,5 @@ public static class PlaudState
         var current = Load(baseDir) ?? new PlaudSettings(
             AppPaths.DefaultRecordingsDir, "ble", null, null, null);
         Save(current with { InputDir = inputDir }, baseDir);
-    }
-
-    /// <summary>Convenience: remembers how imported input files are handled, keeping the other settings.</summary>
-    public static void SaveInputHandling(InputFileHandling handling, string? baseDir = null)
-    {
-        var current = Load(baseDir) ?? new PlaudSettings(
-            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
-        Save(current with { InputHandling = handling }, baseDir);
     }
 }
