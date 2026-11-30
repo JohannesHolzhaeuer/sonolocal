@@ -105,7 +105,7 @@ public static class PlaudCloud
         var lines = stdout.Split('\n');
         var separator = 0;
         while (separator < lines.Length
-            && lines[separator].TrimStart().StartsWith("─", StringComparison.Ordinal) is false)
+            && lines[separator].TrimStart().StartsWith('─') is false)
         {
             separator++;
         }

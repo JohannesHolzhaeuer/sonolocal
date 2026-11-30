@@ -202,7 +202,7 @@ public sealed partial class ProfilesPage : SettingsPage
     {
         ProfileList.ItemsSource = null;
         ProfileList.ItemsSource = _profiles;
-        ProfileList.SelectedItem = _profiles.Contains(_selected) ? _selected : null;
+        ProfileList.SelectedItem = _selected is not null && _profiles.Contains(_selected) ? _selected : null;
     }
 
     private void OnDelete(object sender, RoutedEventArgs e)

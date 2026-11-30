@@ -920,7 +920,7 @@ public class ProvisionerTests
         var status = await provisioner.EnsureAsync(Tools.Llama, backend, "windows", "riscv64");
         Assert.True(status.Ok);
         var configure = calls.Items[0].Command;
-        Assert.Equal(expectedFlag, configure.FirstOrDefault(a => a.StartsWith("-DGGML_")));
+        Assert.Equal(expectedFlag, configure.FirstOrDefault(a => a.StartsWith("-DGGML_", StringComparison.Ordinal)));
         if (vulkan is not null)
         {
             Assert.Contains($"-DVulkan_INCLUDE_DIR={vulkan.IncludeDir}", configure);

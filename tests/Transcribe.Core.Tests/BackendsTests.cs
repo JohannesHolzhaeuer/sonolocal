@@ -4,6 +4,8 @@ namespace Transcribe.Core.Tests;
 
 public class BackendsTests
 {
+    private static readonly string[] ExpectedBackends = ["cuda", "sycl", "vulkan", "cpu"];
+
     private static SystemInfo System(bool gpu = false, bool vulkan = false, string? intelGpu = null, long ramGb = 16) =>
         new("windows", "x86_64", 8, ramGb * 1024 * 1024 * 1024,
             gpu ? [new Gpu("NVIDIA T4000", 8L * 1024 * 1024 * 1024, "551")] : [],
@@ -52,7 +54,7 @@ public class BackendsTests
     [Fact]
     public void All_IsInPreferenceOrder()
     {
-        Assert.Equal(new[] { "cuda", "sycl", "vulkan", "cpu" }, Backends.All);
+        Assert.Equal(ExpectedBackends, Backends.All);
     }
 
     // -- per-tool selection -----------------------------------------------------

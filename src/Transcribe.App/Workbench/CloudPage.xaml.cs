@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
@@ -230,7 +231,7 @@ public sealed partial class CloudPage : WorkbenchPage
                 return new Row(
                     f.Id,
                     $"{f.Name}  {f.Id}",
-                    $"{(f.Date is { } date ? date.ToString("yyyy-MM-dd") : "date unknown")}"
+                    $"{(f.Date is { } date ? date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "date unknown")}"
                         + $"  {RecordingService.DescribeDuration(f.DurationMs is null ? 0 : f.DurationMs.Value / 1000.0)}"
                         + (Plaud.IsDownloaded(dir, f.Id) ? "   (already downloaded)" : "")
                         + (imported ? "   ✓ imported" : ""),

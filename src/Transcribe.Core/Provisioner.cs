@@ -91,6 +91,8 @@ public sealed class Provisioner
         PropertyNameCaseInsensitive = true,
     };
 
+    internal static readonly JsonSerializerOptions IndentedJsonOptions = new() { WriteIndented = true };
+
     /// <summary>Base directory for tools and state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
 
@@ -486,7 +488,7 @@ public sealed class Provisioner
         }
     }
 
-    private void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
+    private static void RunOrThrow(string context, (int ReturnCode, string Stdout) result)
     {
         if (result.ReturnCode != 0)
         {
@@ -531,7 +533,7 @@ public sealed class Provisioner
         }
     }
 
-    private void WriteManifest(ToolSpec spec, string toolDir, string version, string source, string? sha256, string backend)
+    private static void WriteManifest(ToolSpec spec, string toolDir, string version, string source, string? sha256, string backend)
     {
         var manifest = new Dictionary<string, object?>
         {
@@ -540,11 +542,11 @@ public sealed class Provisioner
             ["source"] = source,
             ["backend"] = backend,
             ["sha256"] = sha256,
-            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(
             Path.Combine(toolDir, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(manifest, IndentedJsonOptions) + "\n");
     }
 
     /// <summary>
@@ -607,7 +609,7 @@ public sealed class Provisioner
                 // directory entries are not needed: the parent of every file entry is created below
                 // (and ExtractToFile mishandles them - a target with a trailing separator is
                 // treated as a file)
-                if (entry.FullName.EndsWith("/", StringComparison.Ordinal))
+                if (entry.FullName.EndsWith('/'))
                 {
                     continue;
                 }
@@ -728,6 +730,11 @@ public sealed class Provisioner
     [ExcludeFromCodeCoverage] // Unix-only branch (never taken on a Windows host)
     private static bool IsExecutable(string path)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
         try
         {
             return File.GetUnixFileMode(path).HasFlag(UnixFileMode.UserExecute);

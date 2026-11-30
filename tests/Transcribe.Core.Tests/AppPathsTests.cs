@@ -328,7 +328,7 @@ public class PlaudStateTests
         var loaded = PlaudState.Load(dir.Path)!;
         Assert.Equal("Anna", loaded.Files["named"].Speakers!["SPEAKER_00"]); // trimmed
         Assert.Equal("Dr. Weber", loaded.Files["named"].Speakers!["SPEAKER_01"]);
-        Assert.Equal(1, loaded.Files["messy"].Speakers!.Count); // non-strings and blanks are skipped
+        Assert.Single(loaded.Files["messy"].Speakers!); // non-strings and blanks are skipped
         Assert.Equal("Ok", loaded.Files["messy"].Speakers!["c"]);
         Assert.Null(loaded.Files["noobject"].Speakers);
         Assert.Null(loaded.Files["none"].Speakers);

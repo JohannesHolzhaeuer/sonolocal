@@ -12,7 +12,7 @@ namespace Transcribe.App.Workbench;
 /// and the milestone log (selectable, so the tool output can be copied); when
 /// everything is done, "Start again" goes back to the source selection.
 /// </summary>
-public sealed partial class ProcessingPage : WorkbenchPage
+public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
     private readonly object _logLock = new();
@@ -47,6 +47,14 @@ public sealed partial class ProcessingPage : WorkbenchPage
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Releases the cancellation source owned by this page.</summary>
+    public void Dispose()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
     }
 
     /// <summary>Prepares the page for the next run (after "Start again").</summary>
@@ -353,7 +361,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
     }
 
     private async Task ShowSpeakerNamesAsync(
-        IReadOnlyList<SpeakerNamesSection> sections,
+        List<SpeakerNamesSection> sections,
         WorkbenchContext context,
         CancellationToken cancellationToken)
     {

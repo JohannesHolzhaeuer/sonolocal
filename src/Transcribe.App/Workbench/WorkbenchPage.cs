@@ -38,10 +38,11 @@ public static class FileList
 {
     /// <summary>The profile choices of one row: "No profile" first, then the saved profiles.</summary>
     public static IReadOnlyList<WorkbenchItem.ProfileChoice> Choices(IReadOnlyList<Profile> profiles) =>
-    [
-        new WorkbenchItem.ProfileChoice(null, "No profile"),
-        .. profiles.Select(p => new WorkbenchItem.ProfileChoice(p.Name, p.Name)),
-    ];
+        (List<WorkbenchItem.ProfileChoice>)
+        [
+            new WorkbenchItem.ProfileChoice(null, "No profile"),
+            .. profiles.Select(p => new WorkbenchItem.ProfileChoice(p.Name, p.Name)),
+        ];
 
     /// <summary>The per-file settings a row commits: the saved ones with the row's profile applied.</summary>
     public static FileSettings Settings(WorkbenchContext context, string id, string? profile) =>

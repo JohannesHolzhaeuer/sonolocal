@@ -152,23 +152,23 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task InitializeWorkbenchAsync()
     {
-        var system = await Task.Run(() => _service.DetectSystem());
+        var system = await Task.Run(() => SetupService.DetectSystem());
         _workbenchContext.System = system;
         var envState = EnvironmentState.Load(_service.BaseDir);
         _workbenchContext.Backend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
             ? s
-            : _service.PickBackend(system);
+            : SetupService.PickBackend(system);
         // each tool may be installed for its own backend (llama on an Intel
         // GPU runs SYCL while whisper runs Vulkan/CPU)
         _workbenchContext.WhisperBackend = envState is null
-            ? _service.PickToolBackend(system, "whisper")
+            ? SetupService.PickToolBackend(system, "whisper")
             : Provisioner.ToolBackendFor(envState, "whisper") ?? _workbenchContext.Backend;
         _workbenchContext.LlamaBackend = envState is null
-            ? _service.PickToolBackend(system, "llama")
+            ? SetupService.PickToolBackend(system, "llama")
             : Provisioner.ToolBackendFor(envState, "llama") ?? _workbenchContext.Backend;
 
         var settings = PlaudState.Load(_service.BaseDir);
-        var recommendation = _service.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
+        var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
@@ -278,7 +278,7 @@ public sealed partial class MainWindow : Window
     }
 
     // the only page you can go back from is the file list, to the source page
-    private int WorkbenchBackTarget() => 0;
+    private static int WorkbenchBackTarget() => 0;
 
     private void OnRestartRequested(object? sender, EventArgs e)
     {
@@ -533,8 +533,8 @@ public sealed partial class MainWindow : Window
                 var scale = (dpi > 0 ? dpi : 96) / 96.0;
                 _minTrackWidth = (int)(MinWidthDiu * scale);
                 _minTrackHeight = (int)(MinHeightDiu * scale);
-                _previousWndProc = (WndProc)Marshal.GetDelegateForFunctionPointer(
-                    GetWindowLongPtr(hwnd, GWLP_WNDPROC), typeof(WndProc));
+                _previousWndProc = Marshal.GetDelegateForFunctionPointer<WndProc>(
+                    GetWindowLongPtr(hwnd, GWLP_WNDPROC));
                 _minSizeHook = MinSizeWndProc;
                 SetWindowLongPtr(hwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_minSizeHook));
             });

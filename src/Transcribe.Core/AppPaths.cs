@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -596,10 +597,10 @@ public static class PlaudState
     {
         var basePath = Path.GetFullPath(baseDir ?? AppPaths.BaseDir);
         Directory.CreateDirectory(basePath);
-        var document = new Dictionary<string, object>
+        var document = new Dictionary<string, object?>
         {
             ["schema"] = SchemaVersion,
-            ["updated_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
+            ["updated_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
             ["recordings_dir"] = Path.GetFullPath(settings.RecordingsDir),
             ["backend"] = settings.Backend,
             ["mount"] = settings.Mount,
@@ -645,7 +646,7 @@ public static class PlaudState
 
         AtomicWrite.Write(
             StateFile(basePath),
-            JsonSerializer.Serialize(document, new JsonSerializerOptions { WriteIndented = true }) + "\n");
+            JsonSerializer.Serialize(document, Provisioner.IndentedJsonOptions) + "\n");
     }
 
     /// <summary>Convenience: the saved recordings directory, or <see langword="null"/> when not set.</summary>

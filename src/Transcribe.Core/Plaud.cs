@@ -87,7 +87,7 @@ public static class Plaud
         JsonElement root;
         try
         {
-            root = JsonDocument.Parse(payload).RootElement;
+            root = JsonElement.Parse(payload);
         }
         catch (JsonException)
         {

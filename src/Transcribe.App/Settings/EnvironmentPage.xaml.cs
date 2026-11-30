@@ -45,18 +45,18 @@ public sealed partial class EnvironmentPage : SettingsPage
     private async Task UpdateAsync()
     {
         var baseDir = _service.BaseDir;
-        _system = await Task.Run(() => _service.DetectSystem());
+        _system = await Task.Run(() => SetupService.DetectSystem());
         var envState = EnvironmentState.Load(baseDir);
         var machineBackend = envState?.TryGetValue("backend", out var recorded) == true && recorded is string s
             ? s
-            : _service.PickBackend(_system);
+            : SetupService.PickBackend(_system);
         // each tool may be installed for its own backend (llama on an Intel
         // GPU runs SYCL while whisper runs Vulkan/CPU)
         _whisperBackend = envState is null
-            ? _service.PickToolBackend(_system, "whisper")
+            ? SetupService.PickToolBackend(_system, "whisper")
             : Provisioner.ToolBackendFor(envState, "whisper") ?? machineBackend;
         _llamaBackend = envState is null
-            ? _service.PickToolBackend(_system, "llama")
+            ? SetupService.PickToolBackend(_system, "llama")
             : Provisioner.ToolBackendFor(envState, "llama") ?? machineBackend;
 
         var statuses = await Task.Run(() =>

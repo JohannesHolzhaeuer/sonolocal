@@ -47,7 +47,7 @@ public static class ProcessRunner
     /// the combined output (stdout, then stderr).
     /// </summary>
     public static (int ReturnCode, string Output) RunLogged(
-        StreamingRunner streaming, string[] command, int timeoutMs, Action<string> onLogLine,
+        StreamingRunner streaming, string[] command, int timeoutMs, Action<string>? onLogLine,
         CancellationToken cancellationToken = default)
     {
         var (returnCode, stdout, stderr) = streaming(command, timeoutMs, onLogLine, onLogLine, cancellationToken);

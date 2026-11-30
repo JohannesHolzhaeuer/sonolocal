@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Transcribe.Core;
@@ -23,8 +24,6 @@ public static class EnvironmentState
 
     /// <summary>State file path for a base directory.</summary>
     public static string StateFile(string baseDir) => Path.Combine(baseDir, FileName);
-
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     /// <summary>Reads the state file; <see langword="null"/> when missing or unreadable/corrupt.</summary>
     public static Dictionary<string, object?>? Load(string baseDir)
@@ -92,7 +91,7 @@ public static class EnvironmentState
         IReadOnlyDictionary<string, string>? backendsByTool = null)
     {
         Directory.CreateDirectory(baseDir);
-        var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        var now = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
         var toolDict = new Dictionary<string, object>();
         foreach (var (name, (binary, version)) in tools)
         {
@@ -113,7 +112,7 @@ public static class EnvironmentState
             ["tools"] = toolDict,
         };
 
-        AtomicWrite.Write(StateFile(baseDir), JsonSerializer.Serialize(document, JsonOptions) + "\n");
+        AtomicWrite.Write(StateFile(baseDir), JsonSerializer.Serialize(document, Provisioner.IndentedJsonOptions) + "\n");
         return document;
     }
 
