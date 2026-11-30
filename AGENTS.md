@@ -146,9 +146,9 @@ polishing (progress reporting, interruption handling, model re-download UX).
 
 ```bash
 dotnet build Transcribe.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
-# → dist/Transcribe.App.exe (same location for Debug and Release; the csproj
-# sets WindowsAppSDKSelfContained, so the Windows App Runtime is bundled and
-# the exe runs on machines without a registered WAS framework package)
+# → dist/Transcribe.App.exe (same location for Debug and Release; normal builds
+# are self-contained in both .NET and the Windows App SDK, so no runtime
+# installation is needed; keep the generated DLLs beside the exe)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
 # → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
 #   (framework-dependent; declares Microsoft.WindowsAppRuntime.2 and needs .NET Desktop Runtime 11)
@@ -257,14 +257,14 @@ Test-suite conventions (keep them when adding tests):
   instance) **and** from `OnLaunched` (unpackaged dev runs never fire the
   activation event); `App.CreateWindow`'s null guard keeps both paths from
   opening a second window. Keep that dual path if you touch `App.xaml.cs`.
-* The unpackaged dev build runs anywhere: the csproj sets
-  `WindowsAppSDKSelfContained`, so `dist/Transcribe.App.exe` (plain
-  `dotnet build`) already bundles the Windows App Runtime and starts on
-  machines without a registered WAS framework package. For a portable
-  single-folder copy: `dotnet publish src/Transcribe.App/Transcribe.App.csproj
-  -c Release -p:Platform=x64 -o <tmp>` and start the exe. Verifying the UI
-  without a screenshot: query the window's UI Automation tree (PrintWindow
-  renders WinUI 3 client areas black).
+* The unpackaged dev build runs anywhere: the csproj sets `RuntimeIdentifier`,
+  `SelfContained`, and `WindowsAppSDKSelfContained`, so
+  `dist/Transcribe.App.exe` (plain `dotnet build`) bundles both the .NET and
+  Windows App runtimes and starts without installing either runtime. Keep the
+  generated DLLs beside the exe. For a portable single-folder copy, use the
+  self-contained offline publish command above with `-o <tmp>` and start the
+  exe. Verifying the UI without a screenshot: query the window's UI Automation
+  tree (PrintWindow renders WinUI 3 client areas black).
 * MSIX packaging: `dotnet build` does NOT produce the MSIX; you need
   `dotnet publish -p:PublishAppxPackage=true` (output in `dist/AppPackages/`).
   Release/CI MSIX publishes pass `-r win-x64 -p:SelfContained=false

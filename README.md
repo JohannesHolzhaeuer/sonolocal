@@ -363,8 +363,16 @@ repository tour.
 
 ```powershell
 dotnet build Transcribe.slnx                                                        # builds Core, App (x64), tests
+& .\dist\Transcribe.App.exe                                                         # starts the self-contained development app
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj                # Core test suite
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true   # framework-dependent MSIX (release configuration)
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o publish   # self-contained offline exe folder
 dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -o publish-singlefile   # single offline exe, no DLLs
 ```
+
+A normal **Build Solution** creates an unpackaged, self-contained development
+app in `dist/`: both the .NET 11 and Windows App SDK runtimes are included, so
+no separate runtime installation is needed. Keep the generated DLLs next to
+`Transcribe.App.exe` when running it. The release MSIX remains intentionally
+framework-dependent; use the explicit publish commands above for distribution
+artifacts or a single-file offline executable.
