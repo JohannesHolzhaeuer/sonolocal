@@ -215,7 +215,8 @@ public static class Plaud
         string plaude,
         ProcessRunner.CommandRunner command,
         string backend = "ble",
-        string? mount = null)
+        string? mount = null,
+        CancellationToken cancellationToken = default)
     {
         if (!Backends.Contains(backend, StringComparer.Ordinal))
         {
@@ -231,7 +232,7 @@ public static class Plaud
         }
 
         cmd.AddRange(["files", "list", "--output", "json"]);
-        var (rc, stdout, stderr) = command(cmd.ToArray(), ListTimeoutMs, null);
+        var (rc, stdout, stderr) = command(cmd.ToArray(), ListTimeoutMs, null, cancellationToken);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stderr);
@@ -253,7 +254,8 @@ public static class Plaud
         string recordingId,
         string destDir,
         string backend = "ble",
-        string? mount = null)
+        string? mount = null,
+        CancellationToken cancellationToken = default)
     {
         if (!Backends.Contains(backend, StringComparer.Ordinal))
         {
@@ -274,7 +276,7 @@ public static class Plaud
         cmd.Add((PullTimeoutMs / 1000).ToString(CultureInfo.InvariantCulture));
         cmd.AddRange(["files", "pull-one", recordingId, "-o", destDir, "--resume"]);
 
-                var (rc, stdout, stderr) = command(cmd.ToArray(), PullTimeoutMs, null);
+                var (rc, stdout, stderr) = command(cmd.ToArray(), PullTimeoutMs, null, cancellationToken);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stderr);

@@ -150,7 +150,7 @@ public class TranscriberTests
             },
             _ => { }, 4,
             onProgress: seen.Add,
-            streaming: (cmd, _, _, line) =>
+            streaming: (cmd, _, _, line, _) =>
             {
                 command = cmd;
                 line("read_audio_data: reading audio data ...");
@@ -187,7 +187,7 @@ public class TranscriberTests
             },
             _ => { }, 4,
             onLogLine: logLines.Add,
-            streaming: (cmd, _, _, line) =>
+            streaming: (cmd, _, _, line, _) =>
             {
                 command = cmd;
                 line("read_audio_data: reading audio data ...");
@@ -217,7 +217,7 @@ public class TranscriberTests
             _ => { }, 4,
             onProgress: seen.Add,
             onLogLine: logLines.Add,
-            streaming: (_, _, _, line) =>
+            streaming: (_, _, _, line, _) =>
             {
                 line("whisper_print_progress_callback: progress =  42%");
                 File.WriteAllText(baseName + ".txt", "hello");
@@ -238,7 +238,7 @@ public class TranscriberTests
                 runner: (_, _, _) => throw new InvalidOperationException(),
                 _ => { }, 4,
                 onProgress: _ => { },
-                streaming: (_, _, _, _) => (3, "out of memory", "")));
+                streaming: (_, _, _, _, _) => (3, "out of memory", "")));
         Assert.Contains("whisper failed (exit code 3)", exc.Message);
         Assert.Contains("out of memory", exc.Message);
     }

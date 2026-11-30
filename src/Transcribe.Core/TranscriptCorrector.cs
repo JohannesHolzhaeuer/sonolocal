@@ -137,7 +137,8 @@ public static class TranscriptCorrector
         int timeoutMs = DefaultTimeoutMs,
         string? promptDir = null,
         Action<string>? onLogLine = null,
-        ProcessRunner.StreamingRunner? streaming = null)
+        ProcessRunner.StreamingRunner? streaming = null,
+        CancellationToken cancellationToken = default)
     {
         var transcript = File.ReadAllText(transcriptPath);
         if (string.IsNullOrWhiteSpace(transcript))
@@ -154,10 +155,11 @@ public static class TranscriptCorrector
         try
         {
             milestone("correcting the transcript's spelling ...");
-            var (rc, output) = onLogLine is null
+            var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
                 ? runner(BuildCommand(llama, model, promptFile, threads, contextSize), null, timeoutMs)
                 : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
-                    BuildCommand(llama, model, promptFile, threads, contextSize), timeoutMs, onLogLine);
+                    BuildCommand(llama, model, promptFile, threads, contextSize), timeoutMs, onLogLine,
+                    cancellationToken);
             if (rc != 0)
             {
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");

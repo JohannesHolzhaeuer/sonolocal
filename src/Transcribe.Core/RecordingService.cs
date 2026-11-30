@@ -17,7 +17,7 @@ public sealed class RecordingService
     private readonly Func<string?> _findPlaud;
     private readonly ProcessRunner.CommandRunner _plaude;
     private readonly SystemDetector.Runner _runner;
-    private readonly Func<ModelInfo, Task<string>> _ensureModel;
+    private readonly Func<ModelInfo, CancellationToken, Task<string>> _ensureModel;
     private readonly Func<ToolSpec, string> _findTool;
     private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Func<(string Node, string Cli)?> _findPlaudCloud;
@@ -73,7 +73,7 @@ public sealed class RecordingService
             public Func<string?>? FindPlaud { get; init; }
             public ProcessRunner.CommandRunner? PlaudeCommand { get; init; }
             public SystemDetector.Runner? Runner { get; init; }
-            public Func<ModelInfo, Task<string>>? EnsureModel { get; init; }
+            public Func<ModelInfo, CancellationToken, Task<string>>? EnsureModel { get; init; }
             public Func<ToolSpec, string>? FindTool { get; init; }
             public Provisioner.DownloadFile? DownloadFile { get; init; }
             public Func<(string Node, string Cli)?>? FindPlaudCloud { get; init; }
@@ -107,7 +107,7 @@ public sealed class RecordingService
             _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
             // default: the model store reports its downloads through the same
             // milestone lines the run uses, so a missing model shows up in the log
-            _ensureModel = seams?.EnsureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone, Progress).EnsureAsync(model));
+            _ensureModel = seams?.EnsureModel ?? ((model, cancellationToken) => new ModelStore(BaseDir, _downloadFile, Milestone, Progress).EnsureAsync(model, cancellationToken));
             _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
             _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
             _findPlaudCloud = seams?.FindPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
@@ -132,15 +132,27 @@ public sealed class RecordingService
     public IReadOnlyList<Plaud.LocalRecording> ListLocal() => Plaud.ListLocal(RecordingsDir);
 
     /// <summary>Downloads one recording from the device into <c>&lt;recordingsDir&gt;/&lt;id&gt;/</c>.</summary>
-    public async Task<string> DownloadAsync(string id, string backend, string? mount)
+    public async Task<string> DownloadAsync(string id, string backend, string? mount, CancellationToken cancellationToken = default)
     {
         var plaude = RequirePlaud();
         var dest = Plaud.RecordingDir(RecordingsDir, id);
         Progress?.Invoke(null); // the pull can take a long time over BLE
         Milestone($"downloading {id} ({backend}) ... this can take a while over BLE");
-        var wav = await Task.Run(() => Plaud.PullOne(plaude, _plaude, id, dest, backend, mount)).ConfigureAwait(false);
-        Milestone($"{id}: audio saved");
-        return wav;
+        try
+        {
+            var wav = await Task.Run(
+                () => Plaud.PullOne(plaude, _plaude, id, dest, backend, mount, cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+            Milestone($"{id}: audio saved");
+            return wav;
+        }
+        catch (OperationCanceledException)
+        {
+            // an interrupted pull must not leave a half file that idempotency would treat as done
+            Provisioner.TryDelete(Plaud.AudioPath(RecordingsDir, id));
+            Provisioner.TryDelete(Plaud.AsrPath(RecordingsDir, id));
+            throw;
+        }
     }
 
     /// <summary>
@@ -150,7 +162,7 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> TranscribeAsync(
         string id, ModelInfo model, string? initialPrompt = null, string language = "auto",
-        VadSettings? vad = null, bool preferEnhanced = false)
+        VadSettings? vad = null, bool preferEnhanced = false, CancellationToken cancellationToken = default)
     {
         var audio = AudioFor(id, preferEnhanced);
         if (audio is null)
@@ -167,24 +179,36 @@ public sealed class RecordingService
 
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
         var whisper = _findTool(Tools.Whisper);
-        var modelPath = await _ensureModel(model).ConfigureAwait(false);
+        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         string? vadModel = null;
         if (vad is not null)
         {
             // the small Silero model (~864 KB), downloaded once like the other models
-            vadModel = await _ensureModel(Models.VadModel).ConfigureAwait(false);
+            vadModel = await _ensureModel(Models.VadModel, cancellationToken).ConfigureAwait(false);
         }
 
         var baseName = Path.ChangeExtension(transcript, null);
         Action<int>? onProgress = Progress is { } progress
             ? percent => progress((double)percent)
             : null;
-        return await Task.Run(
-            () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
-                initialPrompt: initialPrompt, onProgress: onProgress,
-                onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
-                streaming: _streaming, language: language, vad: vad, vadModel: vadModel))
-            .ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(
+                () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
+                    initialPrompt: initialPrompt, onProgress: onProgress,
+                    onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
+                    streaming: _streaming, language: language, vad: vad, vadModel: vadModel,
+                    cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // an interrupted transcription must not leave a transcript that idempotency would treat as done
+            Provisioner.TryDelete(transcript);
+            Provisioner.TryDelete(baseName + ".json");
+            Provisioner.TryDelete(baseName + ".tsv");
+            throw;
+        }
     }
 
     /// <summary>
@@ -195,7 +219,7 @@ public sealed class RecordingService
     /// Idempotent: an existing, non-empty enhanced file is kept as is.
     /// Returns the enhanced audio path.
     /// </summary>
-    public async Task<string> EnhanceAudioAsync(string id, AudioEnhanceSettings? settings = null)
+    public async Task<string> EnhanceAudioAsync(string id, AudioEnhanceSettings? settings = null, CancellationToken cancellationToken = default)
     {
         var source = Plaud.FindAudio(RecordingsDir, id);
         if (source is null)
@@ -212,12 +236,21 @@ public sealed class RecordingService
 
         Progress?.Invoke(null); // the enhancement re-encodes the whole file
         var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
-        await Task.Run(
-            () => Ffmpeg.Enhance(
-                ffmpeg, source, dest, _runner, Milestone, settings ?? new AudioEnhanceSettings(),
-                onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
-                streaming: _lineStreaming))
-            .ConfigureAwait(false);
+        try
+        {
+            await Task.Run(
+                () => Ffmpeg.Enhance(
+                    ffmpeg, source, dest, _runner, Milestone, settings ?? new AudioEnhanceSettings(),
+                    onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
+                    streaming: _lineStreaming, cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Provisioner.TryDelete(dest);
+            throw;
+        }
+
         Milestone($"{id}: audio improved");
         return dest;
     }
@@ -242,7 +275,7 @@ public sealed class RecordingService
     }
 
     /// <summary>Summarizes one transcribed recording with the Llama model; returns the summary path.</summary>
-    public async Task<string> SummarizeAsync(string id, ModelInfo model)
+    public async Task<string> SummarizeAsync(string id, ModelInfo model, CancellationToken cancellationToken = default)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -259,12 +292,20 @@ public sealed class RecordingService
 
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         var llama = _findTool(Tools.Llama);
-        var modelPath = await _ensureModel(model).ConfigureAwait(false);
-        return await Task.Run(
-            () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
-                onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                streaming: _lineStreaming))
-            .ConfigureAwait(false);
+        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(
+                () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
+                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                    streaming: _lineStreaming, cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Provisioner.TryDelete(outPath);
+            throw;
+        }
     }
 
     /// <summary>
@@ -282,7 +323,7 @@ public sealed class RecordingService
     /// transcript path.
     /// </summary>
     public async Task<string> CorrectTranscriptAsync(
-        string id, ModelInfo model, string? dictionary = null)
+        string id, ModelInfo model, string? dictionary = null, CancellationToken cancellationToken = default)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -309,13 +350,23 @@ public sealed class RecordingService
         File.Copy(transcript, raw, overwrite: true);
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         var llama = _findTool(Tools.Llama);
-        var modelPath = await _ensureModel(model).ConfigureAwait(false);
-        await Task.Run(
-            () => TranscriptCorrector.Correct(
-                llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
-                onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                streaming: _lineStreaming))
-            .ConfigureAwait(false);
+        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(
+                () => TranscriptCorrector.Correct(
+                    llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
+                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                    streaming: _lineStreaming, cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // the raw copy is what makes the step idempotent; without it the next run corrects again
+            Provisioner.TryDelete(raw);
+            throw;
+        }
+
         // the corrected transcript is now the newest version of it: the next
         // run must not correct it again (and a real change makes the
         // transcript newer than the raw copy, triggering the re-correction)
@@ -335,7 +386,8 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> AttributeSpeakersAsync(
         string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null,
-        string language = "auto", VadSettings? vad = null, bool preferEnhanced = false)
+        string language = "auto", VadSettings? vad = null, bool preferEnhanced = false,
+        CancellationToken cancellationToken = default)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -360,7 +412,7 @@ public sealed class RecordingService
         string? vadModel = null;
         if (vad is not null)
         {
-            vadModel = await _ensureModel(Models.VadModel).ConfigureAwait(false);
+            vadModel = await _ensureModel(Models.VadModel, cancellationToken).ConfigureAwait(false);
         }
 
         var tsv = baseName + ".tsv";
@@ -370,14 +422,14 @@ public sealed class RecordingService
             // re-run whisper (regenerates the txt and the derived tsv)
             Milestone($"{id}: the transcript predates the timing output - re-transcribing ...");
             var whisperBin = _findTool(Tools.Whisper);
-            var modelPath = await _ensureModel(whisper).ConfigureAwait(false);
+            var modelPath = await _ensureModel(whisper, cancellationToken).ConfigureAwait(false);
             Action<string>? onLogLine = LogLine is not null ? line => LogTool("whisper", line) : null;
             await Task.Run(
                 () => Transcriber.Transcribe(
                     whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
                     initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming,
-                    language: language, vad: vad, vadModel: vadModel))
-                .ConfigureAwait(false);
+                    language: language, vad: vad, vadModel: vadModel, cancellationToken: cancellationToken),
+                cancellationToken).ConfigureAwait(false);
         }
 
         var rttm = Diarization.RtFileFor(RecordingsDir, id);
@@ -390,16 +442,25 @@ public sealed class RecordingService
             Progress?.Invoke(null); // pyannote has no usable progress; indeterminate
             var (python, script) = await RequirePyannoteAsync().ConfigureAwait(false);
             Milestone($"{id}: attributing speakers ... on a CPU this can take a while");
-            (int rc, string output) = await Task.Run(
-                () => _runner(
-                    Diarization.BuildCommand(python, script, audio, rttm),
-                    Diarization.Environment(BaseDir, hfToken),
-                    Diarization.TimeoutMs)).ConfigureAwait(false);
-            if (rc != 0 || !File.Exists(rttm))
+            try
             {
-                throw new ProcessingException(
-                    $"speaker attribution failed (exit code {rc}): {Transcriber.Tail(output)}",
-                    "check the Hugging Face token and accept the terms at hf.co/pyannote/speaker-diarization-community-1, then try again");
+                (int rc, string output) = await Task.Run(
+                    () => Diarization.Run(
+                        python, script, audio, rttm, BaseDir, hfToken, _runner,
+                        streaming: _lineStreaming, cancellationToken: cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
+                if (rc != 0 || !File.Exists(rttm))
+                {
+                    throw new ProcessingException(
+                        $"speaker attribution failed (exit code {rc}): {Transcriber.Tail(output)}",
+                        "check the Hugging Face token and accept the terms at hf.co/pyannote/speaker-diarization-community-1, then try again");
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // an interrupted diarization must not leave a half RTTM that idempotency would treat as done
+                Provisioner.TryDelete(rttm);
+                throw;
             }
         }
 
@@ -551,7 +612,7 @@ public sealed class RecordingService
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        SystemInfo? system = null, string backend = "cpu")
+        SystemInfo? system = null, string backend = "cpu", CancellationToken cancellationToken = default)
     {
         if (items.Count == 0)
         {
@@ -563,21 +624,22 @@ public sealed class RecordingService
         var done = 0;
         foreach (var item in items)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var id = item.Id;
             Milestone($"processing {id} ({DescribeSource(item.Source)}) ...");
             if (item.Source is "ble" or "usb")
             {
-                await DownloadAsync(id, item.Source, item.Mount).ConfigureAwait(false);
+                await DownloadAsync(id, item.Source, item.Mount, cancellationToken).ConfigureAwait(false);
             }
             else if (item.Source == "cloud")
             {
-                await DownloadCloudAsync(id).ConfigureAwait(false);
+                await DownloadCloudAsync(id, cancellationToken).ConfigureAwait(false);
             }
             else if (item.SourceFile is not null)
             {
                 // the import owns the id (SanitizeId of the file name); for an
                 // empty stem it differs from the precomputed one
-                var audio = await ImportAsync(item.SourceFile).ConfigureAwait(false);
+                var audio = await ImportAsync(item.SourceFile, cancellationToken).ConfigureAwait(false);
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
@@ -586,27 +648,28 @@ public sealed class RecordingService
             var itemPrompt = item.InitialPrompt ?? initialPrompt;
             if (item.AudioEnhance)
             {
-                await EnhanceAudioAsync(id).ConfigureAwait(false);
+                await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
             await TranscribeAsync(
-                id, itemWhisper, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance)
+                id, itemWhisper, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance,
+                cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             if (item.AttributeSpeakers ?? attributeSpeakers)
             {
                 await AttributeSpeakersAsync(
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
-                    preferEnhanced: item.AudioEnhance)
+                    preferEnhanced: item.AudioEnhance, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
             }
 
             if (item.Spelling is { } spelling)
             {
-                await CorrectTranscriptAsync(id, spelling.Model, spelling.Dictionary)
+                await CorrectTranscriptAsync(id, spelling.Model, spelling.Dictionary, cancellationToken)
                     .ConfigureAwait(false);
             }
 
-            await SummarizeAsync(id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend))
+            await SummarizeAsync(id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend), cancellationToken)
                 .ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
@@ -642,12 +705,13 @@ public sealed class RecordingService
         string backend, string? mount, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu")
+        string computeBackend = "cpu", CancellationToken cancellationToken = default)
     {
         var plaude = RequirePlaud();
         Milestone("listing recordings on the device ...");
         var device = await Task.Run(
-            () => Plaud.ListRecordings(plaude, _plaude, backend, mount)).ConfigureAwait(false);
+            () => Plaud.ListRecordings(plaude, _plaude, backend, mount, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
         var pending = device
             .Where(r => Plaud.IsDownloaded(RecordingsDir, r.Id) is false)
             .OrderBy(r => r.StartedAtUnixSeconds)
@@ -661,30 +725,30 @@ public sealed class RecordingService
         return await ProcessItemsAsync(
             [.. pending.Select(r => new WorkItem(r.Id, backend, mount, Language: language, Vad: vad))],
             whisper, llama, initialPrompt, attributeSpeakers, hfToken,
-            system, computeBackend).ConfigureAwait(false);
+            system, computeBackend, cancellationToken).ConfigureAwait(false);
     }
 
     // -- Plaud cloud -------------------------------------------------------------
 
     /// <summary>Lists the recordings in the Plaud cloud account (most recent first).</summary>
-    public async Task<IReadOnlyList<CloudFile>> ListCloud()
+    public async Task<IReadOnlyList<CloudFile>> ListCloud(CancellationToken cancellationToken = default)
     {
         var (node, cli) = RequirePlaudCloud();
         return await Task.Run(
-            () => PlaudCloud.ListCloud(node, cli, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir)))
-            .ConfigureAwait(false);
+            () => PlaudCloud.ListCloud(node, cli, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir), cancellationToken),
+            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs one already-built plaud-cloud-CLI command (e.g. the login) with the CLI environment.</summary>
-    public Task<(int ReturnCode, string Stdout, string Stderr)> RunCloudAsync(string[] command, int timeoutMs) =>
-        Task.Run(() => _cloudCommand(command, timeoutMs, PlaudCloudToolchain.Environment(BaseDir)));
+    public Task<(int ReturnCode, string Stdout, string Stderr)> RunCloudAsync(string[] command, int timeoutMs, CancellationToken cancellationToken = default) =>
+        Task.Run(() => _cloudCommand(command, timeoutMs, PlaudCloudToolchain.Environment(BaseDir), cancellationToken), cancellationToken);
 
     /// <summary>
     /// Downloads one cloud recording into <c>&lt;recordingsDir&gt;/&lt;id&gt;/</c>:
     /// the CLI hands out a 24-hour presigned URL, this app downloads the audio
     /// (the file's magic bytes decide its extension). Returns the audio path.
     /// </summary>
-    public async Task<string> DownloadCloudAsync(string id)
+    public async Task<string> DownloadCloudAsync(string id, CancellationToken cancellationToken = default)
     {
         var existing = Plaud.FindAudio(RecordingsDir, id);
         if (existing is not null)
@@ -697,8 +761,8 @@ public sealed class RecordingService
         Milestone($"fetching the download URL for {id} ...");
         var (node, cli) = RequirePlaudCloud();
         var url = await Task.Run(
-            () => PlaudCloud.GetAudioUrl(node, cli, id, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir)))
-            .ConfigureAwait(false);
+            () => PlaudCloud.GetAudioUrl(node, cli, id, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir), cancellationToken),
+            cancellationToken).ConfigureAwait(false);
         Milestone("downloading audio ...");
 
         var dest = Plaud.RecordingDir(RecordingsDir, id);
@@ -730,7 +794,12 @@ public sealed class RecordingService
 
         try
         {
-            await _downloadFile(new Uri(url), part, onProgress, CancellationToken.None).ConfigureAwait(false);
+            await _downloadFile(new Uri(url), part, onProgress, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            Provisioner.TryDelete(part);
+            throw;
         }
         catch (Exception exc)
         {
@@ -757,25 +826,27 @@ public sealed class RecordingService
         string id, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu", bool audioEnhance = false)
+        string computeBackend = "cpu", bool audioEnhance = false, CancellationToken cancellationToken = default)
     {
         Milestone($"processing {id} (Plaud cloud) ...");
-        await DownloadCloudAsync(id).ConfigureAwait(false);
+        await DownloadCloudAsync(id, cancellationToken).ConfigureAwait(false);
         if (audioEnhance)
         {
-            await EnhanceAudioAsync(id).ConfigureAwait(false);
+            await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         await TranscribeAsync(
-            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance).ConfigureAwait(false);
+            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         if (attributeSpeakers)
         {
             await AttributeSpeakersAsync(
-                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance)
+                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
+                cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend))
+        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend), cancellationToken)
             .ConfigureAwait(false);
         Milestone($"{id}: done");
     }
@@ -788,7 +859,7 @@ public sealed class RecordingService
     /// with ffmpeg (already-FLAC files are copied as-is). Returns the audio
     /// path. Re-running with the same file is a no-op.
     /// </summary>
-    public async Task<string> ImportAsync(string sourceFile)
+    public async Task<string> ImportAsync(string sourceFile, CancellationToken cancellationToken = default)
     {
         if (!File.Exists(sourceFile))
         {
@@ -807,19 +878,28 @@ public sealed class RecordingService
         var dest = Path.Combine(Plaud.RecordingDir(RecordingsDir, id), id + ".flac");
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var extension = Path.GetExtension(sourceFile).ToLowerInvariant();
-        if (extension == ".flac")
+        try
         {
-            Milestone($"importing {Path.GetFileName(sourceFile)} ...");
-            await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true)).ConfigureAwait(false);
+            if (extension == ".flac")
+            {
+                Milestone($"importing {Path.GetFileName(sourceFile)} ...");
+                await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true), cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
+                await Task.Run(
+                    () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone,
+                        onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
+                        streaming: _lineStreaming, cancellationToken: cancellationToken),
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
-        else
+        catch (OperationCanceledException)
         {
-            var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
-            await Task.Run(
-                () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone,
-                    onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
-                    streaming: _lineStreaming))
-                .ConfigureAwait(false);
+            // an interrupted import must not leave a half FLAC that idempotency would treat as done
+            Provisioner.TryDelete(dest);
+            throw;
         }
 
         Milestone($"{id}: audio saved");
@@ -836,25 +916,27 @@ public sealed class RecordingService
         string sourceFile, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu", bool audioEnhance = false)
+        string computeBackend = "cpu", bool audioEnhance = false, CancellationToken cancellationToken = default)
     {
-        var audio = await ImportAsync(sourceFile).ConfigureAwait(false);
+        var audio = await ImportAsync(sourceFile, cancellationToken).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
         if (audioEnhance)
         {
-            await EnhanceAudioAsync(id).ConfigureAwait(false);
+            await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
         await TranscribeAsync(
-            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance).ConfigureAwait(false);
+            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         if (attributeSpeakers)
         {
             await AttributeSpeakersAsync(
-                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance)
+                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
+                cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend))
+        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend), cancellationToken)
             .ConfigureAwait(false);
         Milestone($"{id}: done");
         return id;

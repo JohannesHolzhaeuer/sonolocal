@@ -95,6 +95,34 @@ public static class Diarization
     };
 
     /// <summary>
+    /// Runs the pyannote driver for one recording and returns the exit code and
+    /// the combined output. The plain runner has no cancellation token, so a
+    /// cancellable run goes through the streaming seam (which forwards the token
+    /// to the process).
+    /// </summary>
+    public static (int ReturnCode, string Output) Run(
+        string python,
+        string script,
+        string audio,
+        string rttm,
+        string baseDir,
+        string hfToken,
+        SystemDetector.Runner runner,
+        ProcessRunner.StreamingRunner? streaming = null,
+        CancellationToken cancellationToken = default)
+    {
+        var command = BuildCommand(python, script, audio, rttm);
+        if (cancellationToken.CanBeCanceled)
+        {
+            var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("pyannote"))(
+                command, TimeoutMs, onStdoutLine: null, onStderrLine: null, cancellationToken);
+            return (rc, stdout + "\n" + stderr);
+        }
+
+        return runner(command, Environment(baseDir, hfToken), TimeoutMs);
+    }
+
+    /// <summary>
     /// Parses RTTM lines: <c>SPEAKER &lt;file&gt; &lt;channel&gt; &lt;start&gt;
     /// &lt;duration&gt; [...]</c> - the first field must be the <c>SPEAKER</c>
     /// type, and the speaker id is the first non-<c>&lt;NA&gt;</c> field after

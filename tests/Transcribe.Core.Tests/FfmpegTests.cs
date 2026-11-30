@@ -51,7 +51,7 @@ public class FfmpegTests
             "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
             _ => { },
             onLogLine: logLines.Add,
-            streaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 command = cmd;
                 onStdoutLine("");
@@ -76,7 +76,7 @@ public class FfmpegTests
                 "ffmpeg", source, dir.CreateFile("out.flac"),
                 (_, _, _) => (0, ""), _ => { },
                 onLogLine: _ => { },
-                streaming: (_, _, _, _) => (1, "bad input", "")));
+                streaming: (_, _, _, _, _) => (1, "bad input", "")));
         Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
         Assert.Contains("bad input", exc.Message);
     }
@@ -245,7 +245,7 @@ public class FfmpegTests
             "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
             _ => { }, new AudioEnhanceSettings(),
             onLogLine: logLines.Add,
-            streaming: (cmd, _, onStdoutLine, onStderrLine) =>
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
             {
                 command = cmd;
                 onStderrLine("size= 11KiB time=00:00:01.00 speed=34.9x");

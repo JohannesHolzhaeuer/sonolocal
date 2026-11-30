@@ -156,13 +156,13 @@ public class PlaudTests
     }
 
     private static ProcessRunner.CommandRunner Capturing((string[] Command, int Timeout)?[] sink, (int Rc, string Out, string Err) result) =>
-        (cmd, timeoutMs, _) =>
+        (cmd, timeoutMs, _, _) =>
         {
             sink[0] = (cmd, timeoutMs);
             return result;
         };
 
-    private static ProcessRunner.CommandRunner Ok(string stdout) => (_, _, _) => (Plaud.ExitOk, stdout, "");
+    private static ProcessRunner.CommandRunner Ok(string stdout) => (_, _, _, _) => (Plaud.ExitOk, stdout, "");
 
     [Fact]
     public void ListRecordings_BuildsCommandAndParses()
@@ -192,7 +192,7 @@ public class PlaudTests
     [Fact]
     public void ListRecordings_NonZeroExitThrowsMappedError()
     {
-        ProcessRunner.CommandRunner runner = (_, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
+        ProcessRunner.CommandRunner runner = (_, _, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
         Assert.Throws<PlaudException>(() => Plaud.ListRecordings("plaude", runner));
     }
 
@@ -208,7 +208,7 @@ public class PlaudTests
         using var dir = new TempDir();
         var dest = Plaud.RecordingDir(dir.Path, "1730000000");
         (string[] Command, int Timeout)?[] seen = [(null, 0)];
-        var runner = (ProcessRunner.CommandRunner)((cmd, timeoutMs, _) =>
+        var runner = (ProcessRunner.CommandRunner)((cmd, timeoutMs, _, _) =>
         {
             seen[0] = (cmd, timeoutMs);
             Directory.CreateDirectory(dest);
@@ -234,7 +234,7 @@ public class PlaudTests
         using var dir = new TempDir();
         var dest = Plaud.RecordingDir(dir.Path, "1730000001");
         (string[] Command, int Timeout)?[] seen = [(null, 0)];
-        var runner = (ProcessRunner.CommandRunner)((cmd, _, _) =>
+        var runner = (ProcessRunner.CommandRunner)((cmd, _, _, _) =>
         {
             seen[0] = (cmd, 0);
             Directory.CreateDirectory(dest);
@@ -265,7 +265,7 @@ public class PlaudTests
     public void PullOne_NonZeroExitThrowsMappedError()
     {
         using var dir = new TempDir();
-        ProcessRunner.CommandRunner runner = (_, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
+        ProcessRunner.CommandRunner runner = (_, _, _, _) => (Plaud.ExitDeviceUnreachable, "gone", "");
         var exc = Assert.Throws<PlaudException>(() => Plaud.PullOne("plaude", runner, "1", dir.Path));
         Assert.Contains("unreachable", exc.Message);
     }

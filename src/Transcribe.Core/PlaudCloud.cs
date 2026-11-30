@@ -56,9 +56,10 @@ public static class PlaudCloud
 
     /// <summary>Lists the recordings in the Plaud account (page 1, most recent first).</summary>
     public static IReadOnlyList<CloudFile> ListCloud(
-        string node, string cli, ProcessRunner.CommandRunner command, IDictionary<string, string> environment)
+        string node, string cli, ProcessRunner.CommandRunner command, IDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
     {
-        var (rc, stdout, stderr) = command(FilesCommand(node, cli), ListTimeoutMs, environment);
+        var (rc, stdout, stderr) = command(FilesCommand(node, cli), ListTimeoutMs, environment, cancellationToken);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stdout, stderr);
@@ -69,9 +70,10 @@ public static class PlaudCloud
 
     /// <summary>Fetches the 24-hour presigned download URL of one cloud recording.</summary>
     public static string GetAudioUrl(
-        string node, string cli, string fileId, ProcessRunner.CommandRunner command, IDictionary<string, string> environment)
+        string node, string cli, string fileId, ProcessRunner.CommandRunner command, IDictionary<string, string> environment,
+        CancellationToken cancellationToken = default)
     {
-        var (rc, stdout, stderr) = command(AudioUrlCommand(node, cli, fileId), AudioTimeoutMs, environment);
+        var (rc, stdout, stderr) = command(AudioUrlCommand(node, cli, fileId), AudioTimeoutMs, environment, cancellationToken);
         if (rc != ExitOk)
         {
             throw DescribeFailure(rc, stdout, stderr);
