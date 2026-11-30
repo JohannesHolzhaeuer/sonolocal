@@ -127,7 +127,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
                 runPrompt,
                 context.SpeakerAttribution, context.HfToken,
                 system: context.System, backend: context.LlamaBackend,
-                cancellationToken: _cts.Token);
+                cancellationToken: _cts.Token, nameSpeakers: NameSpeakersDuringRunAsync);
             StatusText.Text = $"All done — {done} recording(s) processed. "
                 + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
@@ -297,35 +297,84 @@ public sealed partial class ProcessingPage : WorkbenchPage
         }
 
         var sections = context.Items
-            .Select(i =>
-            {
-                var file = PlaudState.LoadFileSettings(i.Item.Id, context.BaseDir);
-                var saved = file?.Speakers
-                    ?? new Dictionary<string, string>(StringComparer.Ordinal);
-                // the suggestions: the recording's profile pool (when it has
-                // one) plus the names the recording already has
-                var profile = i.Settings.Profile is { } name
-                    ? context.Profiles.FirstOrDefault(p => p.Name == name)
-                    : null;
-                return new SpeakerNamesSection(
-                    i.Item.Id,
-                    _recordings.SpeakerProfiles(i.Item.Id),
-                    saved,
-                    SpeakerNaming.Options(profile?.Speakers, saved));
-            })
+            .Select(i => SpeakerSection(context, i.Item.Id, i.Settings))
             .Where(s => s.Profiles.Count > 0)
             .ToList();
+        await ShowSpeakerNamesAsync(sections, context, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Marshals the service's post-attribution callback to the UI thread and
+    /// keeps the pipeline paused until the naming dialog is dismissed.
+    /// </summary>
+    private Task NameSpeakersDuringRunAsync(string id, CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                if (_context is { } context)
+                {
+                    var section = SpeakerSection(context, id);
+                    if (section.Profiles.Count > 0)
+                    {
+                        await ShowSpeakerNamesAsync([section], context, cancellationToken);
+                    }
+                }
+
+                completion.TrySetResult(true);
+            }
+            catch (Exception exc)
+            {
+                completion.TrySetException(exc);
+            }
+        }))
+        {
+            completion.TrySetException(new InvalidOperationException("the processing window is no longer available"));
+        }
+
+        return completion.Task;
+    }
+
+    private SpeakerNamesSection SpeakerSection(
+        WorkbenchContext context, string id, FileSettings? settings = null)
+    {
+        var file = settings ?? PlaudState.LoadFileSettings(id, context.BaseDir);
+        var saved = file?.Speakers
+            ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        // the suggestions: the recording's profile pool (when it has one)
+        // plus the names the recording already has
+        var profile = file?.Profile is { } name
+            ? context.Profiles.FirstOrDefault(p => p.Name == name)
+            : null;
+        return new SpeakerNamesSection(
+            id,
+            _recordings.SpeakerProfiles(id),
+            saved,
+            SpeakerNaming.Options(profile?.Speakers, saved));
+    }
+
+    private async Task ShowSpeakerNamesAsync(
+        IReadOnlyList<SpeakerNamesSection> sections,
+        WorkbenchContext context,
+        CancellationToken cancellationToken)
+    {
         if (sections.Count == 0)
         {
             return;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         var dialog = new SpeakerNamesDialog(sections)
         {
             XamlRoot = XamlRoot,
         };
         dialog.NamesSaved += (_, names) => SaveSpeakerNames(names, context);
+        using var registration = cancellationToken.Register(
+            () => DispatcherQueue.TryEnqueue(dialog.Hide));
         await dialog.ShowAsync();
+        cancellationToken.ThrowIfCancellationRequested();
     }
 
     private void SaveSpeakerNames(

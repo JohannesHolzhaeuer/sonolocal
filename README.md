@@ -269,13 +269,16 @@ audio, so re-running the step re-labels the transcript instantly without
 re-running the model; transcripts that predate the per-line timing output
 are re-transcribed once first.
 
-After a run with attribution, "Name speakers ..." opens the naming
-dialog: per recording and per speaker the speaking time and a few of the
+When attribution is enabled, the naming dialog opens immediately after the
+"attributing speakers" step and before spelling correction and summarization:
+per recording and per speaker it shows the speaking time and a few of the
 speaker's lines (to recognize who is who), and a name box whose dropdown
 offers the profile's pool of speaker names plus the names the recording
-already has — a new name can be typed as well. The names are saved per
-recording (not in the profile) and re-label the transcript instantly
-without re-running the diarization.
+already has — a new name can be typed as well. Saving names re-labels the
+transcript before the next model reads it; dismissing the dialog keeps the
+generic labels. The names are saved per recording (not in the profile), and
+"Name speakers ..." remains available after a run for later edits without
+re-running the diarization.
 
 Every step is idempotent — a step is skipped when its output file already
 exists — so an interrupted run can be started again and picks up where it

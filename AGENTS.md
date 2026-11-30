@@ -68,7 +68,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Vad.cs                       # whisper VAD settings
 │   ├── WhisperPrompt.cs             # initial prompt from recording type and dictionary
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
-│   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → summarize)
+│   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → attribute → name → summarize)
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)

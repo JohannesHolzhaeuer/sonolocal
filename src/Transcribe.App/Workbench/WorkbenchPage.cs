@@ -18,7 +18,7 @@ public sealed record WorkbenchItem(
 {
     /// <summary>
     /// The per-file settings (the applied profile; the speaker names are
-    /// added after the run); persisted in <c>plaud.json</c> keyed by the
+    /// added after attribution); persisted in <c>plaud.json</c> keyed by the
     /// recording id.
     /// </summary>
     public FileSettings Settings { get; init; } = new();

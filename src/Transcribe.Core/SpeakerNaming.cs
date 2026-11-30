@@ -1,8 +1,8 @@
 namespace Transcribe.Core;
 
 /// <summary>
-/// The speaker naming (in the dialog after a run with speaker attribution):
-/// the names to offer for a speaker.
+/// The speaker naming (in the dialog after attribution, before summarization,
+/// or when editing names after a run): the names to offer for a speaker.
 /// </summary>
 public static class SpeakerNaming
 {
