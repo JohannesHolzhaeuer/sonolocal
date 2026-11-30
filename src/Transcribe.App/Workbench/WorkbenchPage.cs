@@ -18,7 +18,7 @@ public sealed record WorkbenchItem(
 {
     /// <summary>
     /// The per-file settings (the applied profile; the speaker names are
-    /// added after attribution); persisted in <c>plaud.json</c> keyed by the
+    /// added after attribution); persisted in <c>transcribe.json</c> keyed by the
     /// recording id.
     /// </summary>
     public FileSettings Settings { get; init; } = new();
@@ -96,7 +96,7 @@ public sealed class WorkbenchContext
     public string Source { get; set; } = "device";
 
     /// <summary>
-    /// Whether a source is remembered (saved in <c>plaud.json</c>): a new run
+    /// Whether a source is remembered (saved in <c>transcribe.json</c>): a new run
     /// starts at the remembered source's file list, the source page is skipped.
     /// </summary>
     public bool RememberSource { get; set; }

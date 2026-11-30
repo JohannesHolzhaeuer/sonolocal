@@ -21,7 +21,7 @@
             <TextBox x:Name="TokenBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnTokenChanged" />
             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap">
                 A free token from huggingface.co/settings/tokens. It is only used to download
-                the gated models from Hugging Face and is stored in plaud.json. The model terms
+                the gated models from Hugging Face and is stored in transcribe.json. The model terms
                 must be accepted at hf.co/pyannote/speaker-diarization-community-1.
             </TextBlock>
         </StackPanel>

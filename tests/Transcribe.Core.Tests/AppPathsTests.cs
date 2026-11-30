@@ -34,7 +34,37 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
         Assert.Equal(@"D:\recordings", PlaudState.LoadRecordingsDir(dir.Path));
+        Assert.Equal("transcribe.json", PlaudState.FileName);
         Assert.True(File.Exists(Path.Combine(dir.Path, PlaudState.FileName)));
+        Assert.False(File.Exists(Path.Combine(dir.Path, "plaud.json")));
+    }
+
+    [Fact]
+    public void Load_ReadsLegacyPlaudFileWhenTranscribeFileIsMissing()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, "plaud.json"),
+            """{"schema": 14, "recordings_dir": "D:\\legacy", "language": "de"}""");
+
+        var settings = PlaudState.Load(dir.Path)!;
+
+        Assert.Equal(@"D:\legacy", settings.RecordingsDir);
+        Assert.Equal("de", settings.Language);
+    }
+
+    [Fact]
+    public void Load_PrefersTranscribeFileOverLegacyPlaudFile()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 14, "recordings_dir": "D:\\new"}""");
+        File.WriteAllText(
+            Path.Combine(dir.Path, "plaud.json"),
+            """{"schema": 14, "recordings_dir": "D:\\legacy"}""");
+
+        Assert.Equal(@"D:\new", PlaudState.Load(dir.Path)!.RecordingsDir);
     }
 
     [Fact]
@@ -409,7 +439,7 @@ public class PlaudStateTests
     public void SaveSource_RemembersAndClearsKeepingTheOtherSettings()
     {
         using var dir = new TempDir();
-        // no plaud.json yet: the convenience starts from the defaults
+        // no transcribe.json yet: the convenience starts from the defaults
         PlaudState.SaveSource("local", dir.Path);
         var remembered = PlaudState.Load(dir.Path)!;
         Assert.Equal("local", remembered.Source);
@@ -460,8 +490,8 @@ public class PlaudStateTests
     public void SaveInputDir_RemembersAndClearsKeepingTheOtherSettings()
     {
         using var dir = new TempDir();
-        Assert.Null(PlaudState.LoadInputDir(dir.Path)); // no plaud.json yet
-        // no plaud.json yet: the convenience starts from the defaults
+        Assert.Null(PlaudState.LoadInputDir(dir.Path)); // no transcribe.json yet
+        // no transcribe.json yet: the convenience starts from the defaults
         PlaudState.SaveInputDir(@"D:\inbox", dir.Path);
         var remembered = PlaudState.Load(dir.Path)!;
         Assert.Equal(@"D:\inbox", remembered.InputDir);

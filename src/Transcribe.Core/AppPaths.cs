@@ -62,7 +62,7 @@ public sealed record PlaudSettings(
 }
 
 /// <summary>
-/// The per-recording settings (saved in <c>plaud.json</c> under <c>files</c>,
+/// The per-recording settings (saved in <c>transcribe.json</c> under <c>files</c>,
 /// keyed by the recording id): the applied profile (by name, <see
 /// langword="null"/> = none, the run-wide defaults apply) and the
 /// user-chosen speaker names (keyed by the raw diarization id, <see
@@ -90,7 +90,7 @@ public sealed record FileSettings
 
 /// <summary>
 /// A named settings bundle the user can apply to individual recordings
-/// (saved in <c>plaud.json</c> under <c>profiles</c>): the recording's
+/// (saved in <c>transcribe.json</c> under <c>profiles</c>): the recording's
 /// language, the whisper hint (recording type + dictionary), the speaker
 /// attribution, the pool of speaker names (the suggestions the naming dialog
 /// offers after the diarization; <see langword="null"/> = none), the explicit
@@ -236,7 +236,7 @@ public sealed record ResolvedProfile(
     VadSettings? Vad);
 
 /// <summary>
-/// Persistent Plaud state (<c>plaud.json</c>) in the base directory. Remembers
+/// Persistent application state (<c>transcribe.json</c>) in the base directory. Remembers
 /// where Plaud Note recordings are saved, how they are pulled (backend + USB
 /// mount point), which models the workbench should use, the optional whisper
 /// initial-prompt settings, the optional speaker attribution (Hugging Face
@@ -254,11 +254,14 @@ public sealed record ResolvedProfile(
 /// configurable) files load with the defaults filled in; legacy profile model
 /// keys and input handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
-/// their move into the profile; those are ignored.
+/// their move into the profile; those are ignored. The former <c>plaud.json</c>
+/// is read as a fallback when <c>transcribe.json</c> does not exist; saving always
+/// writes <c>transcribe.json</c>.
 /// </summary>
 public static class PlaudState
 {
-    public const string FileName = "plaud.json";
+    public const string FileName = "transcribe.json";
+    private const string LegacyFileName = "plaud.json";
     public const int SchemaVersion = 14;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
@@ -277,10 +280,18 @@ public static class PlaudState
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
 
+    private static string LegacyStateFile(string? baseDir = null) =>
+        Path.Combine(baseDir ?? AppPaths.BaseDir, LegacyFileName);
+
     /// <summary>The saved settings, or <see langword="null"/> when not set / unreadable.</summary>
     public static PlaudSettings? Load(string? baseDir = null)
     {
         var path = StateFile(baseDir);
+        if (!File.Exists(path))
+        {
+            path = LegacyStateFile(baseDir);
+        }
+
         if (!File.Exists(path))
         {
             return null;
@@ -487,7 +498,7 @@ public static class PlaudState
         return profiles;
     }
 
-    /// <summary>One profile entry of <c>plaud.json</c> (the nulls/defaults are omitted).</summary>
+    /// <summary>One profile entry of <c>transcribe.json</c> (the nulls/defaults are omitted).</summary>
     private static object WriteProfile(Profile profile)
     {
         var entry = new Dictionary<string, object>
