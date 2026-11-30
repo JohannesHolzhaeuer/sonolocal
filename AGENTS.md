@@ -23,6 +23,11 @@ Distribution & self-provisioning design:
   installs the .NET Desktop Runtime 11 and Windows App Runtime 2 through
   WinGet before installing the MSIX; it never trusts a certificate itself.
   Self-contained offline zips remain release fallbacks.
+* The MSIX manifest contains both package and application descriptions and
+  references the complete app-list, tile, Store, badge, and splash assets in
+  `src/Transcribe.App/Assets/`. Store screenshots, promotional artwork, and
+  the optional 300×300 listing icon are Partner Center uploads, not package
+  assets. Keep the Plaud independence notice in both manifest descriptions.
 * On **first start** it shows a **setup wizard** that checks whether all
   needed tools are available and downloads or builds the missing ones
   (Whisper with GPU support, a Llama runtime, ...).
@@ -90,6 +95,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   └── AtomicWrite.cs               # atomic JSON state writes
 ├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
+│   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
 │   ├── SpeakerNamesDialog.xaml(.cs) # the speaker-naming dialog (profile pool ∪ the file's saved names)
