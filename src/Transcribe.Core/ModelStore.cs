@@ -1,39 +1,55 @@
 namespace Transcribe.Core;
 
+/// <summary>The byte-level progress of one model download.</summary>
+public sealed record ModelDownloadProgress(ModelInfo Model, long BytesDownloaded, long? TotalBytes);
+
 /// <summary>
 /// Downloads and caches the inference models under
-/// <c>&lt;base&gt;/models/&lt;family&gt;/</c> (whisper <c>.bin</c>, llama
-/// <c>.gguf</c>). Files are downloaded to a <c>.part</c> sibling and moved into
-/// place, so a cached model is always complete and a failed download leaves no
-/// half file behind. The download seam is injectable (no real network in tests).
+/// <c>&lt;models&gt;/&lt;family&gt;/</c> (whisper <c>.bin</c>, llama <c>.gguf</c>).
+/// The default model root is <c>&lt;base&gt;/models</c>; a custom root can be
+/// supplied for machines where the application-data drive has too little space.
+/// Files are downloaded to a <c>.part</c> sibling and moved into place, so a
+/// cached model is always complete and a failed download leaves no half file
+/// behind. The download seam is injectable (no real network in tests).
 /// </summary>
 public sealed class ModelStore
 {
     private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Action<string> _milestone;
     private readonly Action<double?>? _progress;
+    private readonly Action<ModelDownloadProgress>? _downloadProgress;
 
     /// <summary>Base directory (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
+
+    /// <summary>Root directory containing the per-family model directories.</summary>
+    public string ModelsDir { get; }
 
     public ModelStore(
         string baseDir,
         Provisioner.DownloadFile? downloadFile = null,
         Action<string>? milestone = null,
-        Action<double?>? progress = null)
+        Action<double?>? progress = null,
+        string? modelsDir = null,
+        Action<ModelDownloadProgress>? downloadProgress = null)
     {
         BaseDir = baseDir;
+        ModelsDir = modelsDir ?? ModelsRoot(baseDir);
         _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
         _milestone = milestone ?? (_ => { });
         _progress = progress;
+        _downloadProgress = downloadProgress;
     }
 
-    /// <summary>Directory the models of one family are cached in.</summary>
+    /// <summary>The default model root below an application base directory.</summary>
+    public static string ModelsRoot(string baseDir) => Path.Combine(baseDir, "models");
+
+    /// <summary>Directory the models of one family are cached in by default.</summary>
     public static string ModelDir(string baseDir, ModelInfo model) =>
-        Path.Combine(baseDir, "models", model.Family);
+        Path.Combine(ModelsRoot(baseDir), model.Family);
 
     /// <summary>Path the model file is cached at (and created by <see cref="EnsureAsync"/>).</summary>
-    public string ModelPath(ModelInfo model) => Path.Combine(ModelDir(BaseDir, model), model.File);
+    public string ModelPath(ModelInfo model) => Path.Combine(ModelsDir, model.Family, model.File);
 
     /// <summary>
     /// Returns the cached path of the model, downloading it first when missing.
@@ -47,8 +63,7 @@ public sealed class ModelStore
             return path;
         }
 
-        var dir = ModelDir(BaseDir, model);
-        Directory.CreateDirectory(dir);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var part = path + ".part";
         if (File.Exists(part))
         {
@@ -66,7 +81,7 @@ public sealed class ModelStore
         string sha256;
         try
         {
-            sha256 = await _downloadFile(model.DownloadUrl, part, OnProgress(), cancellationToken).ConfigureAwait(false);
+            sha256 = await _downloadFile(model.DownloadUrl, part, OnProgress(model), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
@@ -78,9 +93,9 @@ public sealed class ModelStore
         return path;
     }
 
-    private Action<long, long?>? OnProgress()
+    private Action<long, long?>? OnProgress(ModelInfo model)
     {
-        if (_progress is not { } progress)
+        if (_progress is null && _downloadProgress is null)
         {
             return null;
         }
@@ -95,13 +110,15 @@ public sealed class ModelStore
                 if (!reportedNull)
                 {
                     reportedNull = true;
-                    progress(null);
+                    _progress?.Invoke(null);
+                    _downloadProgress?.Invoke(new ModelDownloadProgress(model, done, total));
                 }
             }
             else if (p != lastPercent)
             {
                 lastPercent = p;
-                progress(p);
+                _progress?.Invoke(p);
+                _downloadProgress?.Invoke(new ModelDownloadProgress(model, done, total));
             }
         };
     }

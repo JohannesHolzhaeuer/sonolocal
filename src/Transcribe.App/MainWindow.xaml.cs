@@ -56,14 +56,16 @@ public sealed partial class MainWindow : Window
             AppPaths.DefaultRecordingsDir,
             milestone: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowMilestone(line)),
             progress: percent => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowProgress(percent)),
-            logLine: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowLogLine(line)));
+            logLine: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowLogLine(line)),
+            modelDownloadProgress: progress => DispatcherQueue.TryEnqueue(
+                () => _workbenchCurrent?.ShowModelDownloadProgress(progress)));
 
         _wizardPages =
         [
             new WelcomePage(),
             new SystemPage(),
             new ToolsPage(),
-            new ModelsPage(),
+            new ModelsPage(this),
             new RecordingsPage(),
             new SpeakersPage(),
             new DonePage(),
@@ -179,11 +181,13 @@ public sealed partial class MainWindow : Window
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";
         _workbenchContext.Mount = settings?.Mount;
         _workbenchContext.RecordingsDir = settings?.RecordingsDir ?? AppPaths.DefaultRecordingsDir;
+        _workbenchContext.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(_service.BaseDir);
         // the remembered input source: the start skips the source page and
         // opens the file list of the remembered source directly
         _workbenchContext.Source = settings?.Source ?? "device";
         _workbenchContext.RememberSource = settings?.Source is not null;
         _recordings.RecordingsDir = _workbenchContext.RecordingsDir;
+        _recordings.ModelsDir = _workbenchContext.ModelsDir;
 
         await EnterWorkbench(WorkbenchEntryPage());
     }

@@ -25,6 +25,7 @@ public sealed partial class DonePage : WizardPage
             PlaudState.Save(settings with
             {
                 RecordingsDir = context.RecordingsDir,
+                ModelsDir = context.ModelsDir,
                 WhisperModel = context.WhisperModel,
                 LlamaModel = context.LlamaModel,
                 SpeakerAttribution = context.SpeakerAttribution,
@@ -56,6 +57,7 @@ public sealed partial class DonePage : WizardPage
         }
 
         lines.Add($"recordings: {context.RecordingsDir}");
+        lines.Add($"models:     {context.ModelsDir}");
         SummaryText.Text = string.Join(Environment.NewLine, lines);
 
         var plaude = PlaudToolchain.FindInstalled(context.BaseDir) ?? Plaud.FindPlaud();

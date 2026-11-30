@@ -43,7 +43,8 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(
             @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "cloud")
+            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "cloud",
+            ModelsDir: @"E:\models")
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
@@ -69,6 +70,7 @@ public class PlaudStateTests
         Assert.Equal("hf_abc123", settings.HfToken);
         Assert.Equal("de", settings.Language);
         Assert.True(settings.AudioEnhance);
+        Assert.Equal(@"E:\models", settings.ModelsDir);
         Assert.Single(settings.Files);
         Assert.Equal("German doctors", settings.Files["rec1"].Profile);
         var profile = Assert.Single(settings.Profiles);
@@ -84,7 +86,20 @@ public class PlaudStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Llama-3.2-1B-Instruct-Q4_K_M.gguf", profile.CorrectModel);
         Assert.Equal("cloud", settings.Source);
-        Assert.Equal(10, PlaudState.SchemaVersion);
+        Assert.Equal(11, PlaudState.SchemaVersion);
+    }
+
+    [Fact]
+    public void Load_Schema10UsesTheDefaultModelDirectory()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 10, "recordings_dir": "D:\\recordings"}""");
+
+        var settings = PlaudState.Load(dir.Path)!;
+
+        Assert.Null(settings.ModelsDir);
     }
 
     [Fact]

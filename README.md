@@ -30,8 +30,9 @@ offers two forms:
 On first start the app detects the system and checks whether
 all needed tools are available,
 downloading or building whatever is missing (Whisper with GPU support, a Llama
-runtime, ...). Runtime tools and models live in `%APPDATA%\transcribe`; files
-needed to *build* anything go to `%TEMP%\transcribe` only.
+runtime, ...). Runtime tools live in `%APPDATA%\transcribe`; models default to
+its `models` subdirectory but can be stored in a custom directory. Files needed
+to *build* anything go to `%TEMP%\transcribe` only.
 
 At runtime the app uses system-specific binaries and builds:
 
@@ -80,7 +81,10 @@ The first start opens a guided wizard that mirrors what the old
    its own - the largest model that does wins (whisper large-v3 already on a
    32 GiB machine). The step shows the full model catalog with estimated
    runtime and RAM usage; the choices are the run-wide defaults afterwards
-   (a profile can override the models per recording).
+   (a profile can override the models per recording). The model directory can
+   also be changed here (default: `%APPDATA%\transcribe\models`); Whisper and
+   Llama subfolders are created below it. Changing it does not move existing
+   models, so previously downloaded models can be copied over manually.
 4. **Recordings** — chooses where recordings are saved (default: a
    `transcribe` subfolder of the Documents folder) and the pull backend
    (Bluetooth Low Energy or USB). The external
@@ -113,8 +117,8 @@ The base-directory layout after setup:
 ```
 %APPDATA%\transcribe/
 ├── environment.json       # doctor state (backends, tool versions/paths)
-├── plaud.json             # recordings directory, backend/mount, chosen models
-├── models/
+├── plaud.json             # recordings/model directories, backend/mount, chosen models
+├── models/                # default model directory (a custom directory can be selected)
 │   ├── whisper/           # cached Whisper models (.bin)
 │   └── llama/             # cached Llama models (.gguf)
 └── tools/
@@ -175,8 +179,9 @@ workbench is a short wizard-like flow — source, file list, run:
 3. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
    indeterminate), a timestamped log whose text can be selected and copied — milestones
-   plus the verbose output of ffmpeg, whisper and llama (a model that is
-   missing is downloaded right there, with its own log line) — and an "Open
+   plus the verbose output of ffmpeg, whisper and llama. A missing model is
+   downloaded right there with its own log line and a live status showing the
+   model name, downloaded bytes, total size when known, and percentage — and an "Open
    recordings folder" button. When everything is done — or after an error — "Start
    again" goes back to the source selection for the next run.
 

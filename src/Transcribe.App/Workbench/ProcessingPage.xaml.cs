@@ -58,6 +58,7 @@ public sealed partial class ProcessingPage : WorkbenchPage
         _started = false;
         _running = false;
         StatusText.Text = "";
+        ModelDownloadText.Text = "";
         LogText.Text = "";
         lock (_logLock)
         {
@@ -185,9 +186,25 @@ public sealed partial class ProcessingPage : WorkbenchPage
 
     // -- feedback from the service -------------------------------------------------
 
-    public override void ShowMilestone(string line) => Log(line);
+    public override void ShowMilestone(string line)
+    {
+        ModelDownloadText.Text = "";
+        Log(line);
+    }
 
     public override void ShowLogLine(string line) => Log(line);
+
+    public override void ShowModelDownloadProgress(ModelDownloadProgress progress)
+    {
+        var total = progress.TotalBytes is { } totalBytes
+            ? $" / {Provisioner.HumanSize(totalBytes)}"
+            : "";
+        var percent = Provisioner.Percent(progress.BytesDownloaded, progress.TotalBytes) is { } p
+            ? $" ({p}%)"
+            : "";
+        ModelDownloadText.Text = $"Downloading {progress.Model.Name}: "
+            + $"{Provisioner.HumanSize(progress.BytesDownloaded)}{total}{percent}";
+    }
 
     public override void ShowProgress(double? percent)
     {

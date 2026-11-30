@@ -24,6 +24,20 @@
                     <ComboBox x:Name="LlamaBox" HorizontalAlignment="Stretch"
                               SelectionChanged="OnModelChanged" />
                 </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="model directory" FontSize="12" Opacity="0.7" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ModelDirBox" FontFamily="Cascadia Mono" FontSize="12"
+                                 TextChanged="OnModelDirChanged" VerticalContentAlignment="Center" />
+                        <Button Grid.Column="1" Content="Browse ..." Click="OnChooseModelDir" />
+                    </Grid>
+                    <TextBlock FontSize="11" Opacity="0.65" TextWrapping="Wrap"
+                               Text="Downloaded Whisper and Llama models are kept here, in whisper and llama subfolders. Existing models are not moved." />
+                </StackPanel>
                 <TextBlock x:Name="ReasonText" TextWrapping="Wrap" Opacity="0.75" FontSize="13" />
             </StackPanel>
         </Border>

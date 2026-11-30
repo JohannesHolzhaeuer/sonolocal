@@ -14,10 +14,34 @@ public class ModelStoreTests
     public void ModelDir_And_ModelPath_UnderTheBaseDir()
     {
         using var dir = new TempDir();
+        Assert.Equal(Path.Combine(dir.Path, "models"), ModelStore.ModelsRoot(dir.Path));
         Assert.Equal(Path.Combine(dir.Path, "models", "whisper"), ModelStore.ModelDir(dir.Path, Whisper));
         var store = new ModelStore(dir.Path);
+        Assert.Equal(dir.Path, store.BaseDir);
+        Assert.Equal(Path.Combine(dir.Path, "models"), store.ModelsDir);
         Assert.Equal(Path.Combine(dir.Path, "models", "whisper", "ggml-base.bin"), store.ModelPath(Whisper));
         Assert.Equal(Path.Combine(dir.Path, "models", "llama", "Qwen3-8B-Q4_K_M.gguf"), store.ModelPath(Llama));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_UsesACustomModelsDirectory()
+    {
+        using var dir = new TempDir();
+        var modelsDir = Path.Combine(dir.Path, "large-drive-models");
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, _, _) =>
+            {
+                File.WriteAllBytes(dest, [1, 2, 3]);
+                return Task.FromResult("sha");
+            },
+            modelsDir: modelsDir);
+
+        var path = await store.EnsureAsync(Whisper);
+
+        Assert.Equal(modelsDir, store.ModelsDir);
+        Assert.Equal(Path.Combine(modelsDir, "whisper", "ggml-base.bin"), path);
+        Assert.True(File.Exists(path));
     }
 
     [Fact]
@@ -139,6 +163,32 @@ public class ModelStoreTests
         await store.EnsureAsync(Whisper);
 
                 Assert.Equal([(double?)null], reported);
+            }
+
+            [Theory]
+            [InlineData(100L)]
+            [InlineData(null)]
+            public async Task EnsureAsync_ReportsDetailedDownloadProgress(long? total)
+            {
+                using var dir = new TempDir();
+                var reported = new List<ModelDownloadProgress>();
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, progress, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1]);
+                        progress?.Invoke(50, total);
+                        progress?.Invoke(50, total);
+                        return Task.FromResult("sha");
+                    },
+                    downloadProgress: reported.Add);
+
+                await store.EnsureAsync(Whisper);
+
+                var update = Assert.Single(reported);
+                Assert.Same(Whisper, update.Model);
+                Assert.Equal(50, update.BytesDownloaded);
+                Assert.Equal(total, update.TotalBytes);
             }
 
             [Fact]
