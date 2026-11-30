@@ -82,7 +82,7 @@ public class PlaudStateTests
         Assert.True(profile.AudioEnhance);
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("cloud", settings.Source);
-        Assert.Equal(12, PlaudState.SchemaVersion);
+        Assert.Equal(13, PlaudState.SchemaVersion);
     }
 
     [Fact]
@@ -120,11 +120,32 @@ public class PlaudStateTests
         PlaudState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.Equal(12, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(13, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
         Assert.False(entry.TryGetProperty("correct_model", out _));
+    }
+
+    [Fact]
+    public void Load_Schema12MigratesAudioEnhanceToOn()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """
+            {"schema": 12, "recordings_dir": "D:\\recordings", "profiles": [
+              {"name": "Defaulted"},
+              {"name": "Off", "audio_enhance": false},
+              {"name": "Invalid", "audio_enhance": "follow"}
+            ]}
+            """);
+
+        var settings = PlaudState.Load(dir.Path)!;
+        Assert.True(settings.AudioEnhance);
+        Assert.True(settings.Profiles.Single(p => p.Name == "Defaulted").AudioEnhance);
+        Assert.False(settings.Profiles.Single(p => p.Name == "Off").AudioEnhance);
+        Assert.True(settings.Profiles.Single(p => p.Name == "Invalid").AudioEnhance);
     }
 
     [Fact]
@@ -326,15 +347,15 @@ public class PlaudStateTests
     }
 
     [Fact]
-    public void Load_Schema8HasNoAudioEnhance()
+    public void Load_Schema8DefaultsAudioEnhanceToOn()
     {
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, PlaudState.FileName),
             """{"schema": 8, "recordings_dir": "D:\\recordings", "profiles": [{"name": "p"}]}""");
         var loaded = PlaudState.Load(dir.Path)!;
-        Assert.False(loaded.AudioEnhance);
-        Assert.Null(Assert.Single(loaded.Profiles).AudioEnhance);
+        Assert.True(loaded.AudioEnhance);
+        Assert.True(Assert.Single(loaded.Profiles).AudioEnhance);
     }
 
     [Fact]
@@ -343,9 +364,11 @@ public class PlaudStateTests
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: true), dir.Path);
         Assert.True(PlaudState.Load(dir.Path)!.AudioEnhance);
-        // the default (false) is written too (the run-wide setting is explicit)
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: false), dir.Path);
         Assert.False(PlaudState.Load(dir.Path)!.AudioEnhance);
+        // the default (On) is written too (the run-wide setting is explicit)
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        Assert.True(PlaudState.Load(dir.Path)!.AudioEnhance);
     }
 
     [Fact]
@@ -514,7 +537,7 @@ public class PlaudStateTests
         Assert.Equal("word", meeting.Dictionary);
         Assert.True(meeting.SpeakerAttribution);
         Assert.False(doctor.AudioEnhance); // an explicit false is kept
-        Assert.Null(meeting.AudioEnhance); // a non-boolean is ignored (follow the run)
+        Assert.True(meeting.AudioEnhance); // a non-boolean migrates to the On default
         Assert.False(meeting.SpellingCorrection); // a non-boolean is ignored (off)
         // the pre-correction state has no key at all: off
         Assert.False(doctor.SpellingCorrection);
@@ -524,7 +547,7 @@ public class PlaudStateTests
     }
 
     [Fact]
-    public void Save_ProfilesOmitTheNullsAndDefaults()
+    public void Save_ProfilesWriteTheDefaults()
     {
         using var dir = new TempDir();
         PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
@@ -547,8 +570,8 @@ public class PlaudStateTests
         Assert.False(entry.TryGetProperty("llama_model", out _));
         Assert.False(entry.TryGetProperty("dictionary", out _));
         Assert.False(entry.TryGetProperty("speakers", out _));
-        // the tri-state audio enhancement: null (follow the run) is omitted
-        Assert.False(entry.TryGetProperty("audio_enhance", out _));
+        // the explicit audio enhancement default is written
+        Assert.True(entry.GetProperty("audio_enhance").GetBoolean());
         // the off spelling correction (with its default model) is omitted
         Assert.False(entry.TryGetProperty("spelling_correction", out _));
         Assert.False(entry.TryGetProperty("correct_model", out _));
@@ -614,7 +637,7 @@ public class PlaudStateTests
         Assert.Contains("Doctor appointment", summary);
         Assert.Contains("attribution", summary);
         Assert.Contains("1 speaker name", summary);
-        Assert.DoesNotContain("audio", summary); // the default (follow the run) is not shown
+        Assert.Contains("audio enhanced", summary); // On is the default
 
         var enhanced = new Profile("p", AudioEnhance: true);
         Assert.Contains("audio enhanced", enhanced.Summary);
@@ -672,7 +695,7 @@ public class PlaudStateTests
         Assert.Contains("doctor appointment", resolved.InitialPrompt);
         Assert.Contains("word", resolved.InitialPrompt);
         Assert.True(resolved.AttributeSpeakers);
-        Assert.True(resolved.AudioEnhance); // the profile does not set one: the run's value
+        Assert.True(resolved.AudioEnhance); // the profile's default is On
         Assert.True(resolved.SpellingCorrection);
         // the profile's language always wins over the run's; VAD follows the profile
         Assert.Equal("de", resolved.Language);
@@ -688,17 +711,15 @@ public class PlaudStateTests
         var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", "run lang", false, false);
         Assert.Equal("", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
-        Assert.False(resolved.AudioEnhance);
+        Assert.True(resolved.AudioEnhance);
         Assert.Equal("auto", resolved.Language); // the profile's own (default) language
     }
 
     [Theory]
-    [InlineData(null, true, true)]
-    [InlineData(null, false, false)]
     [InlineData(true, false, true)]
     [InlineData(false, true, false)]
-    public void Profile_ResolveAudioEnhanceIsTheProfileTriState(
-        bool? profileEnhance, bool runEnhance, bool expected)
+    public void Profile_ResolveAudioEnhanceIsTheProfileChoice(
+        bool profileEnhance, bool runEnhance, bool expected)
     {
         var profile = new Profile("p", AudioEnhance: profileEnhance);
         var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, runEnhance);

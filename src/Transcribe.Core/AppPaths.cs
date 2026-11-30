@@ -44,7 +44,8 @@ public enum InputFileHandling
 /// labels, <see cref="HfToken"/> is the Hugging Face token they need
 /// (<see langword="null"/> = not set); <see cref="Language"/> is the recording's
 /// language (whisper's <c>-l</c> code, <c>auto</c> = auto-detect) - it is also
-/// what the model recommendation considers; <see cref="Source"/> is the
+/// what the model recommendation considers; <see cref="AudioEnhance"/> is the
+/// run-wide audio preprocessing default (on by default); <see cref="Source"/> is the
 /// remembered input source the workbench skips to on the start (<see
 /// langword="null"/> = ask on the source page); <see cref="InputDir"/> is the
 /// local input directory whose audio files are always added to the local
@@ -64,7 +65,7 @@ public sealed record PlaudSettings(
     bool SpeakerAttribution = false,
     string? HfToken = null,
     string Language = "auto",
-    bool AudioEnhance = false,
+    bool AudioEnhance = true,
     string? Source = null,
     string? InputDir = null,
     InputFileHandling InputHandling = InputFileHandling.Keep,
@@ -110,10 +111,10 @@ public sealed record FileSettings
 /// (saved in <c>plaud.json</c> under <c>profiles</c>): the recording's
 /// language, the whisper hint (recording type + dictionary), the speaker
 /// attribution, the pool of speaker names (the suggestions the naming dialog
-/// offers after the diarization; <see langword="null"/> = none), the audio
-/// enhancement (<see langword="null"/> = follow the run-wide setting), the
-/// optional spelling correction of the transcript, and the Voice Activity
-/// Detection settings (on by default with the whisper.cpp Silero values).
+/// offers after the diarization; <see langword="null"/> = none), the explicit
+/// audio enhancement choice (on by default), the optional spelling correction
+/// of the transcript, and the Voice Activity Detection settings (on by default
+/// with the whisper.cpp Silero values).
 /// Models are deliberately not part of a profile: environment setup owns the
 /// whisper and llama selections for every recording. A recording whose <see
 /// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
@@ -135,7 +136,7 @@ public sealed record Profile(
     /// langword="null"/> (or empty) = no suggestions.
     /// </summary>
     IReadOnlyList<string>? Speakers = null,
-    bool? AudioEnhance = null,
+    bool AudioEnhance = true,
     bool SpellingCorrection = false,
     bool VadEnabled = true,
     double VadThreshold = 0.50,
@@ -177,10 +178,7 @@ public sealed record Profile(
                 parts.Add("attribution");
             }
 
-            if (AudioEnhance is not null)
-            {
-                parts.Add(AudioEnhance.Value ? "audio enhanced" : "original audio");
-            }
+            parts.Add(AudioEnhance ? "audio enhanced" : "original audio");
 
             if (SpellingCorrection)
             {
@@ -204,9 +202,8 @@ public sealed record Profile(
     /// exists). With a profile: its language always, its speaker attribution
     /// always, its whisper hint always (a profile without a hint means no
     /// hint; the run-wide hint only applies to recordings without a profile),
-    /// its audio enhancement when it is not <see langword="null"/> (else the
-    /// run-wide one), its spelling correction always (the run has no spelling
-    /// correction), and its VAD settings always. Models are not resolved here:
+    /// its explicit audio enhancement choice, its spelling correction always
+    /// (the run has no spelling correction), and its VAD settings always. Models are not resolved here:
     /// the environment's selections are supplied to the service for the run.
     /// Without a profile: the run-wide language and VAD-on with the
     /// whisper.cpp Silero defaults. The result is final: the values are what
@@ -231,7 +228,7 @@ public sealed record Profile(
             profile,
             profile.Prompt ?? "", // explicit: a profile without a hint means no hint
             profile.SpeakerAttribution,
-            profile.AudioEnhance ?? runEnhance,
+            profile.AudioEnhance,
             profile.SpellingCorrection,
             profile.Language,
             profile.Vad);
@@ -269,16 +266,17 @@ public sealed record ResolvedProfile(
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
 /// profiles), schema 8 (no audio enhancement), schema 9 (no remembered
-/// input source), schema 10 (no custom model directory) and schema 11
-/// (profiles could contain model selections) files load with the defaults
-/// filled in; legacy profile model keys are ignored. Older files may still
+/// input source), schema 10 (no custom model directory), schema 11 (profiles
+/// could contain model selections) and schema 12 (profiles could follow the
+/// run-wide audio enhancement) files load with the defaults filled in; legacy
+/// profile model keys are ignored and missing audio choices default to on. Older files may still
 /// carry per-file language /
 /// VAD settings that predate their move into the profile; those are ignored.
 /// </summary>
 public static class PlaudState
 {
     public const string FileName = "plaud.json";
-    public const int SchemaVersion = 12;
+    public const int SchemaVersion = 13;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -290,6 +288,7 @@ public static class PlaudState
     private const int LegacySchemaVersion9 = 9;
     private const int LegacySchemaVersion10 = 10;
     private const int LegacySchemaVersion11 = 11;
+    private const int LegacySchemaVersion12 = 12;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -313,7 +312,7 @@ public static class PlaudState
                     (SchemaVersion or LegacySchemaVersion1 or LegacySchemaVersion2 or LegacySchemaVersion3
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
-                        or LegacySchemaVersion10 or LegacySchemaVersion11)))
+                        or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12)))
             {
                 return null;
             }
@@ -379,7 +378,7 @@ public static class PlaudState
                 GetBool(root, "speaker_attribution"),
                 GetString(root, "hf_token"),
                 language ?? "auto",
-                GetBool(root, "audio_enhance"),
+                GetBool(root, "audio_enhance", true),
                 source,
                 GetString(root, "input_dir"),
                 inputHandling,
@@ -498,7 +497,7 @@ public static class PlaudState
                 GetString(entry, "dictionary"),
                 GetBool(entry, "speaker_attribution"),
                 speakers.Count > 0 ? speakers : null,
-                GetBoolOrNull(entry, "audio_enhance"),
+                GetBool(entry, "audio_enhance", true),
                 GetBool(entry, "spelling_correction"),
                 GetBool(entry, "vad_enabled", true),
                 GetDouble(entry, "vad_threshold", 0.50),
@@ -520,6 +519,7 @@ public static class PlaudState
             ["language"] = profile.Language,
             ["recording_type"] = profile.RecordingType,
             ["speaker_attribution"] = profile.SpeakerAttribution,
+            ["audio_enhance"] = profile.AudioEnhance,
         };
         if (profile.Dictionary is not null)
         {
@@ -529,12 +529,6 @@ public static class PlaudState
         if (profile.Speakers is { Count: > 0 } speakers)
         {
             entry["speakers"] = speakers.ToList();
-        }
-
-        // the 3-state: null (follow the run-wide setting) is omitted
-        if (profile.AudioEnhance is { } enhance)
-        {
-            entry["audio_enhance"] = enhance;
         }
 
         // the optional spelling correction: its off state is omitted
@@ -585,12 +579,6 @@ public static class PlaudState
         root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? value.GetBoolean()
             : fallback;
-
-    /// <summary>A tri-state boolean: <see langword="null"/> when the key is missing (or not a boolean).</summary>
-    private static bool? GetBoolOrNull(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? value.GetBoolean()
-            : null;
 
     private static double GetDouble(JsonElement root, string name, double fallback) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
