@@ -13,7 +13,7 @@ namespace Transcribe.App.Settings;
 /// environment setup and are not profile settings.
 /// A page in the main window (not a modal dialog): the page the user came
 /// from stays alive underneath. "Save" persists the list to
-/// <c>plaud.json</c> and raises <see cref="ProfilesSaved"/> with the new
+/// <c>transcribe.json</c> and raises <see cref="ProfilesSaved"/> with the new
 /// list (the host then returns to the page below); "Back" in the nav bar
 /// discards the changes. The in-memory list is the single source of truth
 /// while the page is shown.

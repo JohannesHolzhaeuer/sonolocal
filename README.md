@@ -153,7 +153,7 @@ The first start opens a guided wizard that mirrors what the old
    pipeline is self-provisioned on demand (a pinned Python plus a virtual
    environment with CPU torch and pyannote.audio, about 600 MB) and can be
    set up here or on first use. The model is gated on Hugging Face, so a
-   free Hugging Face token is needed (stored in `plaud.json`, only ever sent
+   free Hugging Face token is needed (stored in `transcribe.json`, only ever sent
    to Hugging Face to download the models; the model's terms of use must be
    accepted there). On a CPU the step takes roughly as long as the
    recording itself.
@@ -163,7 +163,7 @@ The base-directory layout after setup:
 ```
 %APPDATA%\transcribe/
 ├── environment.json       # doctor state (backends, tool versions/paths)
-├── plaud.json             # recordings/model directories, backend/mount, chosen models
+├── transcribe.json        # recordings/model directories, backend/mount, chosen models
 ├── models/                # default model directory (a custom directory can be selected)
 │   ├── whisper/           # cached Whisper models (.bin)
 │   └── llama/             # cached Llama models (.gguf)
@@ -192,7 +192,7 @@ workbench is a short wizard-like flow — source, file list, run:
 1. **Source** — where do the recordings of this run come from: the Plaud
    Note device, the Plaud cloud, or audio files on this machine. With
    "Remember this source, skip this step on the next start" ticked, the
-   choice is remembered (in `plaud.json`): the next start — and "Start
+   choice is remembered (in `transcribe.json`): the next start — and "Start
    again" after a run — opens the remembered source's file list directly,
    and the source page is reached with the back button (where the tick can
    be removed again).
@@ -259,7 +259,7 @@ are selected only in environment setup and apply to every recording; they
 are not profile settings. In the file list, every recording can pick a
 profile; without one, the run-wide defaults apply (the wizard's language,
 VAD on with the whisper.cpp Silero values). The profiles are saved in
-`plaud.json`, and each recording's choice (and the speaker names it picks
+`transcribe.json`, and each recording's choice (and the speaker names it picks
 up) is saved per recording, so the same recording keeps its settings on the
 next run. Legacy profile model keys are ignored when older settings load.
 The profile editor keeps the speaker-name list, new-name field, and Add/Remove

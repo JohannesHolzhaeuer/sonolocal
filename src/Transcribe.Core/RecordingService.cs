@@ -483,7 +483,7 @@ public sealed class RecordingService
 
     /// <summary>
     /// The user-chosen speaker names for one recording (from
-    /// <c>plaud.json</c>), <see langword="null"/> when none are saved.
+    /// <c>transcribe.json</c>), <see langword="null"/> when none are saved.
     /// </summary>
     public IReadOnlyDictionary<string, string>? SpeakerNames(string id) =>
         PlaudState.LoadFileSettings(id, BaseDir)?.Speakers;

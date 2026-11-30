@@ -292,7 +292,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     /// <summary>
     /// Opens the speaker naming dialog for the attributed recordings of this
-    /// run; saving stores the names (plaud.json) and relabels the transcripts.
+    /// run; saving stores the names (transcribe.json) and relabels the transcripts.
     /// </summary>
     private async void OnNameSpeakers(object sender, RoutedEventArgs e)
     {

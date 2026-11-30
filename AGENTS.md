@@ -33,7 +33,7 @@ Distribution & self-provisioning design:
   (Whisper with GPU support, a Llama runtime, ...).
 * Runtime tools go to **`%APPDATA%\transcribe`**; models default to its
   `models` subdirectory, with an optional custom model directory saved in
-  `plaud.json`. Files needed to **build** anything go to **`%TEMP%\transcribe`** only.
+  `transcribe.json`. Files needed to **build** anything go to **`%TEMP%\transcribe`** only.
 * At runtime it uses **system-specific binaries/builds**: NVIDIA (CUDA) or
   Vulkan when a compatible GPU is present, CPU otherwise.
 * It **recommends models per system** (the models run sequentially, so each
@@ -41,7 +41,7 @@ Distribution & self-provisioning design:
   with an 8 GiB headroom) and offers a variety of models with estimated
   execution time and RAM usage; the user can pick any model in the wizard's
   Models step. These environment-wide choices apply to every recording
-  (profiles do not select models) and persist in `plaud.json`.
+  (profiles do not select models) and persist in `transcribe.json`.
 
 **Current step:** the setup wizard (GUI parity to the old Python
 `transcribe doctor`: system detection, backend selection, whisper.cpp /
@@ -89,7 +89,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 14)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (transcribe.json, schema 14)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
