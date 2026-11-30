@@ -13,6 +13,11 @@ public sealed partial class SpeakersPage : WizardPage
 {
     private SetupContext? _context;
     private bool _busy;
+    // set only after LoadAsync filled the fields: the switch and the token
+    // box raise their events while being populated, and those must not
+    // persist (saving while the token box is still empty would wipe the
+    // saved token)
+    private bool _loaded;
 
     public SpeakersPage()
     {
@@ -24,6 +29,7 @@ public sealed partial class SpeakersPage : WizardPage
     public override async Task LoadAsync(SetupContext context)
     {
         _context = context;
+        _loaded = false;
         var saved = PlaudState.Load(context.BaseDir);
         if (saved is not null)
         {
@@ -34,6 +40,7 @@ public sealed partial class SpeakersPage : WizardPage
         EnableSwitch.IsOn = context.SpeakerAttribution;
         TokenBox.Text = context.HfToken ?? "";
         UpdateTokenVisibility();
+        _loaded = true;
         await UpdateStatusAsync();
     }
 
@@ -54,7 +61,7 @@ public sealed partial class SpeakersPage : WizardPage
 
     private void SaveIfLoaded()
     {
-        if (_context is not { } context)
+        if (!_loaded || _context is not { } context)
         {
             return;
         }
