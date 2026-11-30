@@ -7,6 +7,8 @@
         <TextBlock Text="Source" FontSize="24" FontWeight="SemiBold" />
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                    Text="Where do the recordings for this run come from?" />
+        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
+                   Text="transcribe is not associated with Plaud and is not endorsed or sponsored by Plaud. Plaud sources are optional; local audio files work without Plaud." />
         <StackPanel Spacing="12">
             <Button x:Name="DeviceButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                     Click="OnPick">

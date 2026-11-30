@@ -11,6 +11,11 @@
             model</Bold>. Nothing leaves the machine: no cloud APIs for the audio or the
             transcript.
         </TextBlock>
+        <TextBlock TextWrapping="Wrap" FontSize="13" Opacity="0.75">
+            transcribe is an independent project: it is <Bold>not associated with Plaud</Bold>,
+            and is not endorsed or sponsored by Plaud. Plaud devices and the Plaud cloud
+            are optional sources; local audio files work without Plaud.
+        </TextBlock>
         <TextBlock TextWrapping="Wrap" FontSize="14" Opacity="0.75">
             This wizard runs once on first start. It detects your system, downloads the
             tools (whisper.cpp and llama.cpp) into your app-data folder, recommends models
