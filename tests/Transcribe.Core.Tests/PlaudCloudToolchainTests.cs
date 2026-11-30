@@ -65,7 +65,7 @@ public class PlaudCloudToolchainTests
 
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         WriteNodeZip(dest);
-        return Task.FromResult("deadbeef");
+        return Task.FromResult(PlaudCloudToolchain.NodeSha256);
     };
 
     private static void InstallFake(TempDir baseDir)
@@ -310,7 +310,7 @@ public class PlaudCloudToolchainTests
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.CreateFlat(dest, ("node.exe", "node"));
-                return Task.FromResult("sha");
+                return Task.FromResult(PlaudCloudToolchain.NodeSha256);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
@@ -328,7 +328,7 @@ public class PlaudCloudToolchainTests
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.Create(dest, NodeTop, ("LICENSE", "MIT")); // the right layout, but no node.exe
-                return Task.FromResult("sha");
+                return Task.FromResult(PlaudCloudToolchain.NodeSha256);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
@@ -346,7 +346,7 @@ public class PlaudCloudToolchainTests
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.Create(dest, NodeTop, ("node.exe", "node")); // no npm
-                return Task.FromResult("sha");
+                return Task.FromResult(PlaudCloudToolchain.NodeSha256);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
@@ -380,5 +380,24 @@ public class PlaudCloudToolchainTests
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
         Assert.StartsWith("the Plaud cloud CLI install failed: ...", status.Detail);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ChecksumMismatchFails()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        var (chain, _, milestones) = Create(
+            baseDir, area,
+            download: (uri, dest, _, _) =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                WriteNodeZip(dest);
+                return Task.FromResult("deadbeef");
+            });
+        var status = await chain.EnsureAsync();
+        Assert.False(status.Ok);
+        Assert.Contains("checksum mismatch for", status.Detail);
+        Assert.Contains("ERROR plaud-cloud:", string.Join('\n', milestones));
     }
 }

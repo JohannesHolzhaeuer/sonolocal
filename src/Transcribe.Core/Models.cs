@@ -15,6 +15,7 @@ namespace Transcribe.Core;
 /// <param name="CpuFactor">whisper: time per 10-min audio; llama: tok/s on CPU.</param>
 /// <param name="GpuFactor">Ditto on a mid-range GPU.</param>
 /// <param name="Note">Short catalog note.</param>
+/// <param name="Sha256">SHA-256 of the model file (from the Hugging Face API), or <see langword="null"/> when unverified.</param>
 public sealed record ModelInfo(
     string Family,
     string Name,
@@ -24,7 +25,8 @@ public sealed record ModelInfo(
     float RamGb,
     float CpuFactor,
     float GpuFactor,
-    string Note = "")
+    string Note = "",
+    string? Sha256 = null)
 {
     /// <summary>Direct download URL of the model file (Hugging Face resolve endpoint).</summary>
     public Uri DownloadUrl => new($"https://huggingface.co/{Repo}/resolve/main/{File}");
@@ -70,11 +72,11 @@ public static class Models
 {
     public static readonly IReadOnlyList<ModelInfo> WhisperModels =
     [
-        new("whisper", "tiny", "ggerganov/whisper.cpp", "ggml-tiny.bin", 0.039f, 0.5f, 0.10f, 0.02f, "fastest, least accurate"),
-        new("whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.20f, 0.03f),
-        new("whisper", "small", "ggerganov/whisper.cpp", "ggml-small.bin", 0.244f, 2.0f, 0.50f, 0.06f, "good accuracy/speed balance"),
-        new("whisper", "medium", "ggerganov/whisper.cpp", "ggml-medium.bin", 0.769f, 5.0f, 1.40f, 0.12f, "high accuracy, needs ~5 GiB"),
-        new("whisper", "large-v3", "ggerganov/whisper.cpp", "ggml-large-v3.bin", 1.55f, 10.0f, 4.00f, 0.25f, "best accuracy, heavy"),
+        new("whisper", "tiny", "ggerganov/whisper.cpp", "ggml-tiny.bin", 0.039f, 0.5f, 0.10f, 0.02f, "fastest, least accurate", "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"),
+        new("whisper", "base", "ggerganov/whisper.cpp", "ggml-base.bin", 0.074f, 1.0f, 0.20f, 0.03f, "", "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe"),
+        new("whisper", "small", "ggerganov/whisper.cpp", "ggml-small.bin", 0.244f, 2.0f, 0.50f, 0.06f, "good accuracy/speed balance", "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"),
+        new("whisper", "medium", "ggerganov/whisper.cpp", "ggml-medium.bin", 0.769f, 5.0f, 1.40f, 0.12f, "high accuracy, needs ~5 GiB", "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208"),
+        new("whisper", "large-v3", "ggerganov/whisper.cpp", "ggml-large-v3.bin", 1.55f, 10.0f, 4.00f, 0.25f, "best accuracy, heavy", "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2"),
     ];
 
     // Llama 3.1 8B/70B and Gemma 2 are gated on Hugging Face (license acceptance +
@@ -82,11 +84,11 @@ public static class Models
     // (community license, ungated) and Qwen3 (Apache-2.0, official GGUFs).
     public static readonly IReadOnlyList<ModelInfo> LlamaModels =
     [
-        new("llama", "Llama 3.2 1B", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 1.0f, 1.5f, 40.0f, 120.0f, "fits in almost anything"),
-        new("llama", "Llama 3.2 3B", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 3.0f, 2.5f, 20.0f, 90.0f, "good for < 16 GiB RAM"),
-        new("llama", "Qwen3 8B", "Qwen/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", 8.0f, 7.0f, 8.0f, 60.0f, "good for < 32 GiB RAM"),
-        new("llama", "Qwen3 14B", "Qwen/Qwen3-14B-GGUF", "Qwen3-14B-Q4_K_M.gguf", 14.0f, 11.0f, 4.5f, 40.0f, "strong, needs ~11 GiB"),
-        new("llama", "Qwen3 32B", "Qwen/Qwen3-32B-GGUF", "Qwen3-32B-Q4_K_M.gguf", 32.0f, 23.0f, 1.5f, 20.0f, "strongest, needs ~23 GiB"),
+        new("llama", "Llama 3.2 1B", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 1.0f, 1.5f, 40.0f, 120.0f, "fits in almost anything", "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83"),
+        new("llama", "Llama 3.2 3B", "bartowski/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q4_K_M.gguf", 3.0f, 2.5f, 20.0f, 90.0f, "good for < 16 GiB RAM", "6c1a2b41161032677be168d354123594c0e6e67d2b9227c84f296ad037c728ff"),
+        new("llama", "Qwen3 8B", "Qwen/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", 8.0f, 7.0f, 8.0f, 60.0f, "good for < 32 GiB RAM", "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"),
+        new("llama", "Qwen3 14B", "Qwen/Qwen3-14B-GGUF", "Qwen3-14B-Q4_K_M.gguf", 14.0f, 11.0f, 4.5f, 40.0f, "strong, needs ~11 GiB", "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"),
+        new("llama", "Qwen3 32B", "Qwen/Qwen3-32B-GGUF", "Qwen3-32B-Q4_K_M.gguf", 32.0f, 23.0f, 1.5f, 20.0f, "strongest, needs ~23 GiB", "efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689"),
     ];
 
     /// <summary>
@@ -95,7 +97,7 @@ public static class Models
     /// </summary>
     public static readonly ModelInfo VadModel =
         new("vad", "Silero VAD 6.2.0", "ggml-org/whisper-vad", "ggml-silero-v6.2.0.bin", 0f, 0f, 0f, 0f,
-            "voice activity detection for whisper");
+            "voice activity detection for whisper", "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987");
 
     /// <summary>
     /// The languages the user can pick for the recording (whisper supports far

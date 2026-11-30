@@ -189,6 +189,9 @@ public class RecordingServiceTests : IDisposable
         /// <summary>Progress values the download reports (default: none).</summary>
         public List<(long Done, long? Total)> ProgressReports { get; } = [];
 
+        /// <summary>SHA-256 the download reports (default: "sha").</summary>
+        public string Hash { get; set; } = "sha";
+
         public Task<string> Run(Uri url, string dest, Action<long, long?>? progress, CancellationToken cancellationToken)
         {
             Urls.Add(url);
@@ -204,7 +207,7 @@ public class RecordingServiceTests : IDisposable
 
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
             File.WriteAllBytes(dest, Bytes);
-            return Task.FromResult("sha");
+            return Task.FromResult(Hash);
         }
     }
 
@@ -765,6 +768,7 @@ public class RecordingServiceTests : IDisposable
             });
         WriteRecordingFile(Plaud.TranscriptPath(recordings, "1730000000"), "TRANSCRIPT");
         var llama = Models.LlamaModels[0];
+        download.Hash = llama.Sha256!;
 
         var summary = await service.SummarizeAsync("1730000000", llama);
 

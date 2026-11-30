@@ -66,7 +66,9 @@ The first start opens a guided wizard that mirrors what the old
    Tools are tied to the backend they were built for: when a later run picks
    a different backend, the wizard flags the stale builds and replaces them
    (on Windows, a Vulkan whisper means a source build, since upstream ships
-   no Windows Vulkan prebuilts).
+   no Windows Vulkan prebuilts). Pinned downloads (ffmpeg, Node.js, Python,
+   and the models) are verified against their SHA-256 checksums before they
+   are used.
 3. **Models** — recommends a Whisper and a Llama model for the machine (by RAM
    tier and GPU VRAM); any other model can be picked. The language of the
    recordings (default: auto-detect) is chosen here as well: it is passed to

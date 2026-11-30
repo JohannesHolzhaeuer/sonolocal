@@ -24,6 +24,9 @@ public sealed class PlaudCloudToolchain
     /// <summary>Timeout for the npm install (one small package; the registry is the variable).</summary>
     public const int NpmTimeoutMs = 10 * 60 * 1000;
 
+    /// <summary>SHA-256 of the pinned Node.js distribution (from nodejs.org SHASUMS256.txt).</summary>
+    public const string NodeSha256 = "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7";
+
     private static readonly Uri NodeUrl =
         new($"https://nodejs.org/dist/{NodeVersion}/node-{NodeVersion}-win-x64.zip");
 
@@ -167,15 +170,17 @@ public sealed class PlaudCloudToolchain
         var archive = Path.Combine(BuildArea, "node.zip");
         Directory.CreateDirectory(Path.GetDirectoryName(archive)!);
         Provisioner.TryDelete(archive); // a leftover of an interrupted download
+        string sha256;
         try
         {
-            await _downloadFile(NodeUrl, archive, null, CancellationToken.None).ConfigureAwait(false);
+            sha256 = await _downloadFile(NodeUrl, archive, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
             throw new ProvisionException($"could not download Node.js: {exc.Message}");
         }
 
+        Provisioner.VerifySha256(archive, sha256, NodeSha256, $"node-{NodeVersion}-win-x64.zip");
         Provisioner.DeleteDirectoryTree(NodeDir); // a partial extract from a failed attempt
         Directory.CreateDirectory(ToolDir);
         var extractDir = Path.Combine(BuildArea, "node-extract");

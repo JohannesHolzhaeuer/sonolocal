@@ -63,15 +63,17 @@ public sealed class ModelStore
             _milestone($"downloading model {model.Name} ({model.File}) ...");
         }
 
+        string sha256;
         try
         {
-            await _downloadFile(model.DownloadUrl, part, OnProgress(), cancellationToken).ConfigureAwait(false);
+            sha256 = await _downloadFile(model.DownloadUrl, part, OnProgress(), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
             throw new ProvisionException($"could not download model {model.Name} ({model.File}): {exc.Message}");
         }
 
+        Provisioner.VerifySha256(part, sha256, model.Sha256, model.File);
         File.Move(part, path);
         return path;
     }

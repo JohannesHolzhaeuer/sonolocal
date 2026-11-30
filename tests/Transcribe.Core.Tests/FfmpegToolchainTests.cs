@@ -20,7 +20,7 @@ public class FfmpegToolchainTests
 
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         WriteFfmpegZip(dest);
-        return Task.FromResult("cafebabe");
+        return Task.FromResult(FfmpegToolchain.ExpectedSha256);
     };
 
     private static (FfmpegToolchain Chain, List<string> Milestones) Create(
@@ -134,7 +134,7 @@ public class FfmpegToolchainTests
         Assert.True(status.Ok);
         Assert.Equal(Path.Combine(baseDir.Path, "tools", "ffmpeg", "bin", "ffmpeg.exe"), FfmpegToolchain.FindInstalled(baseDir.Path));
         var manifest = File.ReadAllText(Path.Combine(chain.ToolDir, "manifest.json"));
-        Assert.Contains("cafebabe", manifest);
+        Assert.Contains(FfmpegToolchain.ExpectedSha256, manifest);
         Assert.Contains(FfmpegToolchain.Release, manifest);
         Assert.Contains("release:" + FfmpegToolchain.Asset, manifest);
         var log = string.Join('\n', milestones);
@@ -183,10 +183,29 @@ public class FfmpegToolchainTests
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.CreateFlat(dest, ("bin/ffprobe.exe", "ffprobe"));
-                return Task.FromResult("sha");
+                return Task.FromResult(FfmpegToolchain.ExpectedSha256);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
         Assert.Contains("ffmpeg.exe not found in the archive", status.Detail);
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ChecksumMismatchFails()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        var (chain, milestones) = Create(
+            baseDir, area,
+            download: (uri, dest, _, _) =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                WriteFfmpegZip(dest);
+                return Task.FromResult("deadbeef");
+            });
+        var status = await chain.EnsureAsync();
+        Assert.False(status.Ok);
+        Assert.Contains("checksum mismatch for", status.Detail);
+        Assert.Contains("ERROR ffmpeg:", string.Join('\n', milestones));
     }
 }

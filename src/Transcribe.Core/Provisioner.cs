@@ -58,7 +58,8 @@ public sealed record ReleaseInfo(
 public sealed record AssetInfo(
     [property: JsonPropertyName("name")] string Name,
     [property: JsonPropertyName("browser_download_url")] string BrowserDownloadUrl,
-    [property: JsonPropertyName("size")] long Size);
+    [property: JsonPropertyName("size")] long Size,
+    [property: JsonPropertyName("digest")] string? Digest = null);
 
 /// <summary>
 /// Checks and provisions tools into a base directory:
@@ -401,6 +402,7 @@ public sealed class Provisioner
         TryDelete(archivePath); // a leftover from an interrupted install would block (re)creation
         Milestone($"downloading {asset} ...");
         var sha256 = await _downloadFile(new Uri(url), archivePath, null, CancellationToken.None).ConfigureAwait(false);
+        VerifySha256(archivePath, sha256, Sha256FromDigest(release.AssetList.First(a => a.Name == asset).Digest), asset);
         var toolDir = ToolDir(spec);
         DeleteDirectoryTree(toolDir);
 
@@ -806,6 +808,42 @@ public sealed class Provisioner
         }
 
         return (int)(done * 100 / t);
+    }
+
+    /// <summary>
+    /// Extracts the hex digest from a GitHub release asset <c>digest</c> field
+    /// (<c>sha256:&lt;hex&gt;</c>), or <see langword="null"/> when absent or in another form.
+    /// </summary>
+    public static string? Sha256FromDigest(string? digest)
+    {
+        if (digest is null)
+        {
+            return null;
+        }
+
+        const string prefix = "sha256:";
+        return digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? digest[prefix.Length..]
+            : null;
+    }
+
+    /// <summary>
+    /// Verifies <paramref name="actual"/> against <paramref name="expected"/> (case-insensitive).
+    /// When <paramref name="expected"/> is <see langword="null"/>, does nothing. On a mismatch,
+    /// deletes <paramref name="path"/> and throws a <see cref="ProvisionException"/>.
+    /// </summary>
+    public static void VerifySha256(string path, string actual, string? expected, string what)
+    {
+        if (expected is null)
+        {
+            return;
+        }
+
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDelete(path);
+            throw new ProvisionException($"checksum mismatch for {what}: expected {expected}, got {actual}");
+        }
     }
 
     private static readonly HttpClient DownloadClient = CreateDownloadClient();
