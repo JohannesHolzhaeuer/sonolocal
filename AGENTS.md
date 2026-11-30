@@ -9,6 +9,11 @@ packaged MSIX)** that transcribes audio **locally with Whisper** and
 summarizes the result **locally with a Llama model**. Nothing leaves the
 machine.
 
+The project is **not associated with Plaud**, and is not endorsed or sponsored
+by Plaud. Keep this independence notice in the README, app UI, package metadata,
+and any future Microsoft Store listing. Plaud device/cloud support is optional
+interoperability, not an official Plaud product.
+
 Distribution & self-provisioning design:
 
 * The primary app download is a **signed, framework-dependent packaged MSIX**

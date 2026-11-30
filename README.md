@@ -7,6 +7,12 @@ and **summarizes the result locally with a Llama model**. Transcription and
 summarization never leave the machine: no cloud APIs for the audio or the
 transcript (the cloud source only fetches your own recordings, when you ask).
 
+> **Independent project:** transcribe is **not associated with Plaud**, and is
+> not endorsed or sponsored by Plaud. Plaud and Plaud Note are trademarks of
+> their respective owners. Plaud devices and the Plaud cloud are optional
+> interoperability sources; local audio files can be used without any Plaud
+> product or account.
+
 [Plaud Note]: https://plaud.ai
 [Whisper]: https://github.com/ggerganov/whisper.cpp
 
