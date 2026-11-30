@@ -119,14 +119,31 @@ public static class ProcessRunner
             var stderrReader = Stream(process.StandardError, onStderrLine, stderrWhole, stderrLined);
             stdoutReader.Start();
             stderrReader.Start();
-            stdoutReader.Join();
-            stderrReader.Join();
+
+            // wait for the process FIRST: joining the readers before this would
+            // block until the process closes its pipes (i.e. until it exits), so
+            // the timeout would never fire for a hung tool.
             if (!process.WaitForExit(timeoutMs))
             {
-                process.Kill(entireProcessTree: true);
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                    // the process already exited between the wait and the kill
+                }
+
+                // grandchildren can keep the pipes open, so the joins are bounded
+                stdoutReader.Join(TimeSpan.FromSeconds(5));
+                stderrReader.Join(TimeSpan.FromSeconds(5));
                 return (1, "", $"{toolName} timed out");
             }
 
+            // flush the redirected streams now that the process has exited
+            process.WaitForExit();
+            stdoutReader.Join(TimeSpan.FromSeconds(5));
+            stderrReader.Join(TimeSpan.FromSeconds(5));
             return (
                 process.ExitCode,
                 onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),
