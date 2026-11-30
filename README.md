@@ -249,7 +249,10 @@ low-end rumble and a loudness normalization to a speech level), written next
 to the audio as `<name>.enhanced.flac` in whisper's native 16 kHz / 16-bit
 format, and that enhanced copy is what Whisper and the speaker attribution
 then work on. It is idempotent like the other steps: an existing enhanced
-file is kept as is. A profile picks on, off, or follow the run-wide default.
+file is kept as is. Each profile picks **On** or **Off**, with **On** as the
+default. Recordings without a profile use the run-wide setting, which also
+defaults to On; older profiles that followed the run-wide default migrate to
+On unless they explicitly chose Off.
 
 Each settings profile can also turn on the optional **spelling
 correction**: after the transcription (and the speaker attribution, when

@@ -72,7 +72,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 2)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (plaud.json, schema 13)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
