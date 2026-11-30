@@ -220,8 +220,8 @@ workbench is a short wizard-like flow — source, file list, run:
    already imported, where re-processing skips the steps that already
    completed: import, transcript, summary), and a **profile** box that
    assigns one of the settings profiles to the recording (see below;
-   "No profile" runs with the wizard's defaults). "New profile ..." opens
-   the profile editor. "Transcribe" starts the run with the ticked rows.
+   "No profile" runs with the wizard's defaults). "Profiles" opens the
+   profile editor. "Transcribe" starts the run with the ticked rows.
 3. **Processing** — the live run: a progress bar (the transcription reports
    its real percentage, the steps that cannot measure themselves run
    indeterminate), a timestamped log whose text can be selected and copied — milestones
