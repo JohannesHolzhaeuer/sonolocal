@@ -17,6 +17,12 @@ on:
   push:
     branches: [main]
 
+# Cancel superseded PR runs (a new push to the same PR supersedes the
+# in-flight one); pushes to main are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   # Required for the tokenless Codecov upload via GitHub OIDC. When a
@@ -38,6 +44,16 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
+
+      # Cache the NuGet package folder. There are no packages.lock.json
+      # files, so setup-dotnet's cache: true (which keys on lock files) is
+      # not used; the key is the project files instead.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~\.nuget\packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'Transcribe.slnx') }}
+          restore-keys: nuget-${{ runner.os }}-
 
       # Version pre-flight: Directory.Build.props (the release-please source
       # of truth) must hold a MAJOR.MINOR.PATCH version, and the appxmanifest
