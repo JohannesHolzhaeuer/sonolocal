@@ -606,8 +606,9 @@ public sealed class RecordingService
     /// Processes the given work items sequentially: fetch the audio (from the
     /// device or the cloud, when needed), enhance it (when the item asks for
     /// the audio preprocessing), transcribe, attribute the speakers (when
-    /// enabled), correct the spelling (when the item carries one), summarize.
-    /// Each item carries its own language and VAD settings, and its
+    /// enabled), gives the caller a chance to assign speaker names, corrects
+    /// the spelling (when the item carries one), then summarizes. Each item
+    /// carries its own language and VAD settings, and its
     /// profile's overrides (whisper/llama model, whisper prompt, speaker
     /// attribution, audio enhancement, spelling correction - see
     /// <see cref="Profile.Resolve"/>); the run-wide values are the fallback.
@@ -617,12 +618,16 @@ public sealed class RecordingService
     /// instead of the run-wide <paramref name="llama"/>. Sequential, one
     /// recording at a time (BLE is the bottleneck); steps are idempotent, a
     /// failure stops the run and the remaining items can be selected again.
-    /// Returns the number of recordings processed.
+    /// <paramref name="nameSpeakers"/> is awaited after attribution and before
+    /// correction/summarization, so the UI can save names and relabel the
+    /// transcript before the next model reads it. It is not called when
+    /// attribution is disabled. Returns the number of recordings processed.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        SystemInfo? system = null, string backend = "cpu", CancellationToken cancellationToken = default)
+        SystemInfo? system = null, string backend = "cpu", CancellationToken cancellationToken = default,
+        Func<string, CancellationToken, Task>? nameSpeakers = null)
     {
         if (items.Count == 0)
         {
@@ -671,6 +676,11 @@ public sealed class RecordingService
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
                     preferEnhanced: item.AudioEnhance, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
+                if (nameSpeakers is not null)
+                {
+                    Milestone($"{id}: assign speaker names");
+                    await nameSpeakers(id, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             if (item.Spelling is { } spelling)

@@ -2042,6 +2042,37 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_NamesSpeakersBeforeCorrectionAndSummary()
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var named = new List<string>();
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem(
+                "1730000000", "local",
+                Spelling: new RecordingService.SpellingSettings(s.Llama, null))],
+            s.Whisper, s.Llama,
+            attributeSpeakers: true, hfToken: "hf_1",
+            nameSpeakers: async (id, cancellationToken) =>
+            {
+                named.Add(id);
+                Assert.Equal(AttributedTranscript, File.ReadAllText(Plaud.TranscriptPath(s.RecordingsDir, id)));
+                Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+                File.WriteAllText(Plaud.TranscriptPath(s.RecordingsDir, id), "NAMED TRANSCRIPT");
+                await Task.Yield();
+            });
+
+        Assert.Equal(1, done);
+        Assert.Equal("1730000000", Assert.Single(named));
+        Assert.Equal(2, s.ModelRunner.Prompts.Count);
+        Assert.Contains("NAMED TRANSCRIPT", s.ModelRunner.Prompts[0]);
+        Assert.Contains("CORRECTED TEXT", s.ModelRunner.Prompts[1]);
+        Assert.Contains("1730000000: assign speaker names", s.Milestones);
+    }
+
+    [Fact]
     public async Task ProcessItemsAsync_DoesNotAttributeByDefault()
     {
         using var s = new Setup(null, null);

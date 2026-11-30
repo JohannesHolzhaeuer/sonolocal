@@ -163,7 +163,7 @@
                     <StackPanel Grid.Column="1" Spacing="8">
                         <StackPanel Spacing="6">
                             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                                       Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
+                                       Text="Speaker names (the suggestions the naming dialog offers after speaker attribution; a name is assigned to a speaker only there)" />
                             <ListBox x:Name="SpeakersList" Height="90" SelectionMode="Single"
                                      SelectionChanged="OnSpeakerSelected" />
                             <!-- the add/remove controls sit right under the

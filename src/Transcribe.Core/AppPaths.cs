@@ -131,7 +131,7 @@ public sealed record Profile(
     bool SpeakerAttribution = false,
     /// <summary>
     /// The pool of speaker names the naming dialog offers when the speakers
-    /// of one of the profile's recordings are named (after the run). The
+    /// of one of the profile's recordings are named (after attribution). The
     /// order is not meaningful: a name is assigned to a concrete speaker
     /// only in the naming dialog, the pool is just the set of names offered
     /// there (plus the names the recording already has). <see
