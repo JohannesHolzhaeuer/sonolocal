@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -71,6 +73,18 @@ public sealed class Provisioner
 {
     private const int Chunk = 1 << 16;
 
+    /// <summary>
+    /// Downloads <paramref name="url"/> to <paramref name="dest"/>, returning the
+    /// lowercase SHA-256 hex digest of the complete file. <paramref name="progress"/>
+    /// reports the bytes on disk so far and the total (Content-Length plus any
+    /// resumed prefix, or <see langword="null"/> when unknown).
+    /// </summary>
+    public delegate Task<string> DownloadFile(
+        Uri url,
+        string dest,
+        Action<long, long?>? progress,
+        CancellationToken cancellationToken);
+
     internal static readonly JsonSerializerOptions ReleaseJsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -86,7 +100,7 @@ public sealed class Provisioner
     public Action<string> Milestone { get; }
 
     private readonly Func<string, Task<string>> _fetchJson;
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly DownloadFile _downloadFile;
     private readonly SystemDetector.Runner _runner;
     private readonly Func<string, Task<ToolchainResult>> _toolchain;
 
@@ -94,7 +108,7 @@ public sealed class Provisioner
         string baseDir,
         string? buildArea = null,
         Func<string, Task<string>>? fetchJson = null,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        DownloadFile? downloadFile = null,
         SystemDetector.Runner? runner = null,
         Action<string>? milestone = null,
         Func<string, Task<ToolchainResult>>? toolchain = null)
@@ -386,7 +400,7 @@ public sealed class Provisioner
         var url = AssetUrl(release, asset);
         TryDelete(archivePath); // a leftover from an interrupted install would block (re)creation
         Milestone($"downloading {asset} ...");
-        var sha256 = await _downloadFile(new Uri(url), archivePath, null).ConfigureAwait(false);
+        var sha256 = await _downloadFile(new Uri(url), archivePath, null, CancellationToken.None).ConfigureAwait(false);
         var toolDir = ToolDir(spec);
         DeleteDirectoryTree(toolDir);
 
@@ -746,35 +760,182 @@ public sealed class Provisioner
         return await client.GetStringAsync(url).ConfigureAwait(false);
     }
 
-    /// <summary>Streams <paramref name="url"/> to <paramref name="dest/>, returning the SHA-256 hex digest.</summary>
-    [ExcludeFromCodeCoverage] // network seam; tested via the injectable downloadFile
-    public static async Task<string> DefaultDownloadFile(Uri url, string dest, Action<long>? progress)
+    /// <summary>How a download should react to a server response.</summary>
+    public enum ResumeDecision
     {
-        using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        /// <summary>Append the body to the existing file (206 Partial Content).</summary>
+        Append,
+
+        /// <summary>Truncate the file and restart the hash (200 OK).</summary>
+        Restart,
+
+        /// <summary>Delete the file and retry without a Range header (416).</summary>
+        Retry,
+
+        /// <summary>Any other status: fail the download.</summary>
+        Fail,
+    }
+
+    /// <summary>Maps a response status to the resume decision for a download.</summary>
+    public static ResumeDecision DecideResume(HttpStatusCode status) => status switch
+    {
+        HttpStatusCode.PartialContent => ResumeDecision.Append,
+        HttpStatusCode.OK => ResumeDecision.Restart,
+        HttpStatusCode.RequestedRangeNotSatisfiable => ResumeDecision.Retry,
+        _ => ResumeDecision.Fail,
+    };
+
+    /// <summary>
+    /// Integer download percent (0–100), or <see langword="null"/> when the total is unknown.
+    /// </summary>
+    public static int? Percent(long done, long? total)
+    {
+        if (total is not { } t || t <= 0)
+        {
+            return null;
+        }
+
+        if (done <= 0)
+        {
+            return 0;
+        }
+
+        if (done >= t)
+        {
+            return 100;
+        }
+
+        return (int)(done * 100 / t);
+    }
+
+    private static readonly HttpClient DownloadClient = CreateDownloadClient();
+
+    [ExcludeFromCodeCoverage]
+    private static HttpClient CreateDownloadClient()
+    {
+        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"transcribe/{Version()}");
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        return client;
+    }
+
+    /// <summary>
+    /// Streams <paramref name="url"/> to <paramref name="dest"/>, resuming an existing partial
+    /// file, and returns the lowercase SHA-256 hex digest of the complete file.
+    /// </summary>
+    [ExcludeFromCodeCoverage] // network seam; tested via the injectable downloadFile
+    public static async Task<string> DefaultDownloadFile(
+        Uri url, string dest, Action<long, long?>? progress, CancellationToken cancellationToken)
+    {
         var digest = SHA256.Create();
-        long total = 0;
-        var buffer = new byte[Chunk];
-        await using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        await using var handle = File.Create(dest);
+        long existing = 0;
+        if (File.Exists(dest))
+        {
+            existing = new FileInfo(dest).Length;
+            if (existing > 0)
+            {
+                await HashExistingAsync(dest, digest, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var resume = existing > 0;
+        var retried = false;
         while (true)
         {
-            var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (resume)
+            {
+                request.Headers.Range = new RangeHeaderValue(existing, null);
+            }
+
+            using var response = await DownloadClient
+                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            switch (DecideResume(response.StatusCode))
+            {
+                case ResumeDecision.Append:
+                    await AppendAsync(response, dest, digest, existing, progress, cancellationToken)
+                        .ConfigureAwait(false);
+                    digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    return Convert.ToHexString(digest.Hash!).ToLowerInvariant();
+                case ResumeDecision.Restart:
+                    digest.Dispose();
+                    digest = SHA256.Create();
+                    existing = 0;
+                    await AppendAsync(response, dest, digest, 0, progress, cancellationToken)
+                        .ConfigureAwait(false);
+                    digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    return Convert.ToHexString(digest.Hash!).ToLowerInvariant();
+                case ResumeDecision.Retry:
+                    if (retried)
+                    {
+                        throw new HttpRequestException(
+                            $"unexpected status {(int)response.StatusCode} from {url}");
+                    }
+
+                    retried = true;
+                    TryDelete(dest);
+                    digest.Dispose();
+                    digest = SHA256.Create();
+                    existing = 0;
+                    resume = false;
+                    continue;
+                default:
+                    throw new HttpRequestException(
+                        $"unexpected status {(int)response.StatusCode} from {url}");
+            }
+        }
+    }
+
+    [ExcludeFromCodeCoverage]
+    private static async Task HashExistingAsync(
+        string dest, SHA256 digest, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[Chunk];
+        await using var stream = File.OpenRead(dest);
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
             if (read <= 0)
             {
                 break;
             }
 
-            await handle.WriteAsync(buffer.AsMemory(0, read)).ConfigureAwait(false);
             digest.TransformBlock(buffer, 0, read, buffer, 0);
-            total += read;
-            progress?.Invoke(total);
         }
+    }
 
-        digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-        return Convert.ToHexString(digest.Hash!).ToLowerInvariant();
+    [ExcludeFromCodeCoverage]
+    private static async Task AppendAsync(
+        HttpResponseMessage response,
+        string dest,
+        SHA256 digest,
+        long existing,
+        Action<long, long?>? progress,
+        CancellationToken cancellationToken)
+    {
+        long? total = response.Content.Headers.ContentLength is { } length ? existing + length : null;
+        var buffer = new byte[Chunk];
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using var handle = new FileStream(
+            dest, FileMode.Append, FileAccess.Write, FileShare.None, Chunk, useAsync: true);
+        long done = existing;
+        progress?.Invoke(done, total);
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        stall.CancelAfter(TimeSpan.FromSeconds(60));
+        while (true)
+        {
+            var read = await stream.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            await handle.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+            digest.TransformBlock(buffer, 0, read, buffer, 0);
+            done += read;
+            progress?.Invoke(done, total);
+            stall.CancelAfter(TimeSpan.FromSeconds(60));
+        }
     }
 
     [ExcludeFromCodeCoverage] // only used by the excluded network seams

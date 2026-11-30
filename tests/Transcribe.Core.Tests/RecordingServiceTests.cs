@@ -179,12 +179,20 @@ public class RecordingServiceTests : IDisposable
         /// <summary>When set, the download fails with this exception.</summary>
         public Exception? Failure { get; set; }
 
-        public Task<string> Run(Uri url, string dest, Action<long>? progress)
+        /// <summary>Progress values the download reports (default: none).</summary>
+        public List<(long Done, long? Total)> ProgressReports { get; } = [];
+
+        public Task<string> Run(Uri url, string dest, Action<long, long?>? progress, CancellationToken cancellationToken)
         {
             Urls.Add(url);
             if (Failure is not null)
             {
                 throw Failure;
+            }
+
+            foreach (var (done, total) in ProgressReports)
+            {
+                progress?.Invoke(done, total);
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
@@ -1455,6 +1463,34 @@ public class RecordingServiceTests : IDisposable
         await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
 
         Assert.Equal(new List<double?> { null }, seen);
+    }
+
+    [Fact]
+    public async Task DownloadCloudAsync_ReportsDownloadProgressOnlyOnIntegerChange()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+        s.Download.ProgressReports.Add((50, 100));
+        s.Download.ProgressReports.Add((50, 100)); // same integer percent → deduped
+        s.Download.ProgressReports.Add((100, 100));
+
+        await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+
+        Assert.Equal(new List<double?> { null, 50, 100 }, seen);
+    }
+
+    [Fact]
+    public async Task DownloadCloudAsync_ReportsNullWhenTheTotalBecomesUnknown()
+    {
+        var seen = new List<double?>();
+        using var s = new Setup(null, null, progress: seen.Add);
+        s.Download.ProgressReports.Add((50, 100));
+        s.Download.ProgressReports.Add((10, null)); // total unknown → null
+        s.Download.ProgressReports.Add((10, null)); // still null → deduped
+
+        await s.Service.DownloadCloudAsync("7f3a9c2e1b4d5f608192");
+
+        Assert.Equal(new List<double?> { null, 50, null }, seen);
     }
 
     [Fact]

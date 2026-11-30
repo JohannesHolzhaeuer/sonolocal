@@ -48,7 +48,7 @@ public class PlaudCloudToolchainTests
 
     private static (PlaudCloudToolchain Chain, FakeRunner Runner, List<string> Milestones) Create(
         TempDir baseDir, TempDir area,
-        Func<Uri, string, Action<long>?, Task<string>>? download = null)
+        Provisioner.DownloadFile? download = null)
     {
         var runner = new FakeRunner();
         var milestones = new List<string>();
@@ -56,7 +56,7 @@ public class PlaudCloudToolchainTests
         return (chain, runner, milestones);
     }
 
-    private static Func<Uri, string, Action<long>?, Task<string>> NodeDownload() => (uri, dest, _) =>
+    private static Provisioner.DownloadFile NodeDownload() => (uri, dest, _, _) =>
     {
         if (uri.ToString().Contains("nodejs.org", StringComparison.Ordinal) is false)
         {
@@ -235,7 +235,7 @@ public class PlaudCloudToolchainTests
         InstallFake(baseDir);
         var (chain, runner, _) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
         Assert.True(status.Ok);
         Assert.Empty(runner.Commands);
@@ -254,7 +254,7 @@ public class PlaudCloudToolchainTests
 
         var (chain, runner, milestones) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
 
         Assert.True(status.Ok);
@@ -272,7 +272,7 @@ public class PlaudCloudToolchainTests
 
         var (chain, runner, milestones) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
 
         Assert.True(status.Ok);
@@ -289,7 +289,7 @@ public class PlaudCloudToolchainTests
         using var area = new TempDir();
         var (chain, _, milestones) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 throw new HttpRequestException("offline");
             });
@@ -306,7 +306,7 @@ public class PlaudCloudToolchainTests
         using var area = new TempDir();
         var (chain, _, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.CreateFlat(dest, ("node.exe", "node"));
@@ -324,7 +324,7 @@ public class PlaudCloudToolchainTests
         using var area = new TempDir();
         var (chain, _, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.Create(dest, NodeTop, ("LICENSE", "MIT")); // the right layout, but no node.exe
@@ -342,7 +342,7 @@ public class PlaudCloudToolchainTests
         using var area = new TempDir();
         var (chain, _, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 Zip.Create(dest, NodeTop, ("node.exe", "node")); // no npm

@@ -19,7 +19,7 @@ public sealed class RecordingService
     private readonly SystemDetector.Runner _runner;
     private readonly Func<ModelInfo, Task<string>> _ensureModel;
     private readonly Func<ToolSpec, string> _findTool;
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Func<(string Node, string Cli)?> _findPlaudCloud;
     private readonly ProcessRunner.CommandRunner _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
@@ -75,7 +75,7 @@ public sealed class RecordingService
             public SystemDetector.Runner? Runner { get; init; }
             public Func<ModelInfo, Task<string>>? EnsureModel { get; init; }
             public Func<ToolSpec, string>? FindTool { get; init; }
-            public Func<Uri, string, Action<long>?, Task<string>>? DownloadFile { get; init; }
+            public Provisioner.DownloadFile? DownloadFile { get; init; }
             public Func<(string Node, string Cli)?>? FindPlaudCloud { get; init; }
             public ProcessRunner.CommandRunner? CloudCommand { get; init; }
             public Func<string?>? FindFfmpeg { get; init; }
@@ -107,7 +107,7 @@ public sealed class RecordingService
             _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
             // default: the model store reports its downloads through the same
             // milestone lines the run uses, so a missing model shows up in the log
-            _ensureModel = seams?.EnsureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone).EnsureAsync(model));
+            _ensureModel = seams?.EnsureModel ?? (model => new ModelStore(BaseDir, _downloadFile, Milestone, Progress).EnsureAsync(model));
             _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
             _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
             _findPlaudCloud = seams?.FindPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
@@ -705,9 +705,32 @@ public sealed class RecordingService
         Directory.CreateDirectory(dest);
         var part = Path.Combine(dest, id + ExtensionFor(url) + ".part");
         Provisioner.TryDelete(part); // a leftover of an interrupted download
+        Action<long, long?>? onProgress = null;
+        if (Progress is { } progress)
+        {
+            int? lastPercent = null;
+            onProgress = (done, total) =>
+            {
+                var percent = Provisioner.Percent(done, total);
+                if (percent is not { } p)
+                {
+                    if (lastPercent is not null)
+                    {
+                        lastPercent = null;
+                        progress(null);
+                    }
+                }
+                else if (p != lastPercent)
+                {
+                    lastPercent = p;
+                    progress(p);
+                }
+            };
+        }
+
         try
         {
-            await _downloadFile(new Uri(url), part, null).ConfigureAwait(false);
+            await _downloadFile(new Uri(url), part, onProgress, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {

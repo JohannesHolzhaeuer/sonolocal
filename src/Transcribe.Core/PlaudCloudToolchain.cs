@@ -27,7 +27,7 @@ public sealed class PlaudCloudToolchain
     private static readonly Uri NodeUrl =
         new($"https://nodejs.org/dist/{NodeVersion}/node-{NodeVersion}-win-x64.zip");
 
-    private readonly Func<Uri, string, Action<long>?, Task<string>> _downloadFile;
+    private readonly Provisioner.DownloadFile _downloadFile;
     private readonly SystemDetector.Runner _runner;
     private readonly Action<string> _milestone;
 
@@ -55,7 +55,7 @@ public sealed class PlaudCloudToolchain
     public PlaudCloudToolchain(
         string baseDir,
         string? buildArea = null,
-        Func<Uri, string, Action<long>?, Task<string>>? downloadFile = null,
+        Provisioner.DownloadFile? downloadFile = null,
         SystemDetector.Runner? runner = null,
         Action<string>? milestone = null)
     {
@@ -169,7 +169,7 @@ public sealed class PlaudCloudToolchain
         Provisioner.TryDelete(archive); // a leftover of an interrupted download
         try
         {
-            await _downloadFile(NodeUrl, archive, null).ConfigureAwait(false);
+            await _downloadFile(NodeUrl, archive, null, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception exc)
         {

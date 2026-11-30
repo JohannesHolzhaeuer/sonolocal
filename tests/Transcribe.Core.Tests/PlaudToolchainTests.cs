@@ -30,7 +30,7 @@ public class PlaudToolchainTests
         btleplug-backend = ["btleplug", "bluer", "uuid", "futures"]
         """;
 
-    private static Func<Uri, string, Action<long>?, Task<string>> DefaultDownload() => (uri, dest, _) =>
+    private static Provisioner.DownloadFile DefaultDownload() => (uri, dest, _, _) =>
     {
         var text = uri.ToString();
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
@@ -105,7 +105,7 @@ public class PlaudToolchainTests
 
     private static (PlaudToolchain Chain, FakeRunner Runner, List<string> Milestones) Create(
         TempDir baseDir, TempDir area,
-        Func<Uri, string, Action<long>?, Task<string>>? download = null)
+        Provisioner.DownloadFile? download = null)
     {
         var runner = new FakeRunner();
         var milestones = new List<string>();
@@ -305,7 +305,7 @@ public class PlaudToolchainTests
         InstallFake(baseDir);
         var (chain, runner, _) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
         Assert.True(status.Ok);
         Assert.Empty(runner.Commands);
@@ -333,7 +333,7 @@ public class PlaudToolchainTests
 
         var (chain, runner, milestones) = Create(
             baseDir, area,
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var status = await chain.EnsureAsync();
         Assert.True(status.Ok);
         Assert.Empty(runner.Commands);
@@ -348,14 +348,14 @@ public class PlaudToolchainTests
         using var area = new TempDir();
         var (chain, _, milestones) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 if (uri.ToString().Contains("rustup-init", StringComparison.Ordinal))
                 {
                     throw new HttpRequestException("offline");
                 }
 
-                return DefaultDownload()(uri, dest, null);
+                return DefaultDownload()(uri, dest, null, CancellationToken.None);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
@@ -447,14 +447,14 @@ public class PlaudToolchainTests
         using var area = new TempDir();
         var (chain, _, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 if (uri.ToString().Contains("codeload.github.com", StringComparison.Ordinal))
                 {
                     throw new HttpRequestException("offline");
                 }
 
-                return DefaultDownload()(uri, dest, null);
+                return DefaultDownload()(uri, dest, null, CancellationToken.None);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);
@@ -468,7 +468,7 @@ public class PlaudToolchainTests
         using var area = new TempDir();
         var (chain, _, _) = Create(
             baseDir, area,
-            download: (uri, dest, _) =>
+            download: (uri, dest, _, _) =>
             {
                 if (uri.ToString().Contains("codeload.github.com", StringComparison.Ordinal))
                 {
@@ -476,7 +476,7 @@ public class PlaudToolchainTests
                     return Task.FromResult("sha");
                 }
 
-                return DefaultDownload()(uri, dest, null);
+                return DefaultDownload()(uri, dest, null, CancellationToken.None);
             });
         var status = await chain.EnsureAsync();
         Assert.False(status.Ok);

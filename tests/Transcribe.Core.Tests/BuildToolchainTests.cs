@@ -79,9 +79,9 @@ public class BuildToolchainTests
         ("vulkansdk-windows-X64", dest => File.WriteAllBytes(dest, [0x00])),
     ];
 
-    private static Func<Uri, string, Action<long>?, Task<string>> FakeDownload(
+    private static Provisioner.DownloadFile FakeDownload(
         IEnumerable<(string UrlPart, Action<string> Write)> routes) =>
-        (uri, dest, _) =>
+        (uri, dest, _, _) =>
         {
             var text = uri.ToString();
             foreach (var (urlPart, write) in routes)
@@ -97,11 +97,11 @@ public class BuildToolchainTests
             throw new HttpRequestException($"unexpected download {uri}");
         };
 
-    private static Func<Uri, string, Action<long>?, Task<string>> DefaultDownload() =>
+    private static Provisioner.DownloadFile DefaultDownload() =>
         FakeDownload(DefaultDownloadRoutes());
 
     /// <summary>Default download routes with <paramref name="urlPart"/> written by <paramref name="write"/>.</summary>
-    private static Func<Uri, string, Action<long>?, Task<string>> DownloadWith(string urlPart, Action<string> write)
+    private static Provisioner.DownloadFile DownloadWith(string urlPart, Action<string> write)
     {
         var routes = new List<(string, Action<string>)> { (urlPart, write) };
         routes.AddRange(DefaultDownloadRoutes());
@@ -289,7 +289,7 @@ public class BuildToolchainTests
     private static ToolchainSetup CreateToolchain(
         TempDir area,
         Func<string, Task<string>>? fetch = null,
-        Func<Uri, string, Action<long>?, Task<string>>? download = null)
+        Provisioner.DownloadFile? download = null)
     {
         var build = new FakeBuild();
         var milestones = new List<string>();
@@ -387,7 +387,7 @@ public class BuildToolchainTests
             var setup = CreateToolchain(
                 dir,
                 fetch: _ => throw new HttpRequestException("must not fetch"),
-                download: (_, _, _) => throw new HttpRequestException("must not download"));
+                download: (_, _, _, _) => throw new HttpRequestException("must not download"));
             var result = await setup.Toolchain.EnsureAsync("cpu");
 
             Assert.Equal(cmake, result.Cmake);
@@ -408,7 +408,7 @@ public class BuildToolchainTests
         var setup = CreateToolchain(
             dir,
             fetch: _ => throw new HttpRequestException("must not fetch"),
-            download: (_, _, _) => throw new HttpRequestException("must not download"));
+            download: (_, _, _, _) => throw new HttpRequestException("must not download"));
         var result = await setup.Toolchain.EnsureAsync("cpu");
 
         Assert.Equal(cmake, result.Cmake);
@@ -685,7 +685,7 @@ public class BuildToolchainTests
             var setup = CreateToolchain(
                 dir,
                 fetch: _ => throw new HttpRequestException("must not fetch"),
-                download: (_, _, _) => throw new HttpRequestException("must not download"));
+                download: (_, _, _, _) => throw new HttpRequestException("must not download"));
             var result = await setup.Toolchain.EnsureAsync("vulkan");
             var vk = NotNull(result.Vulkan);
 
@@ -923,7 +923,7 @@ public class BuildToolchainTests
         var milestones = new List<string>();
 
         await BuildToolchain.FetchSourceAsync(
-            (uri, dest, _) =>
+            (uri, dest, _, _) =>
             {
                 Tarball.Create(dest, "Vulkan-Headers-v1.0", ("CMakeLists.txt", "cmake"));
                 return Task.FromResult("sha");
@@ -945,7 +945,7 @@ public class BuildToolchainTests
         using var dir = new TempDir();
         var exc = await Assert.ThrowsAsync<ProvisionException>(() =>
             BuildToolchain.FetchSourceAsync(
-                (_, _, _) => throw new HttpRequestException("offline"),
+                (_, _, _, _) => throw new HttpRequestException("offline"),
                 dir.Path,
                 "ggerganov/whisper.cpp",
                 "b5907",
@@ -960,7 +960,7 @@ public class BuildToolchainTests
         using var dir = new TempDir();
         var exc = await Assert.ThrowsAsync<ProvisionException>(() =>
             BuildToolchain.FetchSourceAsync(
-                (uri, dest, _) =>
+                (uri, dest, _, _) =>
                 {
                     Tarball.CreateFlat(dest, "CMakeLists.txt", "cmake");
                     return Task.FromResult("sha");
