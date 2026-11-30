@@ -362,6 +362,84 @@ public class PlaudStateTests
     }
 
     [Fact]
+    public void Save_Load_InputDirAndHandlingRoundTrip()
+    {
+        using var dir = new TempDir();
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null,
+            InputDir: @"D:\inbox", InputHandling: InputFileHandling.Move), dir.Path);
+        var loaded = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\inbox", loaded.InputDir);
+        Assert.Equal(InputFileHandling.Move, loaded.InputHandling);
+
+        // the defaults (no directory, Keep) are written too
+        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        loaded = PlaudState.Load(dir.Path)!;
+        Assert.Null(loaded.InputDir);
+        Assert.Equal(InputFileHandling.Keep, loaded.InputHandling);
+    }
+
+    [Theory]
+    [InlineData("delete", InputFileHandling.Delete)]
+    [InlineData("move", InputFileHandling.Move)]
+    [InlineData("keep", InputFileHandling.Keep)]
+    public void Load_InputHandlingParses(string json, InputFileHandling expected)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            $"{{\"schema\": 10, \"recordings_dir\": \"D:\\recordings\", \"input_handling\": \"{json}\"}}");
+        Assert.Equal(expected, PlaudState.Load(dir.Path)!.InputHandling);
+    }
+
+    [Theory]
+    [InlineData("\"bogus\"")]  // a handling the app does not know
+    [InlineData("42")]        // not a string
+    public void Load_UnknownInputHandlingFallsBackToKeep(string json)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            $"{{\"schema\": 10, \"recordings_dir\": \"D:\\recordings\", \"input_handling\": {json}}}");
+        Assert.Equal(InputFileHandling.Keep, PlaudState.Load(dir.Path)!.InputHandling);
+    }
+
+    [Fact]
+    public void SaveInputDir_RemembersAndClearsKeepingTheOtherSettings()
+    {
+        using var dir = new TempDir();
+        Assert.Null(PlaudState.LoadInputDir(dir.Path)); // no plaud.json yet
+        // no plaud.json yet: the convenience starts from the defaults
+        PlaudState.SaveInputDir(@"D:\inbox", dir.Path);
+        var remembered = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\inbox", remembered.InputDir);
+        Assert.Equal(@"D:\inbox", PlaudState.LoadInputDir(dir.Path));
+        Assert.Equal(AppPaths.DefaultRecordingsDir, remembered.RecordingsDir);
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var withDir = PlaudState.Load(dir.Path)!;
+        Assert.Equal(@"D:\inbox", withDir.InputDir); // the other settings are kept
+        Assert.Equal(@"D:\recordings", withDir.RecordingsDir);
+        PlaudState.SaveInputDir(null, dir.Path);
+        var forgotten = PlaudState.Load(dir.Path)!;
+        Assert.Null(forgotten.InputDir);
+        Assert.Null(PlaudState.LoadInputDir(dir.Path));
+        Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
+    }
+
+    [Fact]
+    public void SaveInputHandling_RemembersKeepingTheOtherSettings()
+    {
+        using var dir = new TempDir();
+        PlaudState.SaveInputHandling(InputFileHandling.Delete, dir.Path);
+        var remembered = PlaudState.Load(dir.Path)!;
+        Assert.Equal(InputFileHandling.Delete, remembered.InputHandling);
+        Assert.Equal(AppPaths.DefaultRecordingsDir, remembered.RecordingsDir);
+        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var withDir = PlaudState.Load(dir.Path)!;
+        Assert.Equal(InputFileHandling.Delete, withDir.InputHandling); // the other settings are kept
+        Assert.Equal(@"D:\recordings", withDir.RecordingsDir);
+    }
+
+    [Fact]
     public void Load_ProfilesValidateNamesAndValues()
     {
         using var dir = new TempDir();

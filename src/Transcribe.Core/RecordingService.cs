@@ -875,6 +875,7 @@ public sealed class RecordingService
             return existing;
         }
 
+        var handling = PlaudState.Load(BaseDir)?.InputHandling ?? InputFileHandling.Keep;
         var dest = Path.Combine(Plaud.RecordingDir(RecordingsDir, id), id + ".flac");
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var extension = Path.GetExtension(sourceFile).ToLowerInvariant();
@@ -883,7 +884,14 @@ public sealed class RecordingService
             if (extension == ".flac")
             {
                 Milestone($"importing {Path.GetFileName(sourceFile)} ...");
-                await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true), cancellationToken).ConfigureAwait(false);
+                if (handling == InputFileHandling.Move)
+                {
+                    await Task.Run(() => File.Move(sourceFile, dest), cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await Task.Run(() => File.Copy(sourceFile, dest, overwrite: true), cancellationToken).ConfigureAwait(false);
+                }
             }
             else
             {
@@ -900,6 +908,13 @@ public sealed class RecordingService
             // an interrupted import must not leave a half FLAC that idempotency would treat as done
             Provisioner.TryDelete(dest);
             throw;
+        }
+
+        // "delete" removes the source once a FLAC is in the recordings directory;
+        // "move" already relocated a FLAC source, and a converted source is deleted too.
+        if (handling == InputFileHandling.Delete || (handling == InputFileHandling.Move && extension != ".flac"))
+        {
+            Provisioner.TryDelete(sourceFile);
         }
 
         Milestone($"{id}: audio saved");

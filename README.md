@@ -160,7 +160,11 @@ workbench is a short wizard-like flow — source, file list, run:
    can be dropped in; anything that is not already FLAC is converted to
    FLAC with a self-provisioned
    [ffmpeg](https://github.com/BtbN/FFmpeg-Builds) (downloaded once, ~90 MB)
-   before the pipeline runs. On all three pages the recordings appear as a
+   before the pipeline runs. An optional **input directory** can be set:
+   its audio files are always added to the list, and after a file is
+   imported the source can be kept, deleted, or moved into the recordings
+   directory (non-FLAC sources are converted and then deleted). On all
+   three pages the recordings appear as a
    list: each row has a checkbox (ticked by default when the recording has
    not been processed yet), the import status (already downloaded /
    already imported, where re-processing skips the steps that already

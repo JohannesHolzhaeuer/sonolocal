@@ -31,6 +31,7 @@ public sealed partial class LocalPage : WorkbenchPage
     private WorkbenchContext? _context;
     private List<Row> _rows = [];
     private bool _suppressRowEvents;
+    private bool _suppressInputEvents;
 
     public LocalPage(Window window)
     {
@@ -50,6 +51,27 @@ public sealed partial class LocalPage : WorkbenchPage
         foreach (var path in committed)
         {
             AddRow(path, committed: true);
+        }
+
+        // the saved input directory and its handling
+        var saved = PlaudState.Load(context.BaseDir);
+        _suppressInputEvents = true;
+        InputDirBox.Text = saved?.InputDir ?? "";
+        HandlingBox.SelectedIndex = saved?.InputHandling switch
+        {
+            InputFileHandling.Delete => 1,
+            InputFileHandling.Move => 2,
+            _ => 0,
+        };
+        _suppressInputEvents = false;
+
+        // the files in the input directory are always added to the list
+        if (saved?.InputDir is { Length: > 0 } inputDir)
+        {
+            foreach (var path in Plaud.ListAudioFiles(inputDir))
+            {
+                AddRow(path);
+            }
         }
 
         RefreshList();
@@ -100,6 +122,99 @@ public sealed partial class LocalPage : WorkbenchPage
         SelectionText.Text = added == 0
             ? "no new files"
             : $"{added} file(s) added - tick the ones to process";
+    }
+
+    // -- input directory ------------------------------------------------------------------
+
+    private void OnInputDirChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressInputEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        var dir = InputDirBox.Text.Trim();
+        PlaudState.SaveInputDir(dir.Length == 0 ? null : dir, context.BaseDir);
+    }
+
+    private async void OnChooseInputDir(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.Desktop,
+        };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(_window));
+
+        StorageFolder? folder;
+        try
+        {
+            folder = await picker.PickSingleFolderAsync();
+        }
+        catch (Exception exc)
+        {
+            SelectionText.Text = $"could not open the folder picker: {exc.Message}";
+            return;
+        }
+
+        if (folder is null)
+        {
+            return;
+        }
+
+        _suppressInputEvents = true;
+        InputDirBox.Text = folder.Path;
+        _suppressInputEvents = false;
+        PlaudState.SaveInputDir(folder.Path, context.BaseDir);
+
+        // the files in the chosen directory are always added to the list
+        var added = 0;
+        foreach (var path in Plaud.ListAudioFiles(folder.Path))
+        {
+            if (AddRow(path))
+            {
+                added++;
+            }
+        }
+
+        RefreshList();
+        SelectionText.Text = added == 0
+            ? "no audio files in the chosen directory"
+            : $"{added} file(s) from the input directory added";
+    }
+
+    private void OnClearInputDir(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        _suppressInputEvents = true;
+        InputDirBox.Text = "";
+        _suppressInputEvents = false;
+        PlaudState.SaveInputDir(null, context.BaseDir);
+    }
+
+    private void OnHandlingChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressInputEvents || _context is not { } context)
+        {
+            return;
+        }
+
+        var handling = HandlingBox.SelectedIndex switch
+        {
+            1 => InputFileHandling.Delete,
+            2 => InputFileHandling.Move,
+            _ => InputFileHandling.Keep,
+        };
+        PlaudState.SaveInputHandling(handling, context.BaseDir);
     }
 
     // -- drag and drop ------------------------------------------------------------------
