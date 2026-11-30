@@ -166,6 +166,20 @@
                                        Text="Speaker names (the suggestions the naming dialog offers after a run with speaker attribution; a name is assigned to a speaker only there)" />
                             <ListBox x:Name="SpeakersList" Height="90" SelectionMode="Single"
                                      SelectionChanged="OnSpeakerSelected" />
+                            <!-- the add/remove controls sit right under the
+                                 list they edit (the name box stretches to the
+                                 column width) -->
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="SpeakerNameBox" Height="32" FontSize="13" />
+                                <Button Grid.Column="1" x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
+                                <Button Grid.Column="2" x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
+                                        IsEnabled="False" />
+                            </Grid>
                         </StackPanel>
                         <StackPanel Spacing="2">
                             <TextBlock Text="Improve the audio before transcribing" FontSize="12" Opacity="0.7" />
@@ -173,12 +187,6 @@
                         </StackPanel>
                     </StackPanel>
                 </Grid>
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left">
-                    <TextBox x:Name="SpeakerNameBox" Width="260" Height="32" FontSize="13" />
-                    <Button x:Name="SpeakerAddButton" Content="Add" Click="OnSpeakerAdd" />
-                    <Button x:Name="SpeakerRemoveButton" Content="Remove" Click="OnSpeakerRemove"
-                            IsEnabled="False" />
-                </StackPanel>
                 <TextBlock x:Name="ErrorText" FontSize="12" Foreground="#C42B1C"
                            TextWrapping="Wrap" Visibility="Collapsed" />
             </StackPanel>
