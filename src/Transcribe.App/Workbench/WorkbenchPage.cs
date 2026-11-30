@@ -151,12 +151,12 @@ public abstract class WorkbenchPage : UserControl
     /// <summary>Raised when the page's readiness may have changed (async work finished).</summary>
     public event EventHandler? StateChanged;
 
-    /// <summary>Raised when the user asks to manage the profiles ("New profile ...").</summary>
+    /// <summary>Raised when the user asks to manage the profiles (the "Profiles" button).</summary>
     public event EventHandler? NewProfileRequested;
 
     protected void RaiseStateChanged() => StateChanged?.Invoke(this, EventArgs.Empty);
 
-    /// <summary>Raises <see cref="NewProfileRequested"/> (the "New profile ..." button).</summary>
+    /// <summary>Raises <see cref="NewProfileRequested"/> (the "Profiles" button).</summary>
     protected void RequestNewProfile() => NewProfileRequested?.Invoke(this, EventArgs.Empty);
 
     /// <summary>Called when the page becomes current.</summary>

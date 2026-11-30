@@ -12,7 +12,7 @@
             <Button x:Name="SetupButton" Content="Set up (Node.js + CLI, ~90 MB, once)" Click="OnSetup" Visibility="Collapsed" />
             <Button x:Name="LoginButton" Content="Log in" Click="OnLogin" IsEnabled="False" />
             <Button x:Name="ListButton" Content="List files" Click="OnList" IsEnabled="False" />
-            <Button Content="New profile ..." Click="OnNewProfile" />
+            <Button Content="Profiles" Click="OnNewProfile" />
         </StackPanel>
         <ListBox x:Name="ItemList" Height="240">
             <ListBox.ItemTemplate>

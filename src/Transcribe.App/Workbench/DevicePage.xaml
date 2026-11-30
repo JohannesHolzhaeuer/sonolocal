@@ -22,7 +22,7 @@
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="ListButton" Content="List recordings" Click="OnList" />
-            <Button Content="New profile ..." Click="OnNewProfile" />
+            <Button Content="Profiles" Click="OnNewProfile" />
         </StackPanel>
         <TextBlock x:Name="ListHint" FontSize="12" Opacity="0.6" TextWrapping="Wrap"
                    Text="Over BLE only recordings that have not been synced by the Plaud app are listed; USB shows everything on the device." />

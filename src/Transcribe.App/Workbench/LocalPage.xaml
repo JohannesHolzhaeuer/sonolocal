@@ -22,7 +22,7 @@
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="AddButton" Content="Add audio files ..." Click="OnAdd" />
-            <Button Content="New profile ..." Click="OnNewProfile" />
+            <Button Content="Profiles" Click="OnNewProfile" />
             <Button x:Name="RemoveButton" Content="Remove selected" Click="OnRemove" IsEnabled="False" />
         </StackPanel>
         <ListBox x:Name="ItemList" Height="240" SelectionMode="Single" SelectionChanged="OnSelectionChanged">
