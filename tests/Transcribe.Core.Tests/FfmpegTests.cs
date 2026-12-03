@@ -16,6 +16,12 @@ public class FfmpegTests
         "-af", "highpass=f=80,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=16000,aformat=sample_fmts=s16",
         "-c:a", "flac", "out.flac",
     ];
+    private static readonly string[] ExpectedClipCommand =
+    [
+        "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+        "-ss", "2.500", "-t", "4.750", "-i", "in.flac", "-vn",
+        "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "clip.wav",
+    ];
     private static readonly string[] ExpectedConvertLog = ["", "Stream mapping:", "size= 11KiB time=00:00:01.00 speed=34.9x"];
     private static readonly string[] ExpectedEnhanceLog = ["size= 11KiB time=00:00:01.00 speed=34.9x"];
 
@@ -23,6 +29,59 @@ public class FfmpegTests
     public void BuildConvertCommand_MatchesTheContract()
     {
         Assert.Equal(ExpectedConvertCommand, Ffmpeg.BuildConvertCommand("ffmpeg", "in.mp3", "out.flac"));
+    }
+
+    [Fact]
+    public void BuildClipCommand_SeeksAndUsesPcmWav()
+    {
+        var command = Ffmpeg.BuildClipCommand("ffmpeg", "in.flac", "clip.wav", 2.5, 7.25);
+        Assert.Equal(ExpectedClipCommand, command);
+    }
+
+    [Fact]
+    public void ExtractClip_RunsAndReturnsTheValidAudioFile()
+    {
+        using var dir = new TempDir();
+        var output = Path.Combine(dir.Path, "nested", "clip.wav");
+        var milestones = new List<string>();
+        var result = Ffmpeg.ExtractClip("ffmpeg", "in.flac", output, 1, 3, (command, _, _) =>
+        {
+            Assert.Equal(Ffmpeg.BuildClipCommand("ffmpeg", "in.flac", output, 1, 3), command);
+            File.WriteAllText(command[^1], "wav");
+            return (0, "");
+        }, milestones.Add);
+
+        Assert.Equal(output, result);
+        Assert.Contains("extracting the sentence audio", milestones[0]);
+    }
+
+    [Theory]
+    [InlineData(-1, 2)]
+    [InlineData(2, 2)]
+    [InlineData(3, 2)]
+    public void ExtractClip_RejectsInvalidRanges(double start, double end)
+    {
+        Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.ExtractClip("ffmpeg", "in.flac", "clip.wav", start, end, (_, _, _) => (0, ""), _ => { }));
+    }
+
+    [Fact]
+    public void ExtractClip_FailsWhenFfmpegFails()
+    {
+        using var dir = new TempDir();
+        var output = Path.Combine(dir.Path, "clip.wav");
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.ExtractClip("ffmpeg", "in.flac", output, 0, 1, (_, _, _) => (9, "bad audio"), _ => { }));
+        Assert.Contains("bad audio", exc.Message);
+    }
+
+    [Fact]
+    public void ExtractClip_RequiresANonEmptyOutputFile()
+    {
+        using var dir = new TempDir();
+        var output = Path.Combine(dir.Path, "clip.wav");
+        Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.ExtractClip("ffmpeg", "in.flac", output, 0, 1, (_, _, _) => (0, ""), _ => { }));
     }
 
     [Fact]

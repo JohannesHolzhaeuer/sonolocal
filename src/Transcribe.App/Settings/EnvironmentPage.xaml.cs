@@ -20,7 +20,7 @@ public sealed partial class EnvironmentPage : SettingsPage
     private bool _busy;
 
     /// <summary>The backends keyed by tool name (for provisioning).</summary>
-    private IReadOnlyDictionary<string, string> ToolBackends =>
+    private Dictionary<string, string> ToolBackends() =>
         new Dictionary<string, string> { ["whisper"] = _whisperBackend, ["llama"] = _llamaBackend };
 
     /// <summary>Raised when the user wants the full setup wizard instead.</summary>
@@ -70,7 +70,8 @@ public sealed partial class EnvironmentPage : SettingsPage
         var settings = PlaudState.Load(baseDir);
         var recordingsDir = settings?.RecordingsDir;
         var modelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(baseDir);
-        var pyannote = await Task.Run(() => new PyannoteToolchain(baseDir).Check());
+        var pyannoteDevice = Diarization.PickDevice(_system);
+        var pyannote = await Task.Run(() => new PyannoteToolchain(baseDir, device: pyannoteDevice).Check());
 
         SystemText.Text = $"{_system.Describe()}   (compute backend: whisper {_whisperBackend} / llama {_llamaBackend})";
         StatusPanel.Children.Clear();
@@ -89,7 +90,7 @@ public sealed partial class EnvironmentPage : SettingsPage
             recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
         StatusPanel.Children.Add(StatusLine(true, "model directory", modelsDir));
         StatusPanel.Children.Add(StatusLine(pyannote.Ok, "speaker attribution (optional)",
-            pyannote.Ok ? $"pyannote {pyannote.Version} installed" : "not set up"));
+            pyannote.Ok ? $"pyannote {pyannote.Version} installed ({pyannoteDevice})" : $"not set up for {pyannoteDevice}"));
 
         SetupToolsButton.IsEnabled = !statuses.All(s => s.Ok);
         SetupPlaudeButton.IsEnabled = !plaudeOk;
@@ -130,7 +131,7 @@ public sealed partial class EnvironmentPage : SettingsPage
         try
         {
             var statuses = await _service.EnsureToolsAsync(
-                ToolBackends,
+                ToolBackends(),
                 _system,
                 milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
                 downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
@@ -138,7 +139,7 @@ public sealed partial class EnvironmentPage : SettingsPage
             if (statuses.All(s => s.Ok))
             {
                 _service.RecordEnvironment(
-                    _whisperBackend == _llamaBackend ? _whisperBackend : "mixed", statuses, ToolBackends);
+                    _whisperBackend == _llamaBackend ? _whisperBackend : "mixed", statuses, ToolBackends());
             }
 
             BusyText.Text = statuses.All(s => s.Ok)
@@ -193,7 +194,8 @@ public sealed partial class EnvironmentPage : SettingsPage
         {
             var toolchain = new PyannoteToolchain(
                 _service.BaseDir,
-                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)));
+                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
+                device: Diarization.PickDevice(_system));
             var status = await toolchain.EnsureAsync();
             BusyText.Text = status.Ok
                 ? "pyannote ready (speaker attribution can be turned on in the workbench or the wizard)."

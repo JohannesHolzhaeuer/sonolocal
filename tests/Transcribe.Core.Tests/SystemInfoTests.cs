@@ -127,6 +127,50 @@ public class SystemInfoTests
         Assert.Null(SystemDetector.DetectIntelGpu(FakeRunner()));
     }
 
+    [Theory]
+    [InlineData("AMD Radeon RX 7900 XTX", "AMD Radeon RX 7900 XTX")]
+    [InlineData("Radeon Graphics", "Radeon Graphics")]
+    public void ParseAmdGpu_FindsAmdOrRadeon(string output, string expected)
+    {
+        Assert.Equal(expected, SystemDetector.ParseAmdGpu(output));
+    }
+
+    [Fact]
+    public void ParseAmdGpu_NullWhenThereIsNoAmdAdapter()
+    {
+        Assert.Null(SystemDetector.ParseAmdGpu("NVIDIA GeForce RTX 4060\nIntel Arc\n"));
+        Assert.Null(SystemDetector.ParseAmdGpu("\n"));
+    }
+
+    [Fact]
+    public void DetectAmdGpu_RequiresZeroExit()
+    {
+        Assert.Equal("AMD Radeon", SystemDetector.DetectAmdGpu(FakeRunner(videoControllers: (0, "AMD Radeon"))));
+        Assert.Null(SystemDetector.DetectAmdGpu(FakeRunner(videoControllers: (1, "AMD Radeon"))));
+    }
+
+    [Fact]
+    public void Detect_RecordsAmdGpuOnWindows()
+    {
+        var system = SystemDetector.Detect(
+            runner: FakeRunner(videoControllers: (0, "AMD Radeon RX 7900 XTX\n")),
+            ramBytes: 32L << 30,
+            osName: "windows",
+            arch: "amd64",
+            cpuCount: 8);
+        Assert.True(system.HasAmdGpu);
+        Assert.Equal("AMD Radeon RX 7900 XTX", system.AmdGpu);
+    }
+
+    [Fact]
+    public void Detect_AmdGpuOverrideWins()
+    {
+        var system = SystemDetector.Detect(
+            runner: FakeRunner(videoControllers: (0, "AMD Radeon\n")), ramBytes: 16L << 30,
+            osName: "windows", arch: "amd64", amdGpu: "Custom AMD GPU");
+        Assert.Equal("Custom AMD GPU", system.AmdGpu);
+    }
+
     [Fact]
     public void Detect_RecordsIntelGpuOnWindows()
     {
@@ -181,6 +225,14 @@ public class SystemInfoTests
     }
 
     [Fact]
+    public void Describe_WithAmdGpu()
+    {
+        var system = new SystemInfo("windows", "x86_64", 8, 32L << 30,
+            [], AmdGpu: "AMD Radeon RX 7900 XTX");
+        Assert.Contains("AMD Radeon RX 7900 XTX (AMD)", system.Describe());
+    }
+
+    [Fact]
     public void Detect_UsesInjectedRunnerAndOverrides()
     {
         var system = SystemDetector.Detect(
@@ -231,6 +283,7 @@ public class SystemInfoTests
     {
         Assert.Equal(0, SystemDetector.ParseMeminfo("MemFree: 1 kB\n"));
         Assert.Equal(0, SystemDetector.ParseMeminfo("MemTotal: garbage kB\n"));
+        Assert.Equal(0, SystemDetector.ParseMeminfo("MemTotal:\n"));
     }
 
     [Fact]

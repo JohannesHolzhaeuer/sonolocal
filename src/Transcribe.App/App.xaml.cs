@@ -33,6 +33,9 @@ public partial class App : Application
 
     private void OnActivated(object? sender, AppActivationArguments args) => CreateWindow();
 
+    /// <summary>The XamlRoot of the visible main window, used by content dialogs.</summary>
+    internal static XamlRoot? CurrentXamlRoot => (Current as App)?._window?.Content.XamlRoot;
+
     private void CreateWindow()
     {
         _window ??= new MainWindow();

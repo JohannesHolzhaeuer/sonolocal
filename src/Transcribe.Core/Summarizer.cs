@@ -33,20 +33,34 @@ public static class Summarizer
     /// <summary>
     /// Longest transcript embedded in the prompt. At ~3 chars/token (a
     /// conservative estimate; measured German transcripts tokenize at ~4) this
-    /// keeps prompt + instructions + output budget inside <see cref="MaxContext"/>.
+    /// keeps the default instructions + transcript + output budget inside
+    /// <see cref="MaxContext"/>.
     /// </summary>
     public const int MaxTranscriptChars = 90000;
 
     /// <summary>End-of-transcript marker; the model output is extracted after the last occurrence.</summary>
     public const string Marker = "TRANSCRIPT>>>";
 
+    /// <summary>The summarization instructions used when a caller supplies none.</summary>
+    public const string DefaultPrompt =
+        "Write a summary of the transcript below.\n" +
+        "- Write the summary in the same language as the transcript.\n" +
+        "- Start with a short overview of 2 to 4 sentences.\n" +
+        "- Then list the key points as bullet points.\n" +
+        "- If the transcript contains decisions, action items or open questions, " +
+        "add a short section for each of those that is present.\n" +
+        "- Do not invent facts that are not in the transcript.\n" +
+        "- Output the summary only, without a heading or a preamble.";
+
     /// <summary>
-    /// Builds the summarization prompt around the transcript. The leading
-    /// <c>/no_think</c> line switches the Qwen3 models off their chain-of-thought
-    /// mode (other models treat it as an inert instruction line), so the whole
-    /// output budget goes to the summary itself.
+    /// Builds the summarization prompt around the transcript, using
+    /// <paramref name="instructions"/> or <see cref="DefaultPrompt"/> when they
+    /// are missing or blank. The leading <c>/no_think</c> line switches the
+    /// Qwen3 models off their chain-of-thought mode (other models treat it as
+    /// an inert instruction line), so the whole output budget goes to the
+    /// summary itself.
     /// </summary>
-    public static string BuildPrompt(string transcript)
+    public static string BuildPrompt(string transcript, string? instructions = null)
     {
         var text = transcript.Trim();
         if (text.Length > MaxTranscriptChars)
@@ -54,16 +68,10 @@ public static class Summarizer
             text = text[..MaxTranscriptChars] + "\n[... transcript truncated ...]";
         }
 
+        var prompt = string.IsNullOrWhiteSpace(instructions) ? DefaultPrompt : instructions.Trim();
         return
             "/no_think\n" +
-            "Write a summary of the transcript below.\n" +
-            "- Write the summary in the same language as the transcript.\n" +
-            "- Start with a short overview of 2 to 4 sentences.\n" +
-            "- Then list the key points as bullet points.\n" +
-            "- If the transcript contains decisions, action items or open questions, " +
-            "add a short section for each of those that is present.\n" +
-            "- Do not invent facts that are not in the transcript.\n" +
-            "- Output the summary only, without a heading or a preamble.\n\n" +
+            prompt + "\n\n" +
             "Transcript:\n" +
             "<<TRANSCRIPT\n" +
             text + "\n" +
@@ -114,6 +122,7 @@ public static class Summarizer
     /// <paramref name="outPath"/>; returns the output path. The prompt is written
     /// to a scratch file for the duration of the run.
     /// </summary>
+    /// <param name="instructions">Custom summarization instructions; null or blank uses the default.</param>
     /// <param name="promptDir">
     /// Scratch directory for the prompt file (defaults to the build area); tests
     /// point it at their own scratch.
@@ -127,6 +136,7 @@ public static class Summarizer
         Action<string> milestone,
         int threads,
         int timeoutMs = DefaultTimeoutMs,
+        string? instructions = null,
         string? promptDir = null,
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
@@ -141,7 +151,7 @@ public static class Summarizer
         promptDir ??= Path.Combine(Provisioner.DefaultBuildArea(), "prompts");
         Directory.CreateDirectory(promptDir);
         var promptFile = Path.Combine(promptDir, $"summary-{Path.GetFileNameWithoutExtension(transcriptPath)}.txt");
-        var prompt = BuildPrompt(transcript);
+        var prompt = BuildPrompt(transcript, instructions);
         var contextSize = ContextSizeFor(prompt);
         File.WriteAllText(promptFile, prompt, Encoding.UTF8);
         try

@@ -150,12 +150,22 @@ The first start opens a guided wizard that mirrors what the old
    (`Speaker 1: ...`), using the pyannote speaker-diarization pipeline
    ([pyannote.audio](https://github.com/pyannote/pyannote-audio), the
    `speaker-diarization-community-1` model), which runs fully locally. The
-   pipeline is self-provisioned on demand (a pinned Python plus a virtual
-   environment with CPU torch and pyannote.audio, about 600 MB) and can be
-   set up here or on first use. The model is gated on Hugging Face, so a
-   free Hugging Face token is needed (stored in `transcribe.json`, only ever sent
-   to Hugging Face to download the models; the model's terms of use must be
-   accepted there). On a CPU the step takes roughly as long as the
+   pipeline is self-provisioned on demand using pinned Python 3.14.7 and a clean
+   virtual environment with ONNX Runtime and the torch-free
+   `pyannote-onnx-community` pipeline (pinned source commit), including its
+   VBx/PLDA clustering. No interpreter from `PATH` or PyTorch package is used.
+   It selects **CUDA for NVIDIA** and **DirectML for Windows AMD/Intel GPUs**,
+   with CPU fallback when no supported GPU is detected or the GPU run fails.
+   Provisioning supplies the matching ONNX Runtime, including CUDA/cuDNN
+   packages, to avoid a manual CUDA toolkit installation. The manifest records
+   the provider, and a hardware/backend change or a legacy torch installation
+   automatically provisions a clean ONNX environment. Because this is an
+   independent port, long-form speaker counts can differ from the upstream
+   PyTorch pipeline.
+   The ONNX segmentation/embedding models download on first use. The gated
+   community-1 PLDA artifacts still require a free Hugging Face token (stored in
+   `transcribe.json`, only ever sent to Hugging Face to download the models;
+   the model's terms of use must be accepted there). On a CPU the step takes roughly as long as the
    recording itself.
 
 The base-directory layout after setup:
@@ -173,7 +183,7 @@ The base-directory layout after setup:
     ├── plaud/             # self-provisioned plaude CLI (optional)
     ├── plaud-cloud/       # Node.js + official Plaud cloud CLI (optional)
     ├── ffmpeg/            # pinned ffmpeg build, for local file imports (optional)
-    └── pyannote/          # pinned Python + venv with pyannote.audio (optional)
+    └── pyannote/          # pinned Python + torch-free ONNX pipeline venv (optional)
 ```
 
 The Plaud Note device is reached through the external `plaude` CLI — over
@@ -191,13 +201,27 @@ workbench is a short wizard-like flow — source, file list, run. Built-in
 Fluent icons identify the source choices, page sections, and common actions;
 no icon pack or network resource is needed.
 
+**The start view is the recordings library.** Three import buttons sit above
+it (Bluetooth/device, Plaud cloud, local files). Below, every imported
+recording appears newest first with either **Imported** when complete or the
+next pipeline step (enhance, transcribe, attribute speakers, correct spelling,
+summarize), derived from the output files and the recording's current profile.
+Each row offers **Resume processing** (always enabled; replay only the pending
+steps), **Folder** (Explorer), **Summary** (the current default editor), and
+**OneNote**, all with icons. The three import choices sit side by side above the
+list and use tooltips for their descriptions. There are no Back/Next buttons on
+the library: imports navigate directly, and file lists use Back to return.
+OneNote sharing uses the Windows share pane with plain text;
+if no share target is available, the summary is copied to the clipboard,
+OneNote opens, and the text can be pasted. No cloud API or background upload
+is involved.
+
 1. **Source** — where do the recordings of this run come from: the Plaud
    Note device, the Plaud cloud, or audio files on this machine. With
-   "Remember this source, skip this step on the next start" ticked, the
-   choice is remembered (in `transcribe.json`): the next start — and "Start
-   again" after a run — opens the remembered source's file list directly,
-   and the source page is reached with the back button (where the tick can
-   be removed again).
+   "Remember the selected source for the next import" ticked, the input choice
+   is remembered (in `transcribe.json`) as a pre-selection. The recordings
+   library is nevertheless the initial view at every start and after "Start
+   again"; an imported source's file list is reached with Next.
 2. **The file list** — for the *device*: the connection (BLE or USB) and
    the recordings on the device (over BLE only *unsynced* ones are
    reported; USB shows the complete list), pulled with the `plaude` CLI.
@@ -255,8 +279,9 @@ local, everything next to the audio:
 recording: the recording's language (auto-detect by default), the whisper
 hints (see below), the speaker attribution, the pool of speaker names (the
 suggestions the naming dialog offers, see below), the optional audio
-preprocessing (see below), the optional spelling correction (see below), and
-the voice activity detection settings (see below). Whisper and Llama models
+preprocessing (see below), the optional spelling correction (see below), the
+summarization prompt, and the voice activity detection settings (see below).
+Whisper and Llama models
 are selected only in environment setup and apply to every recording; they
 are not profile settings. In the file list, every recording can pick a
 profile; without one, the run-wide defaults apply (the wizard's language,
@@ -291,6 +316,13 @@ e.g. names or technical terms) that Whisper is nudged to prefer. Both are
 combined into Whisper's `--prompt` initial state; without a profile (or a
 profile without hints), Whisper runs without a prompt.
 
+Each profile also has an editable **summarization prompt**. The default asks
+for a 2–4 sentence overview followed by key points, plus decisions, action
+items and open questions when present, in the transcript's language and
+without inventing facts. The instructions can be replaced per profile (for
+example, to focus on medical findings or a project's risks); the transcript is
+appended automatically. Recordings without a profile use the same default.
+
 A profile can also enable the optional **audio preprocessing**: the
 recording is improved with ffmpeg first (a high-pass filter that cuts the
 low-end rumble and a loudness normalization to a speech level), written next
@@ -319,7 +351,8 @@ picked per profile: when enabled, the pyannote pipeline runs on each
 recording of that profile and every transcript line gets the speaker who
 talked then as a prefix (`Speaker 1: ...`), language-agnostic. It needs the
 Hugging Face token (the model is gated) and is self-provisioned on first
-use; on a CPU it takes roughly as long as the recording. The raw
+use; the runtime uses CUDA/DirectML as described above, with automatic
+CPU fallback. On a CPU it takes roughly as long as the recording. The raw
 diarization is stored once per recording as `speakers.rttm`, next to the
 audio, so re-running the step re-labels the transcript instantly without
 re-running the model; transcripts that predate the per-line timing output
@@ -330,7 +363,16 @@ When attribution is enabled, the naming dialog opens immediately after the
 per recording and per speaker it shows the speaking time and a few of the
 speaker's lines (to recognize who is who), and a name box whose dropdown
 offers the profile's pool of speaker names plus the names the recording
-already has — a new name can be typed as well. Saving names re-labels the
+already has — a new name can be typed as well. Each sample also has a
+Listen/Stop button for exactly that sentence's audio range (using the enhanced
+file when it exists); each sentence is extracted to a mono 16 kHz PCM WAV clip
+with ffmpeg and played through NAudio, so seeking works independently of the
+source format. A permanently visible playback panel on the right offers Standard device or
+All available devices (WASAPI), the last-used volume instead of resetting to
+100% on each start, a seekable position slider, and Pause/Resume without
+reloading the clip. Changing devices restarts only the player.
+Playback stops at the end, when another sample starts,
+or when the dialog closes. Saving names re-labels the
 transcript before the next model reads it; dismissing the dialog keeps the
 generic labels. The names are saved per recording (not in the profile), and
 "Name speakers ..." remains available after a run for later edits without
@@ -345,6 +387,13 @@ While the workbench runs, "Check environment" (top right) stays available
 at any time: it shows the state of whisper, llama, the plaude CLI, the
 recordings directory and the optional pyannote speaker attribution, and can
 set up whatever is missing — or re-run the full setup wizard.
+
+At startup the app quietly checks GitHub for newer stable releases of the
+installed whisper/llama tools (prereleases and incomparable release-tag schemes
+are ignored). If either has an update, a small dot appears on the gear
+button and its tooltip lists the installed/latest versions. The check runs in
+the background and offline, rate-limit, or API failures have no effect on
+startup; it does not update tools automatically.
 
 ## Status
 

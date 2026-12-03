@@ -32,6 +32,55 @@ public static class Ffmpeg
     /// <summary>How long one conversion may take (a safety net; conversions are fast).</summary>
     public const int DefaultTimeoutMs = 30 * 60 * 1000;
 
+    /// <summary>Command line for one sentence clip as mono 16 kHz PCM WAV.</summary>
+    public static string[] BuildClipCommand(
+        string ffmpeg, string source, string dest, double startSeconds, double endSeconds) =>
+    [
+        ffmpeg,
+        "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+        "-ss", startSeconds.ToString("0.000", CultureInfo.InvariantCulture),
+        "-t", (endSeconds - startSeconds).ToString("0.000", CultureInfo.InvariantCulture),
+        "-i", source,
+        "-vn",
+        "-ac", "1",
+        "-ar", "16000",
+        "-c:a", "pcm_s16le",
+        dest,
+    ];
+
+    /// <summary>Extracts exactly one spoken sentence into a PCM WAV file for NAudio playback.</summary>
+    public static string ExtractClip(
+        string ffmpeg,
+        string source,
+        string dest,
+        double startSeconds,
+        double endSeconds,
+        SystemDetector.Runner runner,
+        Action<string> milestone,
+        int timeoutMs = DefaultTimeoutMs)
+    {
+        if (startSeconds < 0 || endSeconds <= startSeconds)
+        {
+            throw new ProcessingException($"invalid clip range {startSeconds} ... {endSeconds} seconds");
+        }
+
+        milestone($"extracting the sentence audio ({startSeconds:0.0} ... {endSeconds:0.0} s) ...");
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        Provisioner.TryDelete(dest);
+        var (rc, output) = runner(BuildClipCommand(ffmpeg, source, dest, startSeconds, endSeconds), null, timeoutMs);
+        if (rc != 0)
+        {
+            throw new ProcessingException($"ffmpeg clip extraction failed (exit code {rc}): {Transcriber.Tail(output)}");
+        }
+
+        if (!File.Exists(dest) || new FileInfo(dest).Length == 0)
+        {
+            throw new ProcessingException("ffmpeg finished, but produced no audio clip");
+        }
+
+        return dest;
+    }
+
     /// <summary>The ffmpeg command line for one source &rarr; FLAC conversion.</summary>
     public static string[] BuildConvertCommand(string ffmpeg, string source, string dest) =>
     [

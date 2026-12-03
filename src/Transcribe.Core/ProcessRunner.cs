@@ -22,9 +22,11 @@ public static class ProcessRunner
 
     /// <summary>The default streaming seam: the shared process runner, line by line.</summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
-    public static StreamingRunner DefaultStreamingRunner(string toolName) => (command, timeoutMs, onStdoutLine, onStderrLine, cancellationToken) =>
+    public static StreamingRunner DefaultStreamingRunner(
+        string toolName, IDictionary<string, string>? environment = null) =>
+        (command, timeoutMs, onStdoutLine, onStderrLine, cancellationToken) =>
     {
-        var (returnCode, stdout, stderr) = Run(command, timeoutMs, null, toolName, onStderrLine, onStdoutLine, cancellationToken);
+        var (returnCode, stdout, stderr) = Run(command, timeoutMs, environment, toolName, onStderrLine, onStdoutLine, cancellationToken);
         return (returnCode, stdout, stderr);
     };
 

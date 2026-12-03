@@ -95,8 +95,8 @@ public sealed record FileSettings
 /// attribution, the pool of speaker names (the suggestions the naming dialog
 /// offers after the diarization; <see langword="null"/> = none), the explicit
 /// audio enhancement choice (on by default), the optional spelling correction
-/// of the transcript, and the Voice Activity Detection settings (on by default
-/// with the whisper.cpp Silero values).
+/// of the transcript, the summarization instructions, and the Voice Activity
+/// Detection settings (on by default with the whisper.cpp Silero values).
 /// Models are deliberately not part of a profile: environment setup owns the
 /// whisper and llama selections for every recording. A recording whose <see
 /// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
@@ -125,7 +125,8 @@ public sealed record Profile(
     int VadMinSpeechMs = 200,
     int VadMinSilenceMs = 500,
     int VadSpeechPadMs = 200,
-    double VadOverlap = 0.20)
+    double VadOverlap = 0.20,
+    string SummaryPrompt = Summarizer.DefaultPrompt)
 {
     /// <summary>
     /// The profile's Voice Activity Detection settings (whisper's Silero
@@ -250,9 +251,10 @@ public sealed record ResolvedProfile(
 /// profiles), schema 8 (no audio enhancement), schema 9 (no remembered
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
 /// could contain model selections), schema 12 (profiles could follow the
-/// run-wide audio enhancement) and schema 13 (local source handling was
-/// configurable) files load with the defaults filled in; legacy profile model
-/// keys and input handling are ignored and missing audio choices default to on.
+/// run-wide audio enhancement), schema 13 (local source handling was
+/// configurable) and schema 14 (no per-profile summarization prompt) files
+/// load with the defaults filled in; legacy profile model keys and input
+/// handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
 /// their move into the profile; those are ignored. The former <c>plaud.json</c>
 /// is read as a fallback when <c>transcribe.json</c> does not exist; saving always
@@ -262,7 +264,7 @@ public static class PlaudState
 {
     public const string FileName = "transcribe.json";
     private const string LegacyFileName = "plaud.json";
-    public const int SchemaVersion = 14;
+    public const int SchemaVersion = 15;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -276,6 +278,7 @@ public static class PlaudState
     private const int LegacySchemaVersion11 = 11;
     private const int LegacySchemaVersion12 = 12;
     private const int LegacySchemaVersion13 = 13;
+    private const int LegacySchemaVersion14 = 14;
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
@@ -308,7 +311,7 @@ public static class PlaudState
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
-                        or LegacySchemaVersion13)))
+                        or LegacySchemaVersion13 or LegacySchemaVersion14)))
             {
                 return null;
             }
@@ -492,7 +495,8 @@ public static class PlaudState
                 GetInt(entry, "vad_min_speech_ms", 200),
                 GetInt(entry, "vad_min_silence_ms", 500),
                 GetInt(entry, "vad_speech_pad_ms", 200),
-                GetDouble(entry, "vad_overlap", 0.20)));
+                GetDouble(entry, "vad_overlap", 0.20),
+                GetString(entry, "summary_prompt") ?? Summarizer.DefaultPrompt));
         }
 
         return profiles;
@@ -523,6 +527,11 @@ public static class PlaudState
         if (profile.SpellingCorrection)
         {
             entry["spelling_correction"] = true;
+        }
+
+        if (profile.SummaryPrompt != Summarizer.DefaultPrompt)
+        {
+            entry["summary_prompt"] = profile.SummaryPrompt;
         }
 
         // VAD: the on/off is always written (like speaker attribution); the

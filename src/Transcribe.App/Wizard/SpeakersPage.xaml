@@ -11,7 +11,7 @@
         <TextBlock TextWrapping="Wrap" Opacity="0.85">
             Optionally, every transcript line is labeled with the speaker who talked then
             ("Speaker 1: ..."). This runs the pyannote speaker-diarization pipeline
-            locally; on a CPU it takes roughly as long as the recording itself.
+            locally through ONNX Runtime. It tries CUDA (NVIDIA) or DirectML (Windows AMD/Intel), with CPU fallback.
         </TextBlock>
 
         <ToggleSwitch x:Name="EnableSwitch"
@@ -25,7 +25,8 @@
             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap">
                 A free token from huggingface.co/settings/tokens. It is only used to download
                 the gated models from Hugging Face and is stored in transcribe.json. The model terms
-                must be accepted at hf.co/pyannote/speaker-diarization-community-1.
+                must be accepted at hf.co/pyannote/speaker-diarization-community-1. The neural models run
+                through ONNX Runtime without PyTorch.
             </TextBlock>
         </StackPanel>
 
@@ -39,7 +40,7 @@
                         Click="OnSetup">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Download" />
-                        <TextBlock Text="Set up now (Python + pyannote, about 600 MB, a few minutes)" TextWrapping="Wrap" VerticalAlignment="Center" />
+                        <TextBlock Text="Set up now (Python + pyannote)" TextWrapping="Wrap" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
                 <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"

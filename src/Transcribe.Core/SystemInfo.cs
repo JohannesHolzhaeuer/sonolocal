@@ -22,6 +22,7 @@ public sealed record Gpu(string Name, long? VramBytes = null, string? DriverVers
 /// Name of a detected Intel GPU (integrated or discrete), or <see langword="null"/> when none
 /// (the Intel runtime - llama.cpp SYCL - is only relevant with one).
 /// </param>
+/// <param name="AmdGpu">Name of a detected AMD/Radeon GPU, or <see langword="null"/> when none.</param>
 public sealed record SystemInfo(
     string OsName,
     string Arch,
@@ -29,7 +30,8 @@ public sealed record SystemInfo(
     long TotalRamBytes,
     IReadOnlyList<Gpu> Gpus,
     bool VulkanAvailable = false,
-    string? IntelGpu = null)
+    string? IntelGpu = null,
+    string? AmdGpu = null)
 {
     /// <summary>Total RAM in GiB.</summary>
     public double RamGb => TotalRamBytes / 1024d / 1024 / 1024;
@@ -39,6 +41,9 @@ public sealed record SystemInfo(
 
     /// <summary>True when an Intel GPU (integrated or discrete) was detected.</summary>
     public bool HasIntelGpu => IntelGpu is not null;
+
+    /// <summary>True when an AMD/Radeon GPU was detected.</summary>
+    public bool HasAmdGpu => AmdGpu is not null;
 
     /// <summary>Human-readable summary (one fact per line, invariant number formatting).</summary>
     public string Describe()
@@ -58,6 +63,10 @@ public sealed record SystemInfo(
         if (IntelGpu is not null)
         {
             lines.Add($"GPU:         {IntelGpu} (Intel)");
+        }
+        if (AmdGpu is not null)
+        {
+            lines.Add($"GPU:         {AmdGpu} (AMD)");
         }
         lines.Add($"Vulkan:      {(VulkanAvailable ? "available" : "not detected")}");
         return string.Join('\n', lines);
@@ -251,12 +260,37 @@ public static class SystemDetector
         return null;
     }
 
-    /// <summary>Detects an Intel GPU via the video-adapter list; <see langword="null"/> when none.</summary>
-    public static string? DetectIntelGpu(Runner runner)
+    /// <summary>Reads the video-adapter list, or <see langword="null"/> when the probe fails.</summary>
+    public static string? DetectVideoControllers(Runner runner)
     {
         var (rc, output) = runner(VideoControllerCommand, null);
-        return rc == 0 ? ParseVideoControllers(output) : null;
+        return rc == 0 ? output : null;
     }
+
+    /// <summary>Detects an Intel GPU via the video-adapter list; <see langword="null"/> when none.</summary>
+    public static string? DetectIntelGpu(Runner runner) =>
+        ParseVideoControllers(DetectVideoControllers(runner) ?? "");
+
+    /// <summary>The name of an AMD/Radeon GPU from the video-adapter list, or <see langword="null"/> when none.</summary>
+    public static string? ParseAmdGpu(string stdout)
+    {
+        foreach (var line in stdout.Split('\n'))
+        {
+            var name = line.Trim();
+            if (name.Length > 0
+                && (name.Contains("AMD", StringComparison.OrdinalIgnoreCase)
+                    || name.Contains("Radeon", StringComparison.OrdinalIgnoreCase)))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Detects an AMD/Radeon GPU via the video-adapter list; <see langword="null"/> when none.</summary>
+    public static string? DetectAmdGpu(Runner runner) =>
+        ParseAmdGpu(DetectVideoControllers(runner) ?? "");
 
     /// <summary>Best-effort total system RAM in bytes; 0 when it cannot be determined.
     /// The OS probes are thin seams; the Linux parsing lives in the testable <see cref="ParseMeminfo"/>.</summary>
@@ -336,7 +370,7 @@ public static class SystemDetector
     }
 
     /// <summary>Collects a <see cref="SystemInfo"/> for the host. Individual facts can be
-    /// overridden (mainly for tests); defaults come from OS probes. The Intel GPU
+    /// overridden (mainly for tests); defaults come from OS probes. The video-adapter
     /// probe runs on Windows only (its WMI class is Windows-specific).</summary>
     public static SystemInfo Detect(
         Runner? runner = null,
@@ -344,10 +378,12 @@ public static class SystemDetector
         string? osName = null,
         string? arch = null,
         int? cpuCount = null,
-        string? intelGpu = null)
+        string? intelGpu = null,
+        string? amdGpu = null)
     {
         runner ??= DefaultRunner;
         var os = osName ?? DefaultOsName();
+        var videoControllers = os == "windows" ? DetectVideoControllers(runner) : null;
         return new SystemInfo(
             OsName: os,
             Arch: NormalizeArch(arch ?? RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()),
@@ -355,7 +391,8 @@ public static class SystemDetector
             TotalRamBytes: ramBytes ?? TotalRamBytes(),
             Gpus: DetectGpus(runner),
             VulkanAvailable: DetectVulkan(runner),
-            IntelGpu: intelGpu ?? (os == "windows" ? DetectIntelGpu(runner) : null));
+            IntelGpu: intelGpu ?? ParseVideoControllers(videoControllers ?? ""),
+            AmdGpu: amdGpu ?? ParseAmdGpu(videoControllers ?? ""));
     }
 
     [ExcludeFromCodeCoverage] // host-OS dependent; the non-Windows branches are unreachable on a Windows host

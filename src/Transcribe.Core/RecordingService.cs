@@ -24,8 +24,8 @@ public sealed class RecordingService
     private readonly ProcessRunner.CommandRunner _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
     private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
-    private readonly Func<(string Python, string Script)?> _findPyannote;
-    private readonly Func<Task<ToolStatus>> _ensurePyannote;
+    private readonly Func<string, (string Python, string Script)?> _findPyannote;
+    private readonly Func<string, Task<ToolStatus>> _ensurePyannote;
     private readonly ProcessRunner.StreamingRunner? _lineStreaming;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
@@ -86,8 +86,8 @@ public sealed class RecordingService
             public ProcessRunner.CommandRunner? CloudCommand { get; init; }
             public Func<string?>? FindFfmpeg { get; init; }
             public Func<Task<ToolStatus>>? EnsureFfmpeg { get; init; }
-            public Func<(string Python, string Script)?>? FindPyannote { get; init; }
-            public Func<Task<ToolStatus>>? EnsurePyannote { get; init; }
+            public Func<string, (string Python, string Script)?>? FindPyannote { get; init; }
+            public Func<string, Task<ToolStatus>>? EnsurePyannote { get; init; }
             public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
             public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
         }
@@ -124,8 +124,13 @@ public sealed class RecordingService
             _cloudCommand = seams?.CloudCommand ?? ProcessRunner.DefaultCommandRunner("the plaud cloud CLI");
             _findFfmpeg = seams?.FindFfmpeg ?? DefaultFindFfmpeg;
             _ensureFfmpeg = seams?.EnsureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
-            _findPyannote = seams?.FindPyannote ?? (() => PyannoteToolchain.FindInstalled(BaseDir));
-            _ensurePyannote = seams?.EnsurePyannote ?? (() => new PyannoteToolchain(BaseDir, milestone: Milestone).EnsureAsync());
+            _findPyannote = seams?.FindPyannote ?? (device =>
+            {
+                var toolchain = new PyannoteToolchain(BaseDir, device: device);
+                return toolchain.Check().Ok ? PyannoteToolchain.FindInstalled(BaseDir) : null;
+            });
+            _ensurePyannote = seams?.EnsurePyannote ?? (device =>
+                new PyannoteToolchain(BaseDir, milestone: Milestone, device: device).EnsureAsync());
         }
 
     /// <summary>The plaude binary (self-provisioned first, then PATH), or <see langword="null"/>.</summary>
@@ -284,8 +289,12 @@ public sealed class RecordingService
         return Plaud.FindAudio(RecordingsDir, id);
     }
 
-    /// <summary>Summarizes one transcribed recording with the Llama model; returns the summary path.</summary>
-    public async Task<string> SummarizeAsync(string id, ModelInfo model, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Summarizes one transcribed recording with the Llama model and the
+    /// optional custom instructions; returns the summary path.
+    /// </summary>
+    public async Task<string> SummarizeAsync(
+        string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -308,7 +317,7 @@ public sealed class RecordingService
             return await Task.Run(
                 () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
                     onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                    streaming: _lineStreaming, cancellationToken: cancellationToken),
+                    streaming: _lineStreaming, cancellationToken: cancellationToken, instructions: summaryPrompt),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -397,7 +406,7 @@ public sealed class RecordingService
     public async Task<string> AttributeSpeakersAsync(
         string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, bool preferEnhanced = false,
-        CancellationToken cancellationToken = default)
+        string pyannoteDevice = "cpu", CancellationToken cancellationToken = default)
     {
         var transcript = Plaud.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -450,20 +459,20 @@ public sealed class RecordingService
         else
         {
             Progress?.Invoke(null); // pyannote has no usable progress; indeterminate
-            var (python, script) = await RequirePyannoteAsync().ConfigureAwait(false);
-            Milestone($"{id}: attributing speakers ... on a CPU this can take a while");
+            var (python, script) = await RequirePyannoteAsync(pyannoteDevice).ConfigureAwait(false);
+            Milestone($"{id}: attributing speakers ... using {pyannoteDevice} (CPU fallback is automatic)");
             try
             {
                 (int rc, string output) = await Task.Run(
                     () => Diarization.Run(
                         python, script, audio, rttm, BaseDir, hfToken, _runner,
-                        streaming: _lineStreaming, cancellationToken: cancellationToken),
+                        device: pyannoteDevice, streaming: _lineStreaming, cancellationToken: cancellationToken),
                     cancellationToken).ConfigureAwait(false);
                 if (rc != 0 || !File.Exists(rttm))
                 {
                     throw new ProcessingException(
                         $"speaker attribution failed (exit code {rc}): {Transcriber.Tail(output)}",
-                        "check the Hugging Face token and accept the terms at hf.co/pyannote/speaker-diarization-community-1, then try again");
+                        $"check the Hugging Face token and accept the terms at hf.co/{Diarization.ModelIdFor(pyannoteDevice)}, then try again");
                 }
             }
             catch (OperationCanceledException)
@@ -544,17 +553,17 @@ public sealed class RecordingService
     /// self-provisioning it (Python + virtual environment, on the order of a
     /// gigabyte) when it is missing.
     /// </summary>
-    private async Task<(string Python, string Script)> RequirePyannoteAsync()
+    private async Task<(string Python, string Script)> RequirePyannoteAsync(string device)
     {
-        var installed = _findPyannote();
+        var installed = _findPyannote(device);
         if (installed is not null)
         {
             return installed.Value;
         }
 
-        Milestone("pyannote is not installed yet - setting it up (Python + pyannote, ~600 MB; this can take a while) ...");
-        await Task.Run(() => _ensurePyannote()).ConfigureAwait(false);
-        installed = _findPyannote();
+        Milestone($"pyannote is not installed yet - setting it up ({device}; this can take a while) ...");
+        await Task.Run(() => _ensurePyannote(device)).ConfigureAwait(false);
+        installed = _findPyannote(device);
         if (installed is null)
         {
             throw new ProcessingException("pyannote could not be installed", "check the log above, then try again");
@@ -580,14 +589,17 @@ public sealed class RecordingService
     /// turns on the audio preprocessing for this recording (its audio is
     /// enhanced and the enhanced copy is what gets transcribed), and
     /// <paramref name="Spelling"/> the optional spelling correction of the
-    /// transcript (between the attribution and the summarization).
+    /// transcript (between the attribution and the summarization), and
+    /// <paramref name="SummaryPrompt"/> the optional summarization instructions
+    /// (<see langword="null"/> = <see cref="Summarizer.DefaultPrompt"/>).
     /// </summary>
     public sealed record WorkItem(
         string Id, string Source, string? Mount = null, string? SourceFile = null,
         string Language = "auto", VadSettings? Vad = null,
         ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
-        bool AudioEnhance = false, SpellingSettings? Spelling = null)
+        bool AudioEnhance = false, SpellingSettings? Spelling = null,
+        string? SummaryPrompt = null)
     {
         /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
         public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
@@ -675,7 +687,8 @@ public sealed class RecordingService
             {
                 await AttributeSpeakersAsync(
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
-                    preferEnhanced: item.AudioEnhance, cancellationToken: cancellationToken)
+                    preferEnhanced: item.AudioEnhance, pyannoteDevice: Diarization.PickDevice(system),
+                    cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
                 if (nameSpeakers is not null)
                 {
@@ -690,8 +703,9 @@ public sealed class RecordingService
                     .ConfigureAwait(false);
             }
 
-            await SummarizeAsync(id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend), cancellationToken)
-                .ConfigureAwait(false);
+            await SummarizeAsync(
+                id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend),
+                item.SummaryPrompt, cancellationToken).ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
         }
@@ -863,12 +877,13 @@ public sealed class RecordingService
         {
             await AttributeSpeakersAsync(
                 id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
-                cancellationToken: cancellationToken)
+                pyannoteDevice: Diarization.PickDevice(system), cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend), cancellationToken)
-            .ConfigureAwait(false);
+        await SummarizeAsync(
+            id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         Milestone($"{id}: done");
     }
 
@@ -961,12 +976,13 @@ public sealed class RecordingService
         {
             await AttributeSpeakersAsync(
                 id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
-                cancellationToken: cancellationToken)
+                pyannoteDevice: Diarization.PickDevice(system), cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
-        await SummarizeAsync(id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend), cancellationToken)
-            .ConfigureAwait(false);
+        await SummarizeAsync(
+            id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend),
+            cancellationToken: cancellationToken).ConfigureAwait(false);
         Milestone($"{id}: done");
         return id;
     }

@@ -35,7 +35,15 @@
                         AutomationProperties.Name="Check environment"
                         ToolTipService.ToolTip="Check the environment"
                         Click="OnCheckEnvironment">
-                    <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                    <Grid Width="22" Height="22">
+                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="16"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Border x:Name="ToolUpdateIndicator"
+                                Width="8" Height="8" CornerRadius="4"
+                                HorizontalAlignment="Right" VerticalAlignment="Top"
+                                Background="{ThemeResource AccentFillColorDefaultBrush}"
+                                IsHitTestVisible="False" Visibility="Collapsed" />
+                    </Grid>
                 </Button>
             </StackPanel>
         </Grid>

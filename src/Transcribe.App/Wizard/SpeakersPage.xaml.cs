@@ -81,18 +81,19 @@ public sealed partial class SpeakersPage : WizardPage
 
     private async Task UpdateStatusAsync()
     {
-        var status = await Task.Run(() => new PyannoteToolchain(_context!.BaseDir).Check());
+        var device = Diarization.PickDevice(_context?.System);
+        var status = await Task.Run(() => new PyannoteToolchain(_context!.BaseDir, device: device).Check());
         if (status.Ok)
         {
-            StatusText.Text = $"Installed: pyannote {status.Version} (under {Path.Combine(_context!.BaseDir, "tools", "pyannote")}).";
+            StatusText.Text = $"Installed: pyannote {status.Version} ({device}, under {Path.Combine(_context!.BaseDir, "tools", "pyannote")}).";
             SetupButton.Visibility = Visibility.Collapsed;
             LogScroll.Visibility = Visibility.Collapsed;
             return;
         }
 
-        StatusText.Text = "Not installed yet. It is downloaded on first use, or you can set it up here: "
-            + "a pinned Python plus pyannote.audio with CPU torch (about 600 MB, a few minutes). "
-            + "Everything else works without it.";
+        StatusText.Text = $"No matching {device} runtime is installed yet. It is downloaded on first use, "
+            + "or you can set it up here: pinned Python plus the torch-free ONNX pipeline and runtime. "
+            + "CPU fallback is automatic. Everything else works without it.";
         SetupButton.Visibility = Visibility.Visible;
     }
 
@@ -120,7 +121,8 @@ public sealed partial class SpeakersPage : WizardPage
                     {
                         LogText.Text += line + Environment.NewLine;
                         LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
-                    }));
+                    }),
+                    device: Diarization.PickDevice(context.System));
                 return toolchain.EnsureAsync();
             });
             await UpdateStatusAsync();
@@ -129,7 +131,7 @@ public sealed partial class SpeakersPage : WizardPage
         {
             _busy = false;
             SetupButton.IsEnabled = true;
-            SetupButton.Content = "Set up now (Python + pyannote, about 600 MB, a few minutes)";
+            SetupButton.Content = $"Set up now (Python + pyannote, {Diarization.PickDevice(context.System)})";
         }
     }
 }

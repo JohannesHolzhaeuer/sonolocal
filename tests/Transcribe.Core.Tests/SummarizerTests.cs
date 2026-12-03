@@ -47,6 +47,22 @@ public class SummarizerTests
     }
 
     [Fact]
+    public void BuildPrompt_UsesCustomInstructions()
+    {
+        var prompt = Summarizer.BuildPrompt("hello world", "  Focus on risks and owners.  ");
+
+        Assert.StartsWith("/no_think\nFocus on risks and owners.\n\nTranscript:", prompt);
+        Assert.DoesNotContain("Start with a short overview", prompt);
+        Assert.Contains("hello world", prompt);
+    }
+
+    [Fact]
+    public void BuildPrompt_BlankInstructionsUseTheDefault()
+    {
+        Assert.Contains(Summarizer.DefaultPrompt, Summarizer.BuildPrompt("hello world", "  \n"));
+    }
+
+    [Fact]
     public void BuildPrompt_DisablesTheQwen3ThinkingMode()
     {
         // the whole output budget must go to the summary, not a chain of thought

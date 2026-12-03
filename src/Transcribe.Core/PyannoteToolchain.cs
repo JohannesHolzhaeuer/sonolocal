@@ -6,36 +6,34 @@ namespace Transcribe.Core;
 /// <summary>
 /// Self-provisions the speaker-attribution pipeline into
 /// <c>&lt;base&gt;/tools/pyannote/</c>: a pinned Python (python.org installer,
-/// quiet, per-user, into the tool directory), a virtual environment with the
-/// pinned pyannote.audio + CPU-only torch/torchaudio/torchcodec + soundfile, and the
-/// driver script (<see cref="Diarization.DriverScript"/>). The Hugging Face
+/// quiet, per-user, into the tool directory), a virtual environment with a
+/// device-matched ONNX Runtime and the torch-free pyannote ONNX community
+/// pipeline (<see cref="Diarization.DriverScript"/>). The Hugging Face
 /// models (gated) are downloaded on first use into the tool directory's
 /// <c>hf-cache</c> by the driver itself. All I/O dependencies are injectable,
 /// so the whole flow is unit-testable offline.
 /// </summary>
 public sealed class PyannoteToolchain
 {
-    /// <summary>Pinned Python (the installer is immutable per version).</summary>
+    /// <summary>Python used by the legacy PyTorch installation (for manifest migration).</summary>
     public const string PythonVersion = "3.12.10";
 
-    /// <summary>
-    /// Pinned torch + torchaudio (CPU wheels from the PyTorch index; the
-    /// latest version with Windows CPU wheels for both packages).
-    /// </summary>
-    public const string TorchVersion = "2.9.1";
-    public const string TorchaudioVersion = "2.9.1";
+    /// <summary>Pinned CPython; ONNX Runtime and all other native packages have cp314 wheels.</summary>
+    public const string ModernPythonVersion = "3.14.7";
 
-    /// <summary>Pinned torchcodec (the release matching torch 2.9; pins it so pip never pulls a newer codec demanding a newer torch).</summary>
-    public const string TorchcodecVersion = "0.9.0";
+    /// <summary>Pinned torch-free community-1 pipeline and its exact source commit.</summary>
+    public const string PyannoteVersion = "0.1.0";
+    public const string PyannoteSourceCommit = "86a95ebb6792c90cf2f29a76ed8743f635ebadcf";
+    public const string PyannoteSourceUrl =
+        "https://codeload.github.com/ben91lin/pyannote-onnx-community/zip/" + PyannoteSourceCommit;
+    public const string OnnxRuntimeVersion = "1.24.4";
+    public const string Engine = "pyannote-onnx-community-v2";
 
-    /// <summary>
-    /// Pinned soundfile (bundles libsndfile; the driver decodes the audio with it
-    /// because the torchcodec path needs FFmpeg DLLs of one exact major version).
-    /// </summary>
-    public const string SoundfileVersion = "0.14.0";
-
-    /// <summary>Pinned pyannote.audio.</summary>
-    public const string PyannoteVersion = "4.1.1";
+    private static readonly string[] PipelineDependencies =
+    [
+        "numpy==2.5.5", "scipy==1.18.1", "kaldi-native-fbank==1.23.3",
+        "huggingface_hub==2.5.0", "pyannote.core==6.1.0", "av==19.0.2",
+    ];
 
     /// <summary>Timeout for the Python installer (quiet, per-user).</summary>
     public const int InstallerTimeoutMs = 10 * 60 * 1000;
@@ -43,17 +41,14 @@ public sealed class PyannoteToolchain
     /// <summary>Timeout for <c>python -m venv</c>.</summary>
     public const int VenvTimeoutMs = 5 * 60 * 1000;
 
-    /// <summary>Timeout for the torch install (~200 MB download).</summary>
-    public const int TorchTimeoutMs = 30 * 60 * 1000;
-
-    /// <summary>Timeout for the pyannote install.</summary>
+    /// <summary>Timeout for the ONNX pipeline/runtime install.</summary>
     public const int PyannoteTimeoutMs = 20 * 60 * 1000;
 
-    /// <summary>SHA-256 of the pinned Python installer (computed from the python.org download).</summary>
+    /// <summary>SHA-256 of the pinned Python 3.12 installer (computed from the python.org download).</summary>
     public const string PythonInstallerSha256 = "67b5635e80ea51072b87941312d00ec8927c4db9ba18938f7ad2d27b328b95fb";
 
-    private static readonly Uri PythonInstallerUrl =
-        new($"https://www.python.org/ftp/python/{PythonVersion}/python-{PythonVersion}-amd64.exe");
+    /// <summary>SHA-256 of the python.org Windows x64 installer for Python 3.14.7.</summary>
+    public const string ModernPythonInstallerSha256 = "9d9eb2709ef81bf5cd30db3c2096bdbc4ea10087c22e62f27d356b36f6ae9649";
 
     private readonly Provisioner.DownloadFile _downloadFile;
     private readonly SystemDetector.Runner _runner;
@@ -64,6 +59,24 @@ public sealed class PyannoteToolchain
 
     /// <summary>Scratch area for the downloads (default: <c>%TEMP%\transcribe\pyannote</c>).</summary>
     public string BuildArea { get; }
+
+    /// <summary>Compute device this installation is built for.</summary>
+    public string Device { get; }
+
+    /// <summary>CPython version compatible with all native packages for this device.</summary>
+    public static string RequiredPythonVersion => ModernPythonVersion;
+
+    /// <summary>SHA-256 for <see cref="RequiredPythonVersion"/>'s installer.</summary>
+    private static string RequiredPythonInstallerSha256 => ModernPythonInstallerSha256;
+
+    private static Uri PythonInstallerUrl =>
+        new($"https://www.python.org/ftp/python/{RequiredPythonVersion}/python-{RequiredPythonVersion}-amd64.exe");
+
+    /// <summary>Pyannote version compatible with <see cref="Device"/>.</summary>
+    public static string PyannoteRelease => PyannoteVersion;
+
+    /// <summary>Model compatible with <see cref="Device"/>.</summary>
+    public string ModelId => Diarization.ModelIdFor(Device);
 
     /// <summary>Directory the tool installs into (<c>&lt;base&gt;/tools/pyannote</c>).</summary>
     public string ToolDir => Path.Combine(BaseDir, "tools", Tools.Pyannote.Name);
@@ -88,10 +101,12 @@ public sealed class PyannoteToolchain
         string? buildArea = null,
         Provisioner.DownloadFile? downloadFile = null,
         SystemDetector.Runner? runner = null,
-        Action<string>? milestone = null)
+        Action<string>? milestone = null,
+        string device = "cpu")
     {
         BaseDir = baseDir;
         BuildArea = Path.Combine(buildArea ?? Provisioner.DefaultBuildArea(), "pyannote");
+        Device = Diarization.ValidateDevice(device);
         _downloadFile = downloadFile ?? Provisioner.DefaultDownloadFile;
         _runner = runner ?? SystemDetector.DefaultRunner;
         _milestone = milestone ?? (_ => { });
@@ -115,14 +130,42 @@ public sealed class PyannoteToolchain
         }
 
         string? version;
+        string? installedDevice;
+        string? installedPython;
+        string? installedEngine;
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
-            version = document.RootElement.TryGetProperty("version", out var v) ? v.GetString() : "?";
+            var root = document.RootElement;
+            version = root.TryGetProperty("version", out var v) ? v.GetString() : "?";
+            // Legacy manifests were CPU-only, so their missing key migrates cleanly.
+            installedDevice = root.TryGetProperty("device", out var d) ? d.GetString() : "cpu";
+            installedPython = root.TryGetProperty("python", out var p) ? p.GetString() : PythonVersion;
+            installedEngine = root.TryGetProperty("engine", out var e) ? e.GetString() : null;
         }
         catch (Exception)
         {
             return new ToolStatus(Tools.Pyannote, false, Detail: "manifest unreadable");
+        }
+
+        if (installedDevice != Device)
+        {
+            return new ToolStatus(
+                Tools.Pyannote, false, Detail: $"installed for {installedDevice ?? "unknown"}, {Device} requested");
+        }
+
+        if (installedEngine != Engine)
+        {
+            return new ToolStatus(
+                Tools.Pyannote, false,
+                Detail: $"runtime '{installedEngine ?? "legacy torch"}' installed, '{Engine}' required");
+        }
+
+        if (installedPython != RequiredPythonVersion)
+        {
+            return new ToolStatus(
+                Tools.Pyannote, false,
+                Detail: $"Python {installedPython ?? "unknown"} installed, {RequiredPythonVersion} required");
         }
 
         if (FindInstalled(BaseDir) is null)
@@ -155,7 +198,6 @@ public sealed class PyannoteToolchain
             {
                 await EnsurePythonAsync().ConfigureAwait(false);
                 EnsureVenv();
-                InstallTorch();
                 InstallPyannote();
                 WriteScript();
                 WriteManifest();
@@ -176,12 +218,12 @@ public sealed class PyannoteToolchain
     {
         if (File.Exists(PythonExe))
         {
-            _milestone($"python {PythonVersion} found (reusing) ...");
+            _milestone($"python {RequiredPythonVersion} found (reusing) ...");
             return;
         }
 
-        _milestone($"downloading Python {PythonVersion} (~26 MB) ...");
-        var installer = Path.Combine(BuildArea, $"python-{PythonVersion}-amd64.exe");
+        _milestone($"downloading Python {RequiredPythonVersion} ...");
+        var installer = Path.Combine(BuildArea, $"python-{RequiredPythonVersion}-amd64.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(installer)!);
         Provisioner.TryDelete(installer); // a leftover of an interrupted download
         string sha256;
@@ -194,7 +236,8 @@ public sealed class PyannoteToolchain
             throw new ProvisionException($"could not download Python: {exc.Message}");
         }
 
-        Provisioner.VerifySha256(installer, sha256, PythonInstallerSha256, $"python-{PythonVersion}-amd64.exe");
+        Provisioner.VerifySha256(
+            installer, sha256, RequiredPythonInstallerSha256, $"python-{RequiredPythonVersion}-amd64.exe");
         Provisioner.DeleteDirectoryTree(PythonDir); // a partial install from a failed attempt
         _milestone("installing Python ...");
         var (rc, output) = _runner(
@@ -223,14 +266,10 @@ public sealed class PyannoteToolchain
 
     private void EnsureVenv()
     {
-        if (File.Exists(VenvPython))
-        {
-            _milestone("virtual environment found (reusing) ...");
-            return;
-        }
-
-        _milestone("creating the virtual environment ...");
-        Provisioner.DeleteDirectoryTree(VenvDir); // a partial venv from a failed attempt
+        _milestone("creating a clean ONNX virtual environment ...");
+        // Replacing a CPU/GPU provider or a legacy torch install in place can
+        // leave conflicting native packages behind, so every migration is clean.
+        Provisioner.DeleteDirectoryTree(VenvDir);
         var (rc, output) = _runner([PythonExe, "-m", "venv", VenvDir], null, VenvTimeoutMs);
         if (rc != 0 || !File.Exists(VenvPython))
         {
@@ -238,42 +277,34 @@ public sealed class PyannoteToolchain
         }
     }
 
-    private void InstallTorch()
-    {
-        _milestone($"installing torch {TorchVersion} (CPU, ~200 MB) ...");
-        // The PyTorch CPU index (not PyPI): the default index serves the
-        // CUDA-bundled Windows wheel (~2.5 GB, useless without an NVIDIA GPU).
-        var (rc, output) = _runner(
-        [
-            VenvPython, "-m", "pip", "install", "--no-cache-dir",
-            $"torch=={TorchVersion}", $"torchaudio=={TorchaudioVersion}",
-            "--index-url", "https://download.pytorch.org/whl/cpu",
-        ],
-            null,
-            TorchTimeoutMs);
-        if (rc != 0)
-        {
-            throw new ProvisionException($"the torch install failed: {Tail(output)}");
-        }
-    }
-
     private void InstallPyannote()
     {
-        _milestone($"installing pyannote.audio {PyannoteVersion} ...");
-        var (rc, output) = _runner(
-        [
-            VenvPython, "-m", "pip", "install", "--no-cache-dir",
-            $"pyannote.audio=={PyannoteVersion}", $"torchcodec=={TorchcodecVersion}",
-            $"soundfile=={SoundfileVersion}",
-        ],
-            null,
-            PyannoteTimeoutMs);
+        var runtime = Device switch
+        {
+            "cuda" => $"onnxruntime-gpu[cuda,cudnn]=={OnnxRuntimeVersion}",
+            "directml" => $"onnxruntime-directml=={OnnxRuntimeVersion}",
+            _ => $"onnxruntime=={OnnxRuntimeVersion}",
+        };
+        _milestone($"installing pyannote-onnx-community {PyannoteRelease} + ONNX Runtime {OnnxRuntimeVersion} ({Device}) ...");
+        // The source pipeline depends on the *CPU-named* "onnxruntime" package.
+        // Install only its other dependencies in this phase; otherwise pip puts
+        // a second, conflicting runtime beside the selected GPU provider.
+        var dependencies = new[] { runtime }.Concat(PipelineDependencies).ToArray();
+        PipInstall(dependencies);
+        PipInstall(["--no-deps", PyannoteSourceUrl]);
+        _milestone("ONNX pyannote installed.");
+    }
+
+    private void PipInstall(IReadOnlyList<string> arguments)
+    {
+        var command = new[] { VenvPython, "-m", "pip", "install", "--no-cache-dir" }
+            .Concat(arguments)
+            .ToArray();
+        var (rc, output) = _runner(command, null, PyannoteTimeoutMs);
         if (rc != 0)
         {
-            throw new ProvisionException($"the pyannote install failed: {Tail(output)}");
+            throw new ProvisionException($"the ONNX pipeline install failed: {Tail(output)}");
         }
-
-        _milestone("pyannote installed.");
     }
 
     private void WriteScript()
@@ -283,13 +314,22 @@ public sealed class PyannoteToolchain
 
     private void WriteManifest()
     {
+        var runtime = Device switch
+        {
+            "cuda" => $"onnxruntime-gpu[cuda,cudnn]=={OnnxRuntimeVersion}",
+            "directml" => $"onnxruntime-directml=={OnnxRuntimeVersion}",
+            _ => $"onnxruntime=={OnnxRuntimeVersion}",
+        };
         var manifest = new Dictionary<string, object?>
         {
             ["tool"] = Tools.Pyannote.Name,
-            ["version"] = PyannoteVersion,
+            ["version"] = PyannoteRelease,
+            ["engine"] = Engine,
+            ["device"] = Device,
+            ["python"] = RequiredPythonVersion,
+            ["model"] = ModelId,
             ["source"] =
-                $"python:{PythonVersion} + pypi:pyannote.audio=={PyannoteVersion},torchcodec=={TorchcodecVersion},soundfile=={SoundfileVersion}"
-                + $" + pytorch-cpu:torch=={TorchVersion},torchaudio=={TorchaudioVersion}",
+                $"python:{RequiredPythonVersion} + github:ben91lin/pyannote-onnx-community@{PyannoteSourceCommit} + {runtime}",
             ["installed_at"] = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
         };
         File.WriteAllText(

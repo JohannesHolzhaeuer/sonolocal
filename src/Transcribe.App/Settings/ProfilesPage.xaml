@@ -156,6 +156,13 @@
                         </ToggleSwitch.Header>
                     </ToggleSwitch>
                 </Grid>
+                <StackPanel Spacing="2">
+                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                               Text="Summarization prompt (instructions; the transcript is appended automatically)" />
+                    <TextBox x:Name="SummaryPromptBox" MinHeight="160" FontSize="13"
+                             AcceptsReturn="True" TextWrapping="Wrap"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" />
+                </StackPanel>
                 <!-- Keep the list and its editor together, outside the narrow
                      two-column row. At the minimum window width the name box
                      and both buttons still fit without clipping. -->

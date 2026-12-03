@@ -49,7 +49,8 @@ public sealed record ToolStatus(
 public sealed record ReleaseInfo(
     [property: JsonPropertyName("tag_name")] string? TagName,
     [property: JsonPropertyName("draft")] bool Draft,
-    [property: JsonPropertyName("assets")] List<AssetInfo>? Assets)
+    [property: JsonPropertyName("assets")] List<AssetInfo>? Assets,
+    [property: JsonPropertyName("prerelease")] bool Prerelease = false)
 {
     public IReadOnlyList<AssetInfo> AssetList => Assets ?? [];
 }
@@ -260,7 +261,7 @@ public sealed class Provisioner
         }
 
         var valid = (releases ?? [])
-            .Where(r => !r.Draft && !string.IsNullOrEmpty(r.TagName))
+            .Where(r => !r.Draft && !r.Prerelease && !string.IsNullOrEmpty(r.TagName))
             .ToList();
         if (valid.Count == 0)
         {
@@ -269,6 +270,10 @@ public sealed class Provisioner
 
         return valid;
     }
+
+    /// <summary>Returns the newest non-draft release with a tag.</summary>
+    public async Task<ReleaseInfo> LatestReleaseAsync(ToolSpec spec) =>
+        (await ReleasesAsync(spec).ConfigureAwait(false))[0];
 
     /// <summary>
     /// Newest release with a prebuilt asset for the given backend/os/arch.
@@ -333,8 +338,9 @@ public sealed class Provisioner
                     + (backend == "vulkan" ? ", Vulkan SDK parts" : "") + ") and builds the source");
         }
 
-        var size = release.AssetList.FirstOrDefault(a => a.Name == asset)?.Size;
-        return new Plan("download", HumanSize(size ?? 0));
+        // FindReleaseAndAssetAsync selected this asset from the same list.
+        var size = release.AssetList.First(a => a.Name == asset).Size;
+        return new Plan("download", HumanSize(size));
     }
 
     // -- provisioning ---------------------------------------------------------

@@ -34,6 +34,25 @@ public static class Diarization
     /// </summary>
     public const int TimeoutMs = 4 * 60 * 60 * 1000;
 
+    /// <summary>Validates an ONNX Runtime compute device.</summary>
+    public static string ValidateDevice(string device) =>
+        device is "cpu" or "cuda" or "directml"
+            ? device
+            : throw new ArgumentException($"unknown pyannote device '{device}'", nameof(device));
+
+    /// <summary>Picks CUDA for NVIDIA, DirectML for Windows AMD/Intel GPUs, then CPU.</summary>
+    public static string PickDevice(SystemInfo? system) =>
+        system?.HasGpu == true ? "cuda"
+        : system is { OsName: "windows" } && (system.HasAmdGpu || system.HasIntelGpu) ? "directml"
+        : "cpu";
+
+    /// <summary>The model used by every ONNX provider.</summary>
+    public static string ModelIdFor(string device)
+    {
+        ValidateDevice(device);
+        return ModelId;
+    }
+
     /// <summary>The per-recording RTTM sidecar path, next to the audio.</summary>
     public static string RtFileFor(string recordingsDir, string recordingId) =>
         Path.Combine(Plaud.RecordingDir(recordingsDir, recordingId), RtFile);
@@ -45,38 +64,70 @@ public static class Diarization
     /// come from the environment (see <see cref="Environment"/>).
     /// </summary>
     public const string DriverScript =
+        "import io\n" +
         "import os\n" +
         "import sys\n" +
         "\n" +
+        "import av\n" +
+        "import numpy as np\n" +
+        "import onnxruntime as ort\n" +
+        "from huggingface_hub import hf_hub_download\n" +
+        "from pyannote_onnx_community import ONNXSpeakerDiarization\n" +
+        "\n" +
         "audio, rttm = sys.argv[1], sys.argv[2]\n" +
+        "requested_device = os.environ.get(\"PYANNOTE_DEVICE\", \"cpu\")\n" +
         "\n" +
-        "# pyannote 4.x reads audio *paths* through torchcodec, whose Windows wheels\n" +
-        "# need FFmpeg DLLs of one exact major version - the app's self-provisioned\n" +
-        "# ffmpeg is a moving target, so the driver decodes the audio itself (soundfile\n" +
-        "# bundles libsndfile) and hands the pipeline a waveform dict instead.\n" +
-        "import soundfile\n" +
-        "import torch\n" +
+        "def model_path(repo):\n" +
+        "    return hf_hub_download(repo_id=repo, filename=\"onnx/model.onnx\")\n" +
         "\n" +
-        "frames, sample_rate = soundfile.read(audio, dtype=\"float32\", always_2d=True)\n" +
-        "waveform = torch.from_numpy(frames.T)  # (channel, time)\n" +
-        "if waveform.shape[0] > 1:\n" +
-        "    waveform = waveform.mean(dim=0, keepdim=True)\n" +
-        "if sample_rate != 16000:\n" +
-        "    import torchaudio\n" +
-        "    waveform = torchaudio.transforms.Resample(sample_rate, 16000)(waveform)\n" +
-        "    sample_rate = 16000\n" +
+        "def load_audio(path):\n" +
+        "    # Keep decoding local: pyannote_onnx_community.audio passes the removed\n" +
+        "    # an obsolete keyword to av.open (PyAV 19), so use the compatible call.\n" +
+        "    resampler = av.audio.resampler.AudioResampler(format=\"s16\", layout=\"mono\", rate=16000)\n" +
+        "    raw = io.BytesIO()\n" +
+        "    with av.open(path, mode=\"r\") as container:\n" +
+        "        for frame in container.decode(audio=0):\n" +
+        "            frame.pts = None\n" +
+        "            for resampled in resampler.resample(frame):\n" +
+        "                raw.write(resampled.to_ndarray().tobytes())\n" +
+        "        for resampled in resampler.resample(None):\n" +
+        "            raw.write(resampled.to_ndarray().tobytes())\n" +
+        "    return np.frombuffer(raw.getbuffer(), dtype=np.int16).astype(np.float32) / 32768.0\n" +
         "\n" +
-        "from pyannote.audio import Pipeline\n" +
+        "def create_pipeline(device):\n" +
+        "    provider = \"CPUExecutionProvider\"\n" +
+        "    if device == \"cuda\":\n" +
+        "        ort.preload_dlls(directory=\"\")  # NVIDIA packages from the venv, never torch\n" +
+        "        provider = \"CUDAExecutionProvider\"\n" +
+        "    elif device == \"directml\":\n" +
+        "        provider = \"DmlExecutionProvider\"\n" +
         "\n" +
-        "pipeline = Pipeline.from_pretrained(\n" +
-        $"    \"{ModelId}\",\n" +
-        "    token=os.environ[\"HF_TOKEN\"],\n" +
-        ")\n" +
-        "output = pipeline({\"waveform\": waveform, \"sample_rate\": sample_rate})\n" +
-        "# pyannote 4.x wraps the Annotation in a DiarizationOutput; 3.x returns it directly\n" +
-        "annotation = getattr(output, \"speaker_diarization\", output)\n" +
+        "    options = ort.SessionOptions()\n" +
+        "    if device == \"directml\":\n" +
+        "        options.enable_mem_pattern = False\n" +
+        "        options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL\n" +
+        "    providers = [provider] if device == \"cpu\" else [provider, \"CPUExecutionProvider\"]\n" +
+        "    segmentation = ort.InferenceSession(\n" +
+        "        model_path(\"onnx-community/pyannote-segmentation-3.0\"), options, providers=providers)\n" +
+        "    embedding = ort.InferenceSession(\n" +
+        "        model_path(\"onnx-community/wespeaker-voxceleb-resnet34-LM\"), options, providers=providers)\n" +
+        "    if device != \"cpu\" and segmentation.get_providers()[0] != provider:\n" +
+        "        raise RuntimeError(f\"ONNX Runtime could not enable {provider}\")\n" +
+        "    return ONNXSpeakerDiarization(seg_session=segmentation, emb_session=embedding, providers=[provider])\n" +
+        "\n" +
+        "try:\n" +
+        "    pipeline = create_pipeline(requested_device)\n" +
+        "    output = pipeline(load_audio(audio))  # local PyAV decoding; no torch/torchaudio/torchcodec\n" +
+        "    print(f\"pyannote device: {requested_device}\", file=sys.stderr, flush=True)\n" +
+        "except Exception as exc:\n" +
+        "    if requested_device == \"cpu\":\n" +
+        "        raise\n" +
+        "    print(f\"pyannote {requested_device} failed ({exc}); retrying on CPU\", file=sys.stderr, flush=True)\n" +
+        "    pipeline = create_pipeline(\"cpu\")\n" +
+        "    output = pipeline(load_audio(audio))\n" +
+        "    print(\"pyannote device: cpu (fallback)\", file=sys.stderr, flush=True)\n" +
         "with open(rttm, \"w\", encoding=\"utf-8\") as f:\n" +
-        "    annotation.write_rttm(f)\n";
+        "    output.speaker_diarization.write_rttm(f)\n";
 
     /// <summary>The driver command line for one diarization run.</summary>
     public static string[] BuildCommand(string python, string script, string audio, string rttm) =>
@@ -87,11 +138,13 @@ public static class Diarization
     /// are gated), the model cache inside the tool directory (no system
     /// <c>~/.cache</c>), and pyannote's telemetry disabled (local-only).
     /// </summary>
-    public static IDictionary<string, string> Environment(string baseDir, string hfToken) => new Dictionary<string, string>
+    public static IDictionary<string, string> Environment(
+        string baseDir, string hfToken, string device = "cpu") => new Dictionary<string, string>
     {
         ["HF_TOKEN"] = hfToken,
         ["HF_HOME"] = Path.Combine(baseDir, "tools", "pyannote", "hf-cache"),
         ["PYANNOTE_METRICS_ENABLED"] = "0",
+        ["PYANNOTE_DEVICE"] = ValidateDevice(device),
     };
 
     /// <summary>
@@ -108,18 +161,20 @@ public static class Diarization
         string baseDir,
         string hfToken,
         SystemDetector.Runner runner,
+        string device = "cpu",
         ProcessRunner.StreamingRunner? streaming = null,
         CancellationToken cancellationToken = default)
     {
         var command = BuildCommand(python, script, audio, rttm);
+        var environment = Environment(baseDir, hfToken, device);
         if (cancellationToken.CanBeCanceled)
         {
-            var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("pyannote"))(
+            var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("pyannote", environment))(
                 command, TimeoutMs, onStdoutLine: null, onStderrLine: null, cancellationToken);
             return (rc, stdout + "\n" + stderr);
         }
 
-        return runner(command, Environment(baseDir, hfToken), TimeoutMs);
+        return runner(command, environment, TimeoutMs);
     }
 
     /// <summary>
@@ -422,17 +477,21 @@ public static class Diarization
         return string.Join("\n", attributed) + "\n";
     }
 
+    /// <summary>A transcript line for the naming UI, with its audio time range.</summary>
+    public sealed record SpeakerSample(string Text, double Start, double End);
+
     /// <summary>
     /// One speaker of a recording for the naming UI: the raw id, the default
     /// display label, the total speaking time (from the RTTM) and up to three
     /// of the speaker's longest transcript lines (in their original order),
-    /// so the user can recognize who is who.
+    /// including the line timestamps used for audio playback.
     /// </summary>
     public sealed record SpeakerProfile(
         string SpeakerId,
         string Label,
         double TotalSeconds,
-        IReadOnlyList<string> SampleLines);
+        IReadOnlyList<string> SampleLines,
+        IReadOnlyList<SpeakerSample>? Samples = null);
 
     /// <summary>
     /// Profiles the speakers of one recording for the naming UI: per speaker
@@ -444,9 +503,11 @@ public static class Diarization
         IReadOnlyList<SpeakerSegment> segments)
     {
         var speakers = OrderedSpeakers(segments);
-        var perSpeaker = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (speaker, text) in AttributeLineSpeakers(lines, segments))
+        var perSpeaker = new Dictionary<string, List<TranscriptLine>>(StringComparer.Ordinal);
+        var attributed = AttributeLineSpeakers(lines, segments);
+        for (var i = 0; i < lines.Count; i++)
         {
+            var (speaker, text) = attributed[i];
             var trimmed = text.Trim();
             if (speaker is null || trimmed.Length == 0)
             {
@@ -455,27 +516,32 @@ public static class Diarization
 
             if (perSpeaker.TryGetValue(speaker, out var collected))
             {
-                collected.Add(trimmed);
+                collected.Add(lines[i] with { Text = trimmed });
             }
             else
             {
-                perSpeaker[speaker] = [trimmed];
+                perSpeaker[speaker] = [lines[i] with { Text = trimmed }];
             }
         }
 
         return speakers
-            .Select(id => new SpeakerProfile(
-                id,
-                LabelFor(id),
-                segments.Where(s => s.Speaker == id).Sum(s => s.End - s.Start),
-                (perSpeaker.TryGetValue(id, out var ofSpeaker) ? ofSpeaker : [])
-                    .Select((text, index) => (Text: text, Index: index))
-                    .OrderByDescending(t => t.Text.Length)
+            .Select(id =>
+            {
+                var samples = (perSpeaker.TryGetValue(id, out var ofSpeaker) ? ofSpeaker : [])
+                    .Select((line, index) => (Line: line, Index: index))
+                    .OrderByDescending(t => t.Line.Text.Length)
                     .ThenBy(t => t.Index)
                     .Take(3)
                     .OrderBy(t => t.Index)
-                    .Select(t => t.Text)
-                    .ToList()))
+                    .Select(t => new SpeakerSample(t.Line.Text, t.Line.Start, t.Line.End))
+                    .ToList();
+                return new SpeakerProfile(
+                    id,
+                    LabelFor(id),
+                    segments.Where(s => s.Speaker == id).Sum(s => s.End - s.Start),
+                    samples.Select(s => s.Text).ToList(),
+                    samples);
+            })
             .ToList();
     }
 

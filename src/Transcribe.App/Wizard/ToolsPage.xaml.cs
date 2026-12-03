@@ -27,7 +27,7 @@ public sealed partial class ToolsPage : WizardPage
 
         // a build for the old backend shows up as not installed here (with the reason);
         // each tool is checked against its own backend
-        var backends = context.ToolBackends;
+        var backends = context.ToolBackends();
         ShowStatuses(await Task.Run(() =>
         {
             var provisioner = new Provisioner(context.BaseDir);
@@ -71,7 +71,7 @@ public sealed partial class ToolsPage : WizardPage
         try
         {
             var result = await service.EnsureToolsAsync(
-                context.ToolBackends,
+                context.ToolBackends(),
                 context.System,
                 milestone: line => DispatcherQueue.TryEnqueue(() =>
                 {

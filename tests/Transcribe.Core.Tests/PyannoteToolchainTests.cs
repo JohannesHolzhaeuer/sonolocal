@@ -26,7 +26,7 @@ public class PyannoteToolchainTests
 
             if (exit == 0)
             {
-                if (exe == $"python-{PyannoteToolchain.PythonVersion}-amd64")
+                if (exe.StartsWith("python-", StringComparison.Ordinal) && exe.EndsWith("-amd64", StringComparison.Ordinal))
                 {
                     var target = command.Single(a => a.StartsWith("TargetDir=", StringComparison.Ordinal))["TargetDir=".Length..];
                     Directory.CreateDirectory(target);
@@ -46,23 +46,28 @@ public class PyannoteToolchainTests
 
     private static Provisioner.DownloadFile InstallerDownload() => (uri, dest, _, _) =>
     {
-        if (uri.ToString().Contains("python.org", StringComparison.Ordinal) is false
-            || uri.ToString().Contains(PyannoteToolchain.PythonVersion, StringComparison.Ordinal) is false)
+        var url = uri.ToString();
+        var modern = url.Contains(PyannoteToolchain.ModernPythonVersion, StringComparison.Ordinal);
+        if (url.Contains("python.org", StringComparison.Ordinal) is false
+            || (!modern && !url.Contains(PyannoteToolchain.PythonVersion, StringComparison.Ordinal)))
         {
             throw new HttpRequestException($"unexpected download {uri}");
         }
 
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         File.WriteAllText(dest, "installer");
-        return Task.FromResult(PyannoteToolchain.PythonInstallerSha256);
+        return Task.FromResult(modern
+            ? PyannoteToolchain.ModernPythonInstallerSha256
+            : PyannoteToolchain.PythonInstallerSha256);
     };
 
     private static (PyannoteToolchain Chain, FakeRunner Runner, List<string> Milestones) Create(
-        TempDir baseDir, TempDir area)
+        TempDir baseDir, TempDir area, string device = "cpu")
     {
         var runner = new FakeRunner();
         var milestones = new List<string>();
-        var chain = new PyannoteToolchain(baseDir.Path, area.Path, InstallerDownload(), runner.Run, milestones.Add);
+        var chain = new PyannoteToolchain(
+            baseDir.Path, area.Path, InstallerDownload(), runner.Run, milestones.Add, device);
         return (chain, runner, milestones);
     }
 
@@ -72,7 +77,9 @@ public class PyannoteToolchainTests
         Directory.CreateDirectory(Path.Combine(toolDir, "venv", "Scripts"));
         File.WriteAllText(Path.Combine(toolDir, "venv", "Scripts", "python.exe"), "python");
         File.WriteAllText(Path.Combine(toolDir, "diarize.py"), "script");
-        File.WriteAllText(Path.Combine(toolDir, "manifest.json"), """{"tool": "pyannote", "version": "4.1.1"}""");
+        File.WriteAllText(
+            Path.Combine(toolDir, "manifest.json"),
+            $$"""{"tool": "pyannote", "version": "{{PyannoteToolchain.PyannoteVersion}}", "engine": "{{PyannoteToolchain.Engine}}", "python": "{{PyannoteToolchain.ModernPythonVersion}}"}""");
     }
 
     // -- check / find -----------------------------------------------------------------
@@ -96,7 +103,7 @@ public class PyannoteToolchainTests
         var status = Create(baseDir, area).Chain.Check();
         Assert.True(status.Ok);
         Assert.Equal("tools/pyannote/venv/Scripts/python.exe", status.Path);
-        Assert.Equal("4.1.1", status.Version);
+        Assert.Equal(PyannoteToolchain.PyannoteVersion, status.Version);
     }
 
     [Fact]
@@ -121,6 +128,82 @@ public class PyannoteToolchainTests
     }
 
     [Fact]
+    public void Check_DeviceMismatchRequiresReinstall()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        var status = Create(baseDir, area, "cuda").Chain.Check();
+        Assert.False(status.Ok);
+        Assert.Equal("installed for cpu, cuda requested", status.Detail);
+    }
+
+    [Fact]
+    public void Check_LegacyCpuPythonRequiresModernRuntime()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        File.WriteAllText(
+            Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"),
+            $$"""{"tool": "pyannote", "version": "4.1.1", "device": "cpu", "engine": "{{PyannoteToolchain.Engine}}"}""");
+        var status = Create(baseDir, area).Chain.Check();
+        Assert.False(status.Ok);
+        Assert.Equal(
+            $"Python {PyannoteToolchain.PythonVersion} installed, {PyannoteToolchain.ModernPythonVersion} required",
+            status.Detail);
+    }
+
+    [Fact]
+    public void Check_NullPythonIsReportedAsUnknown()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        File.WriteAllText(
+            Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"),
+            $$"""{"tool": "pyannote", "version": "4.1.1", "device": "cpu", "engine": "{{PyannoteToolchain.Engine}}", "python": null}""");
+        var status = Create(baseDir, area).Chain.Check();
+        Assert.False(status.Ok);
+        Assert.Equal($"Python unknown installed, {PyannoteToolchain.ModernPythonVersion} required", status.Detail);
+    }
+
+    [Fact]
+    public void Check_LegacyTorchRuntimeRequiresOnnxReinstall()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        File.WriteAllText(
+            Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"),
+            """{"tool": "pyannote", "version": "3.3.0", "device": "directml"}""");
+        var status = Create(baseDir, area, "directml").Chain.Check();
+        Assert.False(status.Ok);
+        Assert.Equal($"runtime 'legacy torch' installed, '{PyannoteToolchain.Engine}' required", status.Detail);
+    }
+
+    [Fact]
+    public void Check_NullDeviceIsReportedAsUnknown()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        File.WriteAllText(
+            Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"),
+            """{"tool": "pyannote", "version": "4.1.1", "device": null}""");
+        var status = Create(baseDir, area, "cuda").Chain.Check();
+        Assert.False(status.Ok);
+        Assert.Equal("installed for unknown, cuda requested", status.Detail);
+    }
+
+    [Fact]
+    public void Constructor_RejectsAnUnknownDevice()
+    {
+        using var baseDir = new TempDir();
+        Assert.Throws<ArgumentException>(() => new PyannoteToolchain(baseDir.Path, device: "vulkan"));
+    }
+
+    [Fact]
     public void Check_MissingVersionYieldsAPlaceholder()
     {
         using var baseDir = new TempDir();
@@ -128,7 +211,7 @@ public class PyannoteToolchainTests
         InstallFake(baseDir);
         File.WriteAllText(
             Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"),
-            """{"tool": "pyannote"}""");
+            $$"""{"tool": "pyannote", "engine": "{{PyannoteToolchain.Engine}}", "python": "{{PyannoteToolchain.ModernPythonVersion}}"}""");
         var status = Create(baseDir, area).Chain.Check();
         Assert.True(status.Ok);
         Assert.Equal("?", status.Version);
@@ -141,7 +224,9 @@ public class PyannoteToolchainTests
         using var area = new TempDir();
         var toolDir = Path.Combine(baseDir.Path, "tools", "pyannote");
         Directory.CreateDirectory(toolDir);
-        File.WriteAllText(Path.Combine(toolDir, "manifest.json"), """{"tool": "pyannote", "version": "4.1.1"}""");
+        File.WriteAllText(
+            Path.Combine(toolDir, "manifest.json"),
+            $$"""{"tool": "pyannote", "version": "{{PyannoteToolchain.PyannoteVersion}}", "engine": "{{PyannoteToolchain.Engine}}", "python": "{{PyannoteToolchain.ModernPythonVersion}}"}""");
         var status = Create(baseDir, area).Chain.Check();
         Assert.False(status.Ok);
         Assert.Equal("files missing", status.Detail);
@@ -174,27 +259,62 @@ public class PyannoteToolchainTests
         var venvDir = Path.Combine(baseDir.Path, "tools", "pyannote", "venv");
         Assert.Equal(4, runner.Commands.Count);
         // 1: the pinned installer, quiet, into the tool directory
-        Assert.EndsWith($"python-{PyannoteToolchain.PythonVersion}-amd64.exe", runner.Commands[0][0]);
+        Assert.EndsWith($"python-{PyannoteToolchain.RequiredPythonVersion}-amd64.exe", runner.Commands[0][0]);
+        Assert.Equal(PyannoteToolchain.ModernPythonVersion, PyannoteToolchain.RequiredPythonVersion);
         Assert.Contains("/quiet", runner.Commands[0]);
         Assert.Contains($"TargetDir={pythonDir}", runner.Commands[0]);
-        // 2: the venv
+        // 2: the clean venv
         Assert.Equal("venv", runner.Commands[1][2]);
         Assert.Equal(venvDir, runner.Commands[1][3]);
-        // 3: torch from the CPU index (never PyPI's CUDA wheels)
-        Assert.Contains($"torch=={PyannoteToolchain.TorchVersion}", runner.Commands[2]);
-        Assert.Contains($"torchaudio=={PyannoteToolchain.TorchaudioVersion}", runner.Commands[2]);
-        Assert.Contains("https://download.pytorch.org/whl/cpu", runner.Commands[2]);
-        // 4: pyannote (and the pinned torchcodec + soundfile; the driver decodes
-        // the audio with soundfile because the torchcodec path needs FFmpeg DLLs
-        // of one exact major version)
-        Assert.Contains($"pyannote.audio=={PyannoteToolchain.PyannoteVersion}", runner.Commands[3]);
-        Assert.Contains($"torchcodec=={PyannoteToolchain.TorchcodecVersion}", runner.Commands[3]);
-        Assert.Contains($"soundfile=={PyannoteToolchain.SoundfileVersion}", runner.Commands[3]);
+        // 3: the provider-specific runtime and non-pipeline dependencies
+        Assert.Contains($"onnxruntime=={PyannoteToolchain.OnnxRuntimeVersion}", runner.Commands[2]);
+        // 4: only the pinned source pipeline (its CPU-runtime dependency is deliberately blocked)
+        Assert.Contains(PyannoteToolchain.PyannoteSourceUrl, runner.Commands[3]);
+        Assert.Contains("--no-deps", runner.Commands[3]);
         // the driver script and the manifest land in the tool directory
         Assert.Equal(Diarization.DriverScript, File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "diarize.py")));
-        Assert.Contains("pyannote.audio", File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json")));
-        Assert.Contains("installing torch", string.Join("\n", milestones));
+        Assert.Contains("pyannote-onnx-community", File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json")));
+        Assert.Contains("installing pyannote-onnx-community", string.Join("\n", milestones));
         Assert.Contains("pyannote ready.", milestones);
+    }
+
+    [Theory]
+    [InlineData("cuda", "onnxruntime-gpu[cuda,cudnn]==1.24.4")]
+    [InlineData("directml", "onnxruntime-directml==1.24.4")]
+    public async Task Ensure_InstallsTheMatchingGpuRuntime(string device, string expectedPackage)
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        var (chain, runner, _) = Create(baseDir, area, device);
+
+        var status = await chain.EnsureAsync();
+
+        Assert.True(status.Ok);
+        Assert.Equal(PyannoteToolchain.ModernPythonVersion, PyannoteToolchain.RequiredPythonVersion);
+        Assert.Equal(PyannoteToolchain.PyannoteVersion, status.Version);
+        Assert.Contains(expectedPackage, runner.Commands[2]);
+        Assert.Contains(PyannoteToolchain.PyannoteSourceUrl, runner.Commands[3]);
+        Assert.Contains("--no-deps", runner.Commands[3]);
+        var manifest = File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json"));
+        Assert.Contains($"\"device\": \"{device}\"", manifest);
+        Assert.Contains($"\"engine\": \"{PyannoteToolchain.Engine}\"", manifest);
+        Assert.Contains(Diarization.ModelId, manifest);
+    }
+
+    [Fact]
+    public async Task Ensure_ReinstallsWhenTheDeviceChanged()
+    {
+        using var baseDir = new TempDir();
+        using var area = new TempDir();
+        InstallFake(baseDir);
+        var (chain, runner, _) = Create(baseDir, area, "cuda");
+
+        var status = await chain.EnsureAsync();
+
+        Assert.True(status.Ok);
+        Assert.NotEmpty(runner.Commands);
+        Assert.Contains("\"device\": \"cuda\"",
+            File.ReadAllText(Path.Combine(baseDir.Path, "tools", "pyannote", "manifest.json")));
     }
 
     [Fact]
@@ -226,12 +346,12 @@ public class PyannoteToolchainTests
 
         // no installer run; straight to the venv
         Assert.Equal(3, runner.Commands.Count);
-        Assert.Contains(milestones, m => m.StartsWith("python 3.12.10 found (reusing)", StringComparison.Ordinal));
+        Assert.Contains(milestones, m => m.StartsWith($"python {PyannoteToolchain.RequiredPythonVersion} found (reusing)", StringComparison.Ordinal));
         Assert.Equal("venv", runner.Commands[0][2]);
     }
 
     [Fact]
-    public async Task Ensure_ReusesAnExistingVenvButStillInstallsPackages()
+    public async Task Ensure_RecreatesAnExistingVenvToAvoidProviderConflicts()
     {
         using var baseDir = new TempDir();
         using var area = new TempDir();
@@ -246,17 +366,18 @@ public class PyannoteToolchainTests
 
         await chain.EnsureAsync();
 
-        // python, venv, torch, pyannote: only the two pip installs run
-        Assert.Equal(2, runner.Commands.Count);
-        Assert.Contains("pip", runner.Commands[0]);
+        // no installer: the venv is recreated, then dependencies and source install separately
+        Assert.Equal(3, runner.Commands.Count);
+        Assert.Contains("venv", runner.Commands[0]);
         Assert.Contains("pip", runner.Commands[1]);
+        Assert.Contains("pip", runner.Commands[2]);
     }
 
     [Theory]
     [InlineData(0)] // the installer
     [InlineData(1)] // the venv
-    [InlineData(2)] // torch
-    [InlineData(3)] // pyannote
+    [InlineData(2)] // the provider/dependencies install
+    [InlineData(3)] // the source pipeline install
     public async Task Ensure_AStepFailureYieldsANonOkStatus(int failingStep)
     {
         using var baseDir = new TempDir();
