@@ -52,7 +52,7 @@ public static class Tools
 
     /// <summary>
     /// The speaker-attribution pipeline (a pinned Python plus a virtual
-    /// environment with pyannote.audio and CPU-only torch). Not part of
+    /// environment with a torch-free ONNX pipeline and runtime). Not part of
     /// <see cref="All"/>: it is optional (speaker labels are opt-in) and is
     /// provisioned on demand by <see cref="PyannoteToolchain"/>.
     /// </summary>

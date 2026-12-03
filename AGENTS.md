@@ -68,19 +68,21 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
 │   ├── BuildToolchain.cs            # self-provisioned portable gcc/ninja/cmake/Vulkan build toolchain
-│   ├── Diarization.cs               # pyannote RTTM to transcript speaker merge
+│   ├── Diarization.cs               # pyannote GPU selection/driver + RTTM to transcript merge
 │   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud/ffmpeg/plaud-cloud) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
+│   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
 │   ├── ModelStore.cs                # model download/cache under <modelsDir>/<family>/ + byte progress
 │   ├── Plaud.cs                     # plaude CLI invocations, per-recording layout, JSON parsing, exit codes
 │   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
 │   ├── PlaudCloud.cs                # official @plaud-ai/cli contract: command builders, table/URL parsing, exit codes
 │   ├── PlaudCloudToolchain.cs       # self-provisioning of Node.js + @plaud-ai/cli (pinned, npm --prefix)
-│   ├── PyannoteToolchain.cs         # pinned Python + pyannote venv (speaker attribution)
-│   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC (imported local files)
+│   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
+│   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
+│   ├── TranscriptionProgress.cs     # per-recording library status + next-step labels
 │   ├── TranscriptCorrector.cs       # llama spelling correction
 │   ├── Vad.cs                       # whisper VAD settings
 │   ├── WhisperPrompt.cs             # initial prompt from recording type and dictionary
@@ -89,7 +91,7 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (transcribe.json, schema 14)
+│   ├── AppPaths.cs                  # well-known dirs + PlaudState (transcribe.json, schema 15)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
@@ -99,12 +101,13 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
-│   ├── SpeakerNamesDialog.xaml(.cs) # the speaker-naming dialog (profile pool ∪ the file's saved names)
+│   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
 │   ├── Settings/                    # non-modal settings pages shown over the current page:
 │   │                                #   environment check + setup, profiles (SettingsPage base)
 │   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context +
-│   │                                #   FileList helpers; Source/Device/Cloud/Local (checkbox
-│   │                                #   file lists with per-file profiles) /Processing pages
+│   │                                #   FileList helpers; Source (imported library) /
+│   │                                #   Device/Cloud/Local (checkbox file lists with
+│   │                                #   per-file profiles) /Processing pages
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
 ├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (935 tests)
 └── .github/                         # workflows, dependabot, commitlint
@@ -242,7 +245,8 @@ Test-suite conventions (keep them when adding tests):
 ## Toolchain notes (this machine / CI)
 
 * .NET 11 SDK; Windows App SDK 2.7.0 + `Microsoft.Windows.SDK.BuildTools
-  10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only).
+  10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only). NAudio 2.2.1
+  provides per-sample audio playback in the speaker-naming dialog.
 * The slnx maps the App project to `x64` (built-in C# projects otherwise map
   to AnyCPU, which the MSIX tooling rejects); Core and the tests build as
   Any CPU. Build the solution without `-p:Platform`.

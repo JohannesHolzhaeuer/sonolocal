@@ -45,7 +45,7 @@ public class PlaudStateTests
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, "plaud.json"),
-            """{"schema": 14, "recordings_dir": "D:\\legacy", "language": "de"}""");
+            """{"schema": 15, "recordings_dir": "D:\\legacy", "language": "de"}""");
 
         var settings = PlaudState.Load(dir.Path)!;
 
@@ -59,10 +59,10 @@ public class PlaudStateTests
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, PlaudState.FileName),
-            """{"schema": 14, "recordings_dir": "D:\\new"}""");
+            """{"schema": 15, "recordings_dir": "D:\\new"}""");
         File.WriteAllText(
             Path.Combine(dir.Path, "plaud.json"),
-            """{"schema": 14, "recordings_dir": "D:\\legacy"}""");
+            """{"schema": 15, "recordings_dir": "D:\\legacy"}""");
 
         Assert.Equal(@"D:\new", PlaudState.Load(dir.Path)!.RecordingsDir);
     }
@@ -84,7 +84,8 @@ public class PlaudStateTests
             [
                 new Profile(
                     "German doctors", "de", "doctor", "osteochondroma", true,
-                    ["Mutter", "Dr. Weber"], true, SpellingCorrection: true),
+                    ["Mutter", "Dr. Weber"], true, SpellingCorrection: true,
+                    SummaryPrompt: "Summarize the medical findings and treatment plan."),
             ],
         }, dir.Path);
         var settings = PlaudState.Load(dir.Path)!;
@@ -111,8 +112,22 @@ public class PlaudStateTests
         Assert.Equal(["Mutter", "Dr. Weber"], profile.Speakers);
         Assert.True(profile.AudioEnhance);
         Assert.True(profile.SpellingCorrection);
+        Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("cloud", settings.Source);
-        Assert.Equal(14, PlaudState.SchemaVersion);
+        Assert.Equal(15, PlaudState.SchemaVersion);
+    }
+
+    [Fact]
+    public void Load_Schema14UsesTheDefaultSummaryPrompt()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, PlaudState.FileName),
+            """{"schema": 14, "recordings_dir": "D:\\recordings", "profiles": [{"name": "Legacy"}]}""");
+
+        var profile = Assert.Single(PlaudState.Load(dir.Path)!.Profiles);
+
+        Assert.Equal(Summarizer.DefaultPrompt, profile.SummaryPrompt);
     }
 
     [Fact]
@@ -150,7 +165,7 @@ public class PlaudStateTests
         PlaudState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.Equal(14, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(15, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
@@ -482,7 +497,7 @@ public class PlaudStateTests
         PlaudState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.Equal(14, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(15, document.RootElement.GetProperty("schema").GetInt32());
         Assert.False(document.RootElement.TryGetProperty("input_handling", out _));
     }
 
@@ -581,6 +596,7 @@ public class PlaudStateTests
         // the off spelling correction (with its default model) is omitted
         Assert.False(entry.TryGetProperty("spelling_correction", out _));
         Assert.False(entry.TryGetProperty("correct_model", out _));
+        Assert.False(entry.TryGetProperty("summary_prompt", out _));
     }
 
     [Fact]
@@ -984,6 +1000,49 @@ public class PlaudStateTests
 
     // Exercises the default (AppData) base dir. The real state file is
     // saved/restored around the write, so the machine state is untouched.
+    [Fact]
+    public void Load_DefaultBaseDir_ReadsLegacyFileWhenTranscribeFileIsMissing()
+    {
+        var stateFile = PlaudState.StateFile();
+        var legacyFile = Path.Combine(AppPaths.BaseDir, "plaud.json");
+        var originalState = File.Exists(stateFile) ? File.ReadAllText(stateFile) : null;
+        var originalLegacy = File.Exists(legacyFile) ? File.ReadAllText(legacyFile) : null;
+        try
+        {
+            Directory.CreateDirectory(AppPaths.BaseDir);
+            File.WriteAllText(
+                legacyFile,
+                """{"schema": 15, "recordings_dir": "D:\\legacy-default"}""");
+            File.Delete(stateFile);
+
+            Assert.Equal(@"D:\legacy-default", PlaudState.Load()!.RecordingsDir);
+        }
+        finally
+        {
+            RestoreFile(stateFile, originalState);
+            RestoreFile(legacyFile, originalLegacy);
+        }
+    }
+
+    private static void RestoreFile(string path, string? content)
+    {
+        try
+        {
+            if (content is null)
+            {
+                File.Delete(path);
+            }
+            else
+            {
+                File.WriteAllText(path, content);
+            }
+        }
+        catch (IOException)
+        {
+            // best-effort restore on CI
+        }
+    }
+
     [Fact]
     public void Save_Load_DefaultBaseDir_RoundTrips()
     {

@@ -74,6 +74,9 @@ public class RecordingServiceTests : IDisposable
         /// <summary>When set, the pyannote driver exits with code 1 and this output.</summary>
         public string? PyannoteError { get; set; }
 
+        /// <summary>The latest environment passed to the faked pyannote driver.</summary>
+        public IDictionary<string, string>? PyannoteEnvironment { get; private set; }
+
         /// <summary>What the faked pyannote driver writes as RTTM.</summary>
         public string PyannoteRttm { get; set; } =
             "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\nSPEAKER rec 1 2.000 2.000 <NA> <NA> SPEAKER_01 <NA> <NA>\n";
@@ -92,6 +95,7 @@ public class RecordingServiceTests : IDisposable
 
             if (name == "python" && command.Any(c => c.EndsWith("diarize.py", StringComparison.Ordinal)))
             {
+                PyannoteEnvironment = environment;
                 if (PyannoteError is not null)
                 {
                     return (1, PyannoteError);
@@ -267,10 +271,10 @@ public class RecordingServiceTests : IDisposable
                     CloudCommand = Cloud.Run,
                     FindFfmpeg = () => "C:\\tools\\ffmpeg.exe",
                     EnsureFfmpeg = () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
-                    FindPyannote = () => PyannoteInstalled
+                    FindPyannote = _ => PyannoteInstalled
                         ? ("C:\\pyannote\\python.exe", "C:\\pyannote\\diarize.py")
                         : null,
-                    EnsurePyannote = () =>
+                    EnsurePyannote = _ =>
                     {
                         if (PyannoteEnsureFails)
                         {
@@ -745,10 +749,12 @@ public class RecordingServiceTests : IDisposable
     {
         using var s = new Setup(null, null);
         WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
-        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+        var summary = await s.Service.SummarizeAsync(
+            "1730000000", s.Llama, summaryPrompt: "Only list action items.", cancellationToken: CancellationToken.None);
         Assert.Equal(Plaud.SummaryPath(s.RecordingsDir, "1730000000"), summary);
         Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(summary));
         Assert.Equal("C:\\tools\\llama.exe", s.ModelRunner.Commands[0][0]);
+        Assert.Contains("Only list action items.", s.ModelRunner.Prompts.Single());
     }
 
     [Fact]
@@ -1800,6 +1806,33 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
         Assert.Single(s.ModelRunner.Commands); // the driver only, no whisper
         Assert.Equal("C:\\pyannote\\python.exe", s.ModelRunner.Commands[0][0]);
+        Assert.Equal("cpu", s.ModelRunner.PyannoteEnvironment!["PYANNOTE_DEVICE"]);
+    }
+
+    [Theory]
+    [InlineData("cuda", true, false, false)]
+    [InlineData("directml", false, true, false)]
+    [InlineData("directml", false, false, true)]
+    public async Task AttributeSpeakersAsync_UsesTheSelectedGpu(
+        string expected, bool nvidia, bool amd, bool intel)
+    {
+        using var s = new Setup(null, null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        var system = new SystemInfo(
+            "windows", "x86_64", 8, 0, nvidia ? [new Gpu("NVIDIA")] : [],
+            IntelGpu: intel ? "Intel Arc" : null,
+            AmdGpu: amd ? "AMD Radeon RX 7900 XTX" : null);
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", AttributeSpeakers: true)],
+            s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1", system: system,
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(expected, s.ModelRunner.PyannoteEnvironment!["PYANNOTE_DEVICE"]);
+        Assert.DoesNotContain("PYANNOTE_MODEL_ID", s.ModelRunner.PyannoteEnvironment.Keys);
     }
 
     [Fact]
@@ -1918,8 +1951,10 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal("run the transcription with speaker attribution first", exc.Hint);
     }
 
-    [Fact]
-    public async Task AttributeSpeakersAsync_AFailedDriverRunThrowsWithTheTokenHint()
+    [Theory]
+    [InlineData("cpu", Diarization.ModelId)]
+    [InlineData("directml", Diarization.ModelId)]
+    public async Task AttributeSpeakersAsync_AFailedDriverRunThrowsWithTheTokenHint(string device, string model)
     {
         using var s = new Setup(null, null);
         s.PyannoteInstalled = true;
@@ -1929,10 +1964,50 @@ public class RecordingServiceTests : IDisposable
         WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
 
         var exc = await Assert.ThrowsAsync<ProcessingException>(
-            () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: CancellationToken.None));
+            () => s.Service.AttributeSpeakersAsync(
+                "1730000000", s.Whisper, null, "hf_1", pyannoteDevice: device,
+                cancellationToken: CancellationToken.None));
 
         Assert.Contains("401 Unauthorized", exc.Message);
-        Assert.Contains("speaker-diarization-community-1", exc.Hint);
+        Assert.Contains(model, exc.Hint);
+        Assert.DoesNotContain("pyannote/segmentation-3.0", exc.Hint);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_DefaultLookupChecksTheDeviceAndProvisions()
+    {
+        using var dir = new TempDir();
+        var models = new FakeModels();
+        void InstallPyannote()
+        {
+            var toolDir = Path.Combine(dir.Path, "tools", "pyannote");
+            Directory.CreateDirectory(Path.Combine(toolDir, "venv", "Scripts"));
+            File.WriteAllText(Path.Combine(toolDir, "venv", "Scripts", "python.exe"), "python");
+            File.WriteAllText(Path.Combine(toolDir, "diarize.py"), "script");
+            File.WriteAllText(
+                Path.Combine(toolDir, "manifest.json"),
+                $$"""{"version": "{{PyannoteToolchain.PyannoteVersion}}", "engine": "{{PyannoteToolchain.Engine}}", "python": "{{PyannoteToolchain.ModernPythonVersion}}"}""");
+        }
+
+        var service = new RecordingService(dir.Path, dir.Path, seams: new RecordingService.RecordingServiceSeams
+        {
+            Runner = models.Run,
+            EnsurePyannote = device =>
+            {
+                Assert.Equal("cpu", device);
+                InstallPyannote();
+                return Task.FromResult(new ToolStatus(Tools.Pyannote, true));
+            },
+        });
+        var audio = Plaud.AudioPath(dir.Path, "1730000000");
+        WriteRecordingFile(audio, "wav");
+        WriteRecordingFile(Plaud.TranscriptPath(dir.Path, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(dir.Path, "1730000000"), models.WhisperTsv);
+
+        var transcript = await service.AttributeSpeakersAsync(
+            "1730000000", Models.WhisperModels[0], null, "hf", cancellationToken: CancellationToken.None);
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
     }
 
     [Fact]
@@ -2154,7 +2229,7 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ProcessItemsAsync_PerItemPromptIsExplicit()
+    public async Task ProcessItemsAsync_PerItemPromptsAreExplicit()
     {
         using var s = new Setup(null, null);
         WriteRecordingFile(Plaud.AudioPath(s.RecordingsDir, "1730000001"), "wav");
@@ -2167,7 +2242,8 @@ public class RecordingServiceTests : IDisposable
                 new RecordingService.WorkItem("1730000001", "local", InitialPrompt: ""),
                 // the profile's own hint
                 new RecordingService.WorkItem(
-                    "1730000002", "local", InitialPrompt: "Frequently used terms: Osteochondrom."),
+                    "1730000002", "local", InitialPrompt: "Frequently used terms: Osteochondrom.",
+                    SummaryPrompt: "Summarize only the decisions."),
             ],
             s.Whisper, s.Llama, initialPrompt: "This is a recording of a doctor appointment. ", cancellationToken: CancellationToken.None);
 
@@ -2176,6 +2252,9 @@ public class RecordingServiceTests : IDisposable
         Assert.DoesNotContain("--prompt", whisperCommands[0]); // explicit no-hint
         var prompt = whisperCommands[1][Array.IndexOf(whisperCommands[1], "--prompt") + 1];
         Assert.Equal("Frequently used terms: Osteochondrom.", prompt);
+        Assert.Contains(Summarizer.DefaultPrompt, s.ModelRunner.Prompts[0]);
+        Assert.Contains("Summarize only the decisions.", s.ModelRunner.Prompts[1]);
+        Assert.DoesNotContain(Summarizer.DefaultPrompt, s.ModelRunner.Prompts[1]);
     }
 
     [Fact]
@@ -2531,7 +2610,7 @@ public class RecordingServiceTests : IDisposable
         WriteRecordingFile(Plaud.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
         using var cts = new CancellationTokenSource();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => s.Service.SummarizeAsync("1730000000", s.Llama, cts.Token));
+            () => s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: cts.Token));
         Assert.False(File.Exists(Plaud.SummaryPath(s.RecordingsDir, "1730000000")));
     }
 

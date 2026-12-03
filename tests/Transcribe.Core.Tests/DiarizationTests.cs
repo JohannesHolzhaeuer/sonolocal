@@ -29,6 +29,46 @@ public class DiarizationTests
         Assert.Equal("hf_secret", env["HF_TOKEN"]);
         Assert.Equal("D:\\base\\tools\\pyannote\\hf-cache", env["HF_HOME"]);
         Assert.Equal("0", env["PYANNOTE_METRICS_ENABLED"]);
+        Assert.Equal("cpu", env["PYANNOTE_DEVICE"]);
+    }
+
+    [Theory]
+    [InlineData("cpu")]
+    [InlineData("cuda")]
+    [InlineData("directml")]
+    public void ValidateDevice_AcceptsSupportedDevices(string device)
+    {
+        Assert.Equal(device, Diarization.ValidateDevice(device));
+    }
+
+    [Fact]
+    public void ValidateDevice_RejectsUnknownDevices()
+    {
+        Assert.Throws<ArgumentException>(() => Diarization.ValidateDevice("rocm"));
+    }
+
+    [Fact]
+    public void PickDevice_PrefersTheBestAvailableBackend()
+    {
+        var nvidia = new SystemInfo(
+            "windows", "x86_64", 8, 0, [new Gpu("NVIDIA")], AmdGpu: "AMD Radeon RX 7900 XTX", IntelGpu: "Intel");
+        Assert.Equal("cuda", Diarization.PickDevice(nvidia));
+        Assert.Equal("directml", Diarization.PickDevice(nvidia with { Gpus = [] }));
+        Assert.Equal("directml", Diarization.PickDevice(nvidia with { Gpus = [], AmdGpu = null }));
+        Assert.Equal("cpu", Diarization.PickDevice(nvidia with { Gpus = [], AmdGpu = null, OsName = "linux" }));
+        Assert.Equal("directml", Diarization.PickDevice(nvidia with { Gpus = [], AmdGpu = "AMD Radeon(TM) Graphics" }));
+        Assert.Equal("cpu", Diarization.PickDevice(nvidia with { Gpus = [], OsName = "linux" }));
+        Assert.Equal("cpu", Diarization.PickDevice(new SystemInfo("windows", "x86_64", 8, 0, [], IntelGpu: null)));
+        Assert.Equal("cpu", Diarization.PickDevice(null));
+    }
+
+    [Theory]
+    [InlineData("cuda", Diarization.ModelId)]
+    [InlineData("cpu", Diarization.ModelId)]
+    [InlineData("directml", Diarization.ModelId)]
+    public void ModelIdFor_MatchesTheRuntime(string device, string expected)
+    {
+        Assert.Equal(expected, Diarization.ModelIdFor(device));
     }
 
     [Fact]
@@ -51,16 +91,21 @@ public class DiarizationTests
     }
 
     [Fact]
-    public void DriverScript_UsesThePinnedModelAndTheEnvironmentToken()
+    public void DriverScript_UsesOnnxWithoutTorchAndWithCpuFallback()
     {
-        Assert.Contains(Diarization.ModelId, Diarization.DriverScript);
-        Assert.Contains("os.environ[\"HF_TOKEN\"]", Diarization.DriverScript);
-        Assert.Contains("write_rttm", Diarization.DriverScript);
-        // the driver decodes the audio with soundfile and feeds the pipeline a
-        // waveform dict - the torchcodec path needs FFmpeg DLLs of one exact
-        // major version, which the app's self-provisioned ffmpeg does not guarantee
-        Assert.Contains("soundfile.read", Diarization.DriverScript);
-        Assert.Contains("\"waveform\": waveform", Diarization.DriverScript);
+        Assert.Contains("ONNXSpeakerDiarization", Diarization.DriverScript);
+        Assert.Contains("onnx-community/pyannote-segmentation-3.0", Diarization.DriverScript);
+        Assert.Contains("onnx-community/wespeaker-voxceleb-resnet34-LM", Diarization.DriverScript);
+        Assert.Contains("DmlExecutionProvider", Diarization.DriverScript);
+        Assert.Contains("CUDAExecutionProvider", Diarization.DriverScript);
+        Assert.Contains("ort.preload_dlls(directory=\"\")", Diarization.DriverScript);
+        Assert.Contains("retrying on CPU", Diarization.DriverScript);
+        Assert.Contains("output.speaker_diarization.write_rttm", Diarization.DriverScript);
+        Assert.Contains("output = pipeline(load_audio(audio))", Diarization.DriverScript);
+        Assert.Contains("av.open(path, mode=\"r\")", Diarization.DriverScript);
+        Assert.DoesNotContain("metadata_errors", Diarization.DriverScript);
+        Assert.DoesNotContain("import torch\n", Diarization.DriverScript);
+        Assert.DoesNotContain("torch_directml", Diarization.DriverScript);
     }
 
     // -- RTTM parsing ---------------------------------------------------------------
@@ -572,6 +617,9 @@ public class DiarizationTests
         Assert.Equal(
             ["die längste Zeile des Gesprächs überhaupt", "eine etwas längere Zeile", "noch eine längere Zeile hier"],
             samples);
+        var clips = Diarization.SpeakerProfiles(lines, segments)[0].Samples!;
+        Assert.Equal([(2.0, 4.0), (4.0, 6.0), (6.0, 8.0)], clips.Select(c => (c.Start, c.End)).ToArray());
+        Assert.Equal(samples, clips.Select(c => c.Text).ToArray());
     }
 
     [Fact]

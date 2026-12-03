@@ -35,7 +35,7 @@ public sealed partial class DonePage : WizardPage
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
             {
-                service.RecordEnvironment(context.Backend, context.ToolStatuses, context.ToolBackends);
+                service.RecordEnvironment(context.Backend, context.ToolStatuses, context.ToolBackends());
             }
         }
 

@@ -80,6 +80,24 @@ public sealed partial class MainWindow : Window
             new ProcessingPage(_recordings),
         ];
         ((ProcessingPage)_workbenchPages[4]).RestartRequested += OnRestartRequested;
+        var library = (SourcePage)_workbenchPages[0];
+        library.ImportRequested += (_, source) =>
+        {
+            _workbenchPages[0].CommitSelection(_workbenchContext);
+            _ = EnterWorkbench(source == "cloud" ? 2 : source == "local" ? 3 : 1);
+        };
+        library.ResumeRequested += (_, item) =>
+        {
+            _workbenchContext.Items =
+            [
+                new WorkbenchItem(item, item.Id, "resume", true, null)
+                {
+                    Settings = FileList.Settings(_workbenchContext, item.Id, null),
+                },
+            ];
+            ((ProcessingPage)_workbenchPages[4]).Reset();
+            _ = EnterWorkbench(4);
+        };
         _environmentPage = new EnvironmentPage(_service);
         _profilesPage = new ProfilesPage();
         _environmentPage.WizardRequested += OnEnvironmentWizardRequested;
@@ -98,6 +116,34 @@ public sealed partial class MainWindow : Window
         else
         {
             _ = ShowWizardPage(0);
+        }
+
+        _ = CheckToolUpdatesAsync();
+    }
+
+    /// <summary>
+    /// Best-effort background release check: offline/API failures must never
+    /// hold up startup; the small gear badge appears only with a real update.
+    /// </summary>
+    private async Task CheckToolUpdatesAsync()
+    {
+        try
+        {
+            var updates = await new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync();
+            if (updates.Count == 0)
+            {
+                return;
+            }
+
+            ToolUpdateIndicator.Visibility = Visibility.Visible;
+            var versions = string.Join(", ", updates.Select(u => $"{u.Spec.Name} {u.InstalledVersion} → {u.LatestVersion}"));
+            ToolTipService.SetToolTip(
+                CheckEnvironmentButton,
+                $"Tool updates available: {versions}. Check the environment.");
+        }
+        catch (Exception)
+        {
+            // A release check is advisory only; startup and processing stay unaffected.
         }
     }
 
@@ -195,19 +241,8 @@ public sealed partial class MainWindow : Window
         await EnterWorkbench(WorkbenchEntryPage());
     }
 
-    /// <summary>
-    /// The page a new run starts on: the remembered source's file list when a
-    /// source is remembered (the source page is skipped), the source page
-    /// otherwise.
-    /// </summary>
-    private int WorkbenchEntryPage() => _workbenchContext.RememberSource
-        ? _workbenchContext.Source switch
-        {
-            "cloud" => 2,
-            "local" => 3,
-            _ => 1,
-        }
-        : 0;
+    /// <summary>The recordings library always opens first, including "Start again".</summary>
+    private static int WorkbenchEntryPage() => 0;
 
     private async Task EnterWorkbench(int index)
     {
@@ -262,6 +297,14 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (_workbenchIndex == 0)
+        {
+            NavBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        NavBar.Visibility = Visibility.Visible;
+        BackButton.Visibility = Visibility.Visible;
         if (_workbenchIndex == 4)
         {
             // the processing page carries its own buttons

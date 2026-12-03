@@ -118,6 +118,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                         Language = resolved.Language,
                         Vad = resolved.Vad,
                         InitialPrompt = resolved.InitialPrompt,
+                        SummaryPrompt = resolved.Profile?.SummaryPrompt,
                         AttributeSpeakers = resolved.AttributeSpeakers,
                         AudioEnhance = resolved.AudioEnhance,
                         // spelling correction uses the environment's llama
@@ -353,11 +354,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         var profile = file?.Profile is { } name
             ? context.Profiles.FirstOrDefault(p => p.Name == name)
             : null;
+        var enhanced = Plaud.EnhancedAudioPath(context.RecordingsDir, id);
+        var audioPath = File.Exists(enhanced) ? enhanced : Plaud.FindAudio(context.RecordingsDir, id);
         return new SpeakerNamesSection(
             id,
             _recordings.SpeakerProfiles(id),
             saved,
-            SpeakerNaming.Options(profile?.Speakers, saved));
+            SpeakerNaming.Options(profile?.Speakers, saved),
+            audioPath);
     }
 
     private async Task ShowSpeakerNamesAsync(
@@ -373,7 +377,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var dialog = new SpeakerNamesDialog(sections)
         {
-            XamlRoot = XamlRoot,
+            XamlRoot = global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot,
         };
         dialog.NamesSaved += (_, names) => SaveSpeakerNames(names, context);
         using var registration = cancellationToken.Register(

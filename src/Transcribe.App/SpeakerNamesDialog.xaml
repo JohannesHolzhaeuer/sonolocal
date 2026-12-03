@@ -8,7 +8,20 @@
     CloseButtonText="Cancel"
     PrimaryButtonText="Save names"
     PrimaryButtonClick="OnPrimaryClick">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="560">
-        <StackPanel x:Name="SectionsPanel" Spacing="20" />
-    </ScrollViewer>
+    <Grid ColumnSpacing="20">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="280" />
+        </Grid.ColumnDefinitions>
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" MaxHeight="560">
+            <StackPanel x:Name="SectionsPanel" Spacing="20" />
+        </ScrollViewer>
+        <Border Grid.Column="1" Padding="16" CornerRadius="8"
+                Background="{ThemeResource SubtleFillColorSecondary}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Playback" FontWeight="SemiBold" />
+                <StackPanel x:Name="PlaybackSidePanel" Spacing="10" />
+            </StackPanel>
+        </Border>
+    </Grid>
 </ContentDialog>

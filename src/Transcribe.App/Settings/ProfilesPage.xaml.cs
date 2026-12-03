@@ -9,7 +9,8 @@ namespace Transcribe.App.Settings;
 /// The profile management: named settings bundles (language, recording type,
 /// dictionary, the VAD settings, speaker attribution, the pool of speaker
 /// names (the suggestions the naming dialog offers), the audio enhancement
-/// toggle (On by default), and the optional spelling correction). Models are selected in
+/// toggle (On by default), the optional spelling correction, and the
+/// summarization instructions. Models are selected in
 /// environment setup and are not profile settings.
 /// A page in the main window (not a modal dialog): the page the user came
 /// from stays alive underneath. "Save" persists the list to
@@ -99,6 +100,7 @@ public sealed partial class ProfilesPage : SettingsPage
         SeedSpeakers(profile.Speakers);
         EnhanceSwitch.IsOn = profile.AudioEnhance;
         SpellingSwitch.IsOn = profile.SpellingCorrection;
+        SummaryPromptBox.Text = profile.SummaryPrompt;
     }
 
     private void OnVadToggled(object sender, RoutedEventArgs e)
@@ -234,6 +236,7 @@ public sealed partial class ProfilesPage : SettingsPage
         }
 
         var dictionary = DictionaryBox.Text.Trim();
+        var summaryPrompt = SummaryPromptBox.Text.Trim();
         // the pool of speaker names (the suggestions of the naming dialog)
         var speakers = SpeakersList.Items.Count > 0
             ? SpeakersList.Items.OfType<string>().ToList()
@@ -252,7 +255,8 @@ public sealed partial class ProfilesPage : SettingsPage
             (int)VadMinSpeechBox.Value,
             (int)VadMinSilenceBox.Value,
             (int)VadSpeechPadBox.Value,
-            VadOverlapBox.Value);
+            VadOverlapBox.Value,
+            summaryPrompt.Length == 0 ? Summarizer.DefaultPrompt : summaryPrompt);
 
         var index = _profiles.IndexOf(_selected);
         _profiles[index] = profile;

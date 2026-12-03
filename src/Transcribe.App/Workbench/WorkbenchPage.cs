@@ -96,8 +96,8 @@ public sealed class WorkbenchContext
     public string Source { get; set; } = "device";
 
     /// <summary>
-    /// Whether a source is remembered (saved in <c>transcribe.json</c>): a new run
-    /// starts at the remembered source's file list, the source page is skipped.
+    /// Whether a source is remembered (saved in <c>transcribe.json</c>) as the
+    /// pre-selection for the next import. The recordings library still opens first.
     /// </summary>
     public bool RememberSource { get; set; }
 

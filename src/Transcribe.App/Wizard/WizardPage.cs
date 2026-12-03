@@ -20,7 +20,7 @@ public sealed class SetupContext
     public string LlamaBackend { get; set; } = "cpu";
 
     /// <summary>The backends keyed by tool name (for provisioning).</summary>
-    public IReadOnlyDictionary<string, string> ToolBackends =>
+    public Dictionary<string, string> ToolBackends() =>
         new Dictionary<string, string> { ["whisper"] = WhisperBackend, ["llama"] = LlamaBackend };
 
     public string RecordingsDir { get; set; } = AppPaths.DefaultRecordingsDir;

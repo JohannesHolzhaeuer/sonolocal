@@ -6,14 +6,20 @@
     <StackPanel Spacing="16">
         <StackPanel Orientation="Horizontal" Spacing="10">
             <SymbolIcon Symbol="Home" VerticalAlignment="Center" />
-            <TextBlock Text="Source" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <TextBlock Text="Recordings" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
-                   Text="Where do the recordings for this run come from?" />
+                   Text="Import new recordings or open an existing recording from the library." />
         <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
                    Text="transcribe is not associated with Plaud and is not endorsed or sponsored by Plaud. Plaud sources are optional; local audio files work without Plaud." />
-        <StackPanel Spacing="12">
-            <Button x:Name="DeviceButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+        <Grid ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="DeviceButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTipService.ToolTip="Recordings on the Plaud Note device, over Bluetooth or USB"
                     MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
                     <Border Width="44" Height="44" CornerRadius="8"
@@ -21,13 +27,12 @@
                         <SymbolIcon Symbol="Microphone" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Plaud Note device" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
-                                   Text="recordings on the device, pulled over Bluetooth or USB" />
+                        <TextBlock Text="Bluetooth / device" FontSize="14" FontWeight="SemiBold" />
                     </StackPanel>
                 </StackPanel>
             </Button>
-            <Button x:Name="CloudButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+            <Button Grid.Column="1" x:Name="CloudButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTipService.ToolTip="Recordings in your Plaud cloud account (official CLI, your own recordings only)"
                     MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
                     <Border Width="44" Height="44" CornerRadius="8"
@@ -36,13 +41,12 @@
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Plaud cloud" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
-                                   Text="recordings in your Plaud cloud account (official CLI, your own recordings only)" />
+                        <TextBlock Text="Plaud cloud" FontSize="14" FontWeight="SemiBold" />
                     </StackPanel>
                 </StackPanel>
             </Button>
-            <Button x:Name="LocalButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+            <Button Grid.Column="2" x:Name="LocalButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    ToolTipService.ToolTip="WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF files from this machine"
                     MinHeight="76" Click="OnPick">
                 <StackPanel Orientation="Horizontal" Spacing="14">
                     <Border Width="44" Height="44" CornerRadius="8"
@@ -50,18 +54,69 @@
                         <SymbolIcon Symbol="Folder" HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Audio files on this machine" FontSize="15" FontWeight="SemiBold" />
-                        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="13"
-                                   Text="WAV, FLAC, MP3, M4A, ... files from anywhere on this machine" />
+                        <TextBlock Text="Local files" FontSize="14" FontWeight="SemiBold" />
                     </StackPanel>
                 </StackPanel>
             </Button>
+        </Grid>
+        <StackPanel Spacing="8">
+            <TextBlock Text="Existing recordings" FontWeight="SemiBold" />
+            <ListView x:Name="LibraryList" MaxHeight="420">
+                <ListView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid ColumnSpacing="10" Margin="0,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DisplayName}" FontSize="13" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Status}" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Click="OnResume" Tag="{Binding}"
+                                    ToolTipService.ToolTip="Continue processing from the first unfinished step">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Play" />
+                                    <TextBlock Text="Resume processing" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Click="OnOpenDirectory" Tag="{Binding}"
+                                    ToolTipService.ToolTip="Open the recording folder in Explorer">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Folder" />
+                                    <TextBlock Text="Folder" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="3" Click="OnOpenSummary" Tag="{Binding}"
+                                    IsEnabled="{Binding HasSummary}"
+                                    ToolTipService.ToolTip="Open the summary with the current default editor">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Document" />
+                                    <TextBlock Text="Summary" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="4" Click="OnShareOneNote" Tag="{Binding}"
+                                    IsEnabled="{Binding HasSummary}"
+                                    ToolTipService.ToolTip="Share the summary to OneNote">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Share" />
+                                    <TextBlock Text="OneNote" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
+            <TextBlock x:Name="LibraryStatusText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
         </StackPanel>
-        <!-- remembering the choice (persisted when the run goes on with it)
-             skips this step: the next start opens the file list directly -->
+        <!-- the choice is only a pre-selection for the next import; the
+             recordings library is always shown first. -->
         <CheckBox
             x:Name="RememberCheckBox"
-            Content="Remember this source, skip this step on the next start"
+            Content="Remember the selected source for the next import"
             Checked="OnRememberToggled"
             Unchecked="OnRememberToggled" />
     </StackPanel>
