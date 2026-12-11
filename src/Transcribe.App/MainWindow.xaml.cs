@@ -74,17 +74,15 @@ public sealed partial class MainWindow : Window
         _workbenchPages =
         [
             new SourcePage(),
-            new DevicePage(_recordings),
-            new CloudPage(_recordings),
             new LocalPage(this),
             new ProcessingPage(_recordings),
         ];
-        ((ProcessingPage)_workbenchPages[4]).RestartRequested += OnRestartRequested;
+        ((ProcessingPage)_workbenchPages[2]).RestartRequested += OnRestartRequested;
         var library = (SourcePage)_workbenchPages[0];
-        library.ImportRequested += (_, source) =>
+        library.ImportRequested += (_, _) =>
         {
             _workbenchPages[0].CommitSelection(_workbenchContext);
-            _ = EnterWorkbench(source == "cloud" ? 2 : source == "local" ? 3 : 1);
+            _ = EnterWorkbench(1);
         };
         library.ResumeRequested += (_, item) =>
         {
@@ -95,8 +93,8 @@ public sealed partial class MainWindow : Window
                     Settings = FileList.Settings(_workbenchContext, item.Id, null),
                 },
             ];
-            ((ProcessingPage)_workbenchPages[4]).Reset();
-            _ = EnterWorkbench(4);
+            ((ProcessingPage)_workbenchPages[2]).Reset();
+            _ = EnterWorkbench(2);
         };
         _environmentPage = new EnvironmentPage(_service);
         _profilesPage = new ProfilesPage();
@@ -107,8 +105,8 @@ public sealed partial class MainWindow : Window
             page.NewProfileRequested += OnNewProfileRequested;
         }
 
-        // The wizard only shows while the environment (whisper, llama, plaude
-        // CLI) is not set up; otherwise the workbench starts at the source page.
+        // The wizard only shows while whisper/llama or the local recordings
+        // directory are not set up; otherwise the recordings library opens.
         if (_service.WorkbenchReady())
         {
             _ = InitializeWorkbenchAsync();
@@ -216,10 +214,14 @@ public sealed partial class MainWindow : Window
             ? SetupService.PickToolBackend(system, "llama")
             : Provisioner.ToolBackendFor(envState, "llama") ?? _workbenchContext.Backend;
 
-        var settings = PlaudState.Load(_service.BaseDir);
+        var settings = AppState.Load(_service.BaseDir);
         var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
+        _workbenchContext.WhisperApi = settings?.WhisperApi ?? ApiEndpointSettings.WhisperDefault;
+        _workbenchContext.LlamaApi = settings?.LlamaApi ?? ApiEndpointSettings.LlamaDefault;
+        _recordings.WhisperApi = _workbenchContext.WhisperApi;
+        _recordings.LlamaApi = _workbenchContext.LlamaApi;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
         _workbenchContext.Language = settings?.Language ?? "auto";
@@ -233,8 +235,8 @@ public sealed partial class MainWindow : Window
         _workbenchContext.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(_service.BaseDir);
         // the remembered input source: the start skips the source page and
         // opens the file list of the remembered source directly
-        _workbenchContext.Source = settings?.Source ?? "device";
-        _workbenchContext.RememberSource = settings?.Source is not null;
+        _workbenchContext.Source = "local";
+        _workbenchContext.RememberSource = false;
         _recordings.RecordingsDir = _workbenchContext.RecordingsDir;
         _recordings.ModelsDir = _workbenchContext.ModelsDir;
 
@@ -270,24 +272,9 @@ public sealed partial class MainWindow : Window
     private void WorkbenchPage_StateChanged(object? sender, EventArgs e) => UpdateWorkbenchNav();
 
     /// <summary>The step names shown in the nav bar (the source page and the file list are one step each).</summary>
-    private string[] WorkbenchSteps() =>
-    [
-        "Source",
-        _workbenchContext.Source switch
-        {
-            "cloud" => "Plaud cloud",
-            "local" => "Audio files",
-            _ => "Plaud Note device",
-        },
-        "Processing",
-    ];
+    private static string[] WorkbenchSteps() => ["Recordings", "Audio files", "Processing"];
 
-    private int WorkbenchStepIndex() => _workbenchIndex switch
-    {
-        0 => 0,
-        1 or 2 or 3 => 1,
-        _ => 2,
-    };
+    private int WorkbenchStepIndex() => _workbenchIndex;
 
     private void UpdateWorkbenchNav()
     {
@@ -305,7 +292,7 @@ public sealed partial class MainWindow : Window
 
         NavBar.Visibility = Visibility.Visible;
         BackButton.Visibility = Visibility.Visible;
-        if (_workbenchIndex == 4)
+        if (_workbenchIndex == 2)
         {
             // the processing page carries its own buttons
             NavBar.Visibility = Visibility.Collapsed;
@@ -320,8 +307,8 @@ public sealed partial class MainWindow : Window
         BackButton.IsEnabled = _workbenchIndex != 0;
         // the file list is the last step before the run starts
         SetNextAction(
-            _workbenchIndex is 1 or 2 or 3 ? "Transcribe" : "Next",
-            _workbenchIndex is 1 or 2 or 3 ? Symbol.Play : Symbol.Forward);
+            _workbenchIndex == 1 ? "Transcribe" : "Next",
+            _workbenchIndex == 1 ? Symbol.Play : Symbol.Forward);
         NextButton.IsEnabled = _workbenchCurrent?.CanGoForward(_workbenchContext) ?? false;
     }
 
@@ -337,7 +324,7 @@ public sealed partial class MainWindow : Window
     private void OnRestartRequested(object? sender, EventArgs e)
     {
         _workbenchContext.Items.Clear();
-        ((ProcessingPage)_workbenchPages[4]).Reset();
+        ((ProcessingPage)_workbenchPages[2]).Reset();
         // like the start: a remembered source skips the source page
         _ = EnterWorkbench(WorkbenchEntryPage());
     }
@@ -361,7 +348,7 @@ public sealed partial class MainWindow : Window
                 _ = ShowWizardPage(_wizardIndex - 1);
             }
         }
-        else if (_workbenchIndex != 0 && _workbenchIndex != 4)
+        else if (_workbenchIndex != 0 && _workbenchIndex != 2)
         {
             _ = EnterWorkbench(WorkbenchBackTarget());
         }
@@ -393,20 +380,12 @@ public sealed partial class MainWindow : Window
         switch (_workbenchIndex)
         {
             case 0:
-                // the source page's commit: remembers (or forgets) the choice
-                // for the next start
-                _workbenchCurrent?.CommitSelection(_workbenchContext);
-                _ = EnterWorkbench(_workbenchContext.Source switch
-                {
-                    "cloud" => 2,
-                    "local" => 3,
-                    _ => 1,
-                });
+                _ = EnterWorkbench(1);
                 break;
-            case 1 or 2 or 3:
+            case 1:
                 // the file list's "Transcribe" starts the run with the marked files
                 _workbenchCurrent?.CommitSelection(_workbenchContext);
-                _ = EnterWorkbench(4);
+                _ = EnterWorkbench(2);
                 break;
         }
     }
@@ -421,7 +400,7 @@ public sealed partial class MainWindow : Window
     private void OnOpenRecordingsFolder(object sender, RoutedEventArgs e)
     {
         var dir = _workbenchContext.RecordingsDir
-            ?? PlaudState.Load(_service.BaseDir)?.RecordingsDir
+            ?? AppState.Load(_service.BaseDir)?.RecordingsDir
             ?? AppPaths.DefaultRecordingsDir;
         Directory.CreateDirectory(dir);
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });

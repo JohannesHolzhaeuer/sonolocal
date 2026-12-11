@@ -1,29 +1,17 @@
 name: release-artifact
 
-# Builds the signed framework-dependent MSIX and offline fallbacks, then
-# attaches them to a GitHub Release. Invoked by release-please.yml as a
-# reusable workflow when a release PR has bumped the version. Published
-# releases are immutable, so this workflow creates a DRAFT, uploads every
-# artifact, and only then publishes it.
+# Builds and validates the framework-dependent WiX v7 MSI, creates a DRAFT,
+# uploads exactly that one asset and only then publishes the release. The MSI
+# is an alternative to manual unpackaged deployment; MSI signing can be added
+# separately without changing the artifact naming contract.
 #
-# The primary artifact is `transcribe-<version>-windows-x64.msix` (about
-# 12 MiB): it contains the app but not the .NET or Windows App SDK runtimes.
-# The companion Install-Transcribe.ps1 uses WinGet to install those runtimes
-# before installing the signed MSIX. The signing certificate must be trusted
-# by the target machines; the workflow never installs a root certificate.
-#
-# The two self-contained zips remain available for offline/advanced use:
-# `transcribe-<version>-windows-x64.zip` is the publish folder and
-# `transcribe-<version>-windows-x64-singlefile.zip` contains one exe. They
-# need no runtime installation or certificate, but are much larger.
-#
-# Built on windows-latest because the app targets Windows only.
+# Built on windows-latest because the app and MSI target Windows only.
 
 on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the release artifacts to
+        description: Release tag to attach the release artifact to
         required: true
         type: string
       sha:
@@ -32,33 +20,20 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the artifacts
+        description: Publish the draft release after uploading the artifact
         required: false
         default: true
         type: boolean
-    secrets:
-      TRANSCRIBE_CERT_BASE64:
-        description: Base64-encoded PFX for the trusted MSIX signing certificate
-        required: true
-      TRANSCRIBE_CERT_PASSWORD:
-        description: Password for the MSIX signing certificate
-        required: false
-# Manual runs go through release-artifact-manual.yml, a plain caller
-# workflow that grants the permissions below on the calling job (the
-# documented pattern for reusable workflows). The permissions here declare
-# the most this workflow may ever request; callers can only downgrade.
 
+# Manual runs go through release-artifact-manual.yml. The release PR lookup
+# and label swap at the end require pull request read/write permissions.
 permissions:
   contents: write
-  # The last step finds the release PR from the tag's commit
-  # (/commits/{sha}/pulls -> pull-requests:read) and swaps its labels
-  # (pull-requests:write). write implies read, so one line covers both;
-  # issues:write would only cover *issue* labels, not PR labels.
   pull-requests: write
 
 jobs:
   build-and-upload:
-    name: Build + attach release artifacts
+    name: Build + attach release MSI
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -71,120 +46,19 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Prepare MSIX signing certificate
-        shell: pwsh
-        env:
-          TRANSCRIBE_CERT_BASE64: ${{ secrets.TRANSCRIBE_CERT_BASE64 }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:TRANSCRIBE_CERT_BASE64)) {
-            throw 'TRANSCRIBE_CERT_BASE64 is required to publish a signed MSIX.'
-          }
-          $certPath = Join-Path $env:RUNNER_TEMP 'transcribe-signing.pfx'
-          $bytes = [Convert]::FromBase64String($env:TRANSCRIBE_CERT_BASE64)
-          [IO.File]::WriteAllBytes($certPath, $bytes)
-          "TRANSCRIBE_CERT_FILE=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-
-      # The release MSIX is framework-dependent: the installer provides the
-      # .NET Desktop Runtime and Windows App Runtime separately. Keep the RID
-      # explicit so native assets for other architectures are not packaged.
-      - name: Build signed framework-dependent MSIX
-        shell: pwsh
-        env:
-          TRANSCRIBE_CERT_PASSWORD: ${{ secrets.TRANSCRIBE_CERT_PASSWORD }}
-        run: |
-          dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true "-p:TranscribeCertFile=$env:TRANSCRIBE_CERT_FILE" "-p:TranscribeCertPassword=$env:TRANSCRIBE_CERT_PASSWORD"
-
-      - name: Validate and stage signed MSIX
+      - name: Build and validate WiX v7 MSI
         shell: pwsh
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msix = @(Get-ChildItem -Recurse dist/AppPackages -Filter *.msix | Where-Object { $_.Name -notlike '*WindowsAppRuntime*' })
-          $expected = "Transcribe.App_${ver}.0_x64.msix"
-          if ($msix.Count -ne 1) { throw "Expected exactly 1 app MSIX, found $($msix.Count)" }
-          $msix = $msix[0]
-          if ($msix.Name -ne $expected) { throw "Expected $expected, got $($msix.Name)" }
-
-          $signature = Get-AuthenticodeSignature -FilePath $msix.FullName
-          if ($signature.Status -eq 'NotSigned' -or $null -eq $signature.SignerCertificate) {
-            throw 'The release MSIX is not signed.'
+          $msi = "transcribe-$ver-windows-x64.msi"
+          & installer/msi/build-msi.ps1 -OutputPath $msi
+          if ($LASTEXITCODE -ne 0) { throw "The WiX build failed with exit code $LASTEXITCODE." }
+          if (-not (Test-Path $msi) -or (Get-Item $msi).Length -eq 0) {
+            throw "Expected a non-empty release MSI at $msi."
           }
-          Write-Output "MSIX signature: $($signature.Status), $($signature.SignerCertificate.Subject)"
+          Write-Output "Release MSI OK: $msi ($([math]::Round((Get-Item $msi).Length / 1MB, 1)) MiB)"
 
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [IO.Compression.ZipFile]::OpenRead($msix.FullName)
-          try {
-            $entry = $archive.GetEntry('AppxManifest.xml')
-            if ($null -eq $entry) { throw 'The MSIX has no AppxManifest.xml.' }
-            $reader = [IO.StreamReader]::new($entry.Open())
-            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
-            $runtime = @($manifest.Package.Dependencies.PackageDependency | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' })
-            if ($runtime.Count -ne 1) { throw 'The MSIX must depend on Microsoft.WindowsAppRuntime.2.' }
-            $payload = @($archive.Entries.FullName)
-            foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
-              if ($payload -contains $unused) { throw "Unused Windows AI payload found: $unused" }
-            }
-          }
-          finally { $archive.Dispose() }
-
-          Copy-Item $msix.FullName "transcribe-$ver-windows-x64.msix"
-          Copy-Item installer/Install-Transcribe.ps1 "transcribe-$ver-windows-x64-install.ps1"
-          Write-Output "Framework-dependent MSIX OK: $($msix.Name) ($([math]::Round($msix.Length / 1MB, 1)) MiB)"
-
-      # Offline fallback: the publish output folder contains Transcribe.App.exe
-      # plus both runtimes, so it runs without an install step or certificate.
-      # WindowsPackageType=None is required for a RID-specified unpackaged
-      # publish, or the MSIX tooling takes over and the build breaks.
-      - name: Build self-contained offline app
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -o publish
-
-      # Single-file offline fallback: one exe without any DLLs next to it. Windows App SDK
-      # validates the configuration (its SingleFile targets require
-      # WindowsPackageType=None + EnableMsixTooling + self-contained) and
-      # bundles everything, including the native runtime, into the exe.
-      # DebugType=none keeps the output free of stray .pdb files.
-      - name: Build single-file app
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true -p:DebugType=none -o publish-singlefile
-
-      # VALIDATE both artifacts before packing: each exe exists, carries the
-      # release version (the apphost FileVersion is <Version>.0), and the
-      # single-file publish contains exactly the exe.
-      - name: Validate and pack release zips
-        shell: pwsh
-        run: |
-          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-
-          $exe = "publish\Transcribe.App.exe"
-          if (-not (Test-Path $exe)) {
-            throw "Transcribe.App.exe not found in the publish output"
-          }
-          $fileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe)).FileVersion
-          if ($fileVersion -ne "$ver.0") {
-            throw "exe file version '$fileVersion' does not match the expected '$ver.0'"
-          }
-          $zip = "transcribe-$ver-windows-x64.zip"
-          Compress-Archive -Path "publish\*" -DestinationPath $zip -CompressionLevel Optimal
-          $sizeMb = [math]::Round((Get-Item $zip).Length / 1MB)
-          Write-Output "release zip OK: $zip ($sizeMb MB, exe file version $fileVersion)"
-
-          $singleFile = "publish-singlefile\Transcribe.App.exe"
-          if (-not (Test-Path $singleFile)) {
-            throw "Transcribe.App.exe not found in the single-file publish output"
-          }
-          $singleFileVersion = [System.Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $singleFile)).FileVersion
-          if ($singleFileVersion -ne "$ver.0") {
-            throw "single-file exe version '$singleFileVersion' does not match the expected '$ver.0'"
-          }
-          $stray = Get-ChildItem publish-singlefile -File | Where-Object { $_.Name -ne "Transcribe.App.exe" }
-          if ($stray) {
-            throw "unexpected files in the single-file publish output: $($stray.Name -join ', ')"
-          }
-          $zip2 = "transcribe-$ver-windows-x64-singlefile.zip"
-          Compress-Archive -Path $singleFile -DestinationPath $zip2 -CompressionLevel Optimal
-          $sizeMb2 = [math]::Round((Get-Item $zip2).Length / 1MB)
-          Write-Output "single-file zip OK: $zip2 ($sizeMb2 MB, exe file version $singleFileVersion)"
-
-      # Git Bash: these steps predate the move to windows-latest and use bash
-      # constructs (the GitHub CLI is on the runner's PATH in both shells).
+      # Git Bash is retained for the release-management steps.
       - name: Ensure draft release exists
         shell: bash
         env:
@@ -199,12 +73,7 @@ jobs:
               exit 1
             fi
           elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq .ref >/dev/null 2>&1; then
-            # The tag already exists (re-attaching an artifact to a released
-            # tag): create the release from the tag WITHOUT target_commitish.
-            # Sending a historical commit as target_commitish requires the
-            # `workflow` scope — which the GITHUB_TOKEN never has — whenever
-            # the commit range from that target to the default branch head
-            # touches .github/workflows files (GitHub security rule, 2023-11).
+            # Re-attaching to an existing tag must not touch its target commit.
             gh release create "$TAG_NAME" --draft --title "$TAG_NAME" --generate-notes
           else
             target="$TARGET_SHA"
@@ -214,24 +83,16 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      # Upload exactly the validated MSIX, installer, and offline zips.
-      - name: Upload release artifacts to draft release
+      - name: Upload the MSI to the draft release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $assets = @(
-            "transcribe-$ver-windows-x64.msix",
-            "transcribe-$ver-windows-x64-install.ps1",
-            "transcribe-$ver-windows-x64.zip",
-            "transcribe-$ver-windows-x64-singlefile.zip"
-          )
-          foreach ($asset in $assets) {
-            if (-not (Test-Path $asset)) { throw "release asset '$asset' not found" }
-            gh release upload $env:TAG_NAME $asset --clobber
-          }
+          $msi = "transcribe-$ver-windows-x64.msi"
+          if (-not (Test-Path $msi)) { throw "release asset '$msi' not found" }
+          gh release upload $env:TAG_NAME $msi --clobber
 
       - name: Publish release
         if: ${{ inputs.publish }}
@@ -243,13 +104,6 @@ jobs:
           gh release edit "$TAG_NAME" --draft=false
 
       - name: Mark the release pull request as tagged
-        # release-please swaps the release PR's `autorelease: pending` label
-        # for `autorelease: tagged` while creating the release itself, and it
-        # refuses to open the NEXT release PR while a merged one is still
-        # pending - that release would be skipped. This workflow creates the
-        # release instead of release-please (`skip-github-release: true`), so
-        # it owns the swap. The release PR is the one whose merge commit the
-        # release tag points at.
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -261,12 +115,5 @@ jobs:
             echo "No release PR for tag $TAG_NAME (manual run?); nothing to label."
             exit 0
           fi
-          # Both edits are idempotent (re-adding an existing label or removing
-          # a missing one is a no-op), so a retried run cannot fail here.
           gh pr edit "$pr" --add-label "autorelease: tagged"
           gh pr edit "$pr" --remove-label "autorelease: pending"
-
-      - name: Remove signing certificate
-        if: always()
-        shell: pwsh
-        run: Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'transcribe-signing.pfx') -Force -ErrorAction SilentlyContinue

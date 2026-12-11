@@ -32,6 +32,20 @@ public class TranscriptCorrectorTests
     }
 
     [Fact]
+    public void BuildCommand_Qwen4UsesLazyLoadingAndNoReasoning()
+    {
+        var model = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+        var command = TranscriptCorrector.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8, 32768, model);
+        Assert.Equal(
+        [
+            "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
+            "--no-display-prompt", "--no-warmup", "-c", "32768", "-n", "16384",
+            "-ctk", "q8_0", "-ctv", "q8_0", "--load-mode", "mmap", "--lazy-mode", "on",
+            "-ot", "per_layer_token_embd=CPU", "--reasoning", "off", "--temp", "0.1", "-t", "8",
+        ], command);
+    }
+
+    [Fact]
     public void BuildPrompt_ContainsTheTranscriptAndEndsAtTheMarker()
     {
         var prompt = TranscriptCorrector.BuildPrompt("  hello world  ", null);

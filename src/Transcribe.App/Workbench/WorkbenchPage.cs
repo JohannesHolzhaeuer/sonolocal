@@ -46,14 +46,14 @@ public static class FileList
 
     /// <summary>The per-file settings a row commits: the saved ones with the row's profile applied.</summary>
     public static FileSettings Settings(WorkbenchContext context, string id, string? profile) =>
-        (PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings())
+        (AppState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings())
         with { Profile = profile };
 
     /// <summary>Persists a row's profile choice (keeping the saved speaker names).</summary>
     public static void SaveProfile(WorkbenchContext context, string id, string? profile)
     {
-        var settings = PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
-        PlaudState.SaveFileSettings(id, settings with { Profile = profile }, context.BaseDir);
+        var settings = AppState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+        AppState.SaveFileSettings(id, settings with { Profile = profile }, context.BaseDir);
     }
 
     /// <summary>
@@ -115,6 +115,12 @@ public sealed class WorkbenchContext
 
     /// <summary>Llama model file (<see langword="null"/> = saved default / recommendation).</summary>
     public string? LlamaModel { get; set; }
+
+    /// <summary>Whisper inference provider for this run.</summary>
+    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
+
+    /// <summary>LLM inference provider for this run.</summary>
+    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
 
     public string RecordingType { get; set; } = "general";
 

@@ -6,8 +6,7 @@ namespace Transcribe.App.Wizard;
 
 /// <summary>
 /// The optional speaker-attribution step: the toggle and the Hugging Face
-/// token, plus the on-demand setup of the pyannote pipeline (like the plaude
-/// and Plaud cloud cards on the Recordings page).
+/// token, plus the on-demand setup of the pyannote pipeline.
 /// </summary>
 public sealed partial class SpeakersPage : WizardPage
 {
@@ -30,7 +29,7 @@ public sealed partial class SpeakersPage : WizardPage
     {
         _context = context;
         _loaded = false;
-        var saved = PlaudState.Load(context.BaseDir);
+        var saved = AppState.Load(context.BaseDir);
         if (saved is not null)
         {
             context.SpeakerAttribution = saved.SpeakerAttribution;
@@ -69,9 +68,9 @@ public sealed partial class SpeakersPage : WizardPage
         context.SpeakerAttribution = EnableSwitch.IsOn;
         var token = TokenBox.Text.Trim();
         context.HfToken = token.Length == 0 ? null : token;
-        var settings = PlaudState.Load(context.BaseDir)
-            ?? new PlaudSettings(context.RecordingsDir, "ble", null, null, null);
-        PlaudState.Save(settings with
+        var settings = AppState.Load(context.BaseDir)
+            ?? new AppSettings(context.RecordingsDir, "ble", null, null, null);
+        AppState.Save(settings with
         {
             SpeakerAttribution = context.SpeakerAttribution,
             HfToken = context.HfToken,

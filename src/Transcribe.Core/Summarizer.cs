@@ -98,24 +98,36 @@ public static class Summarizer
     }
 
     /// <summary>The llama-cli command line for one summarization.</summary>
-    public static string[] BuildCommand(string llama, string model, string promptFile, int threads, int contextSize) =>
-    [
-        llama,
-        "-m", model,
-        "-f", promptFile, // the prompt can be long; pass it via file, not argv
-        "-st", // single turn; with a predefined prompt this is non-interactive
-        "--no-display-prompt",
-        "--no-warmup",
-        "-c", contextSize.ToString(CultureInfo.InvariantCulture),
-        "-n", MaxTokens.ToString(CultureInfo.InvariantCulture),
-        // q8_0 KV cache: at the 32768 context the f16 cache alone is ~10 GB;
-        // quantized it is ~5 GB, which fits on integrated GPUs (shared memory)
-        // and costs a negligible quality drop for summarization
-        "-ctk", "q8_0",
-        "-ctv", "q8_0",
-        "--temp", "0.3",
-        "-t", threads.ToString(CultureInfo.InvariantCulture),
-    ];
+    public static string[] BuildCommand(
+        string llama, string model, string promptFile, int threads, int contextSize,
+        ModelInfo? modelInfo = null)
+    {
+        var command = new List<string>
+        {
+            llama,
+            "-m", model,
+            "-f", promptFile, // the prompt can be long; pass it via file, not argv
+            "-st", // single turn; with a predefined prompt this is non-interactive
+            "--no-display-prompt",
+            "--no-warmup",
+            "-c", contextSize.ToString(CultureInfo.InvariantCulture),
+            "-n", MaxTokens.ToString(CultureInfo.InvariantCulture),
+            // q8_0 KV cache: at the 32768 context the f16 cache alone is ~10 GB;
+            // quantized it is ~5 GB, which fits on integrated GPUs (shared memory)
+            // and costs a negligible quality drop for summarization
+            "-ctk", "q8_0",
+            "-ctv", "q8_0",
+        };
+        LlamaRuntime.AddModelArguments(command, modelInfo);
+        if (LlamaRuntime.IsQwen4(modelInfo))
+        {
+            command.AddRange(["--top-p", "0.8", "--top-k", "20", "--min-p", "0.0", "--presence-penalty", "1.5"]);
+        }
+
+        command.AddRange(["--temp", LlamaRuntime.IsQwen4(modelInfo) ? "0.7" : "0.3"]);
+        command.AddRange(["-t", threads.ToString(CultureInfo.InvariantCulture)]);
+        return [.. command];
+    }
 
     /// <summary>
     /// Summarizes <paramref name="transcriptPath"/> and writes the result to
@@ -140,6 +152,7 @@ public static class Summarizer
         string? promptDir = null,
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
+        ModelInfo? modelInfo = null,
         CancellationToken cancellationToken = default)
     {
         var transcript = File.ReadAllText(transcriptPath);
@@ -158,9 +171,9 @@ public static class Summarizer
         {
             milestone("summarizing ...");
             var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
-                ? runner(BuildCommand(llama, model, promptFile, threads, contextSize), null, timeoutMs)
+                ? runner(BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), null, timeoutMs)
                 : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
-                    BuildCommand(llama, model, promptFile, threads, contextSize), timeoutMs, onLogLine,
+                    BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), timeoutMs, onLogLine,
                     cancellationToken);
             if (rc != 0)
             {

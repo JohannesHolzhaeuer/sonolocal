@@ -33,24 +33,16 @@ public sealed class SetupService
     /// complete, all tool binaries exist, and a recordings directory is saved.
     /// The wizard only shows on first start, i.e. while this is false.
     /// </summary>
-    public bool IsConfigured() => EnvironmentReady() && PlaudState.LoadRecordingsDir(BaseDir) is not null;
+    public bool IsConfigured() => EnvironmentReady() && AppState.LoadRecordingsDir(BaseDir) is not null;
 
     /// <summary>True when the recorded tool state is complete and all binaries exist.</summary>
     public bool EnvironmentReady() => new Provisioner(BaseDir).EnvironmentReady();
 
     /// <summary>
-    /// True when the plaude CLI (the Plaud Note device source) is available:
-    /// self-provisioned under the base directory or on the PATH.
+    /// True when local-file workbench processing can start without the setup
+    /// wizard: whisper and llama are ready and the recordings directory is saved.
     /// </summary>
-    public bool PlaudeAvailable() =>
-        PlaudToolchain.FindInstalled(BaseDir) is not null || Plaud.FindPlaud() is not null;
-
-    /// <summary>
-    /// True when the workbench can start without the setup wizard: whisper and
-    /// llama are ready (matching the recorded backend), the recordings
-    /// directory is saved, and the plaude CLI is available.
-    /// </summary>
-    public bool WorkbenchReady() => IsConfigured() && PlaudeAvailable();
+    public bool WorkbenchReady() => IsConfigured();
 
     /// <summary>
     /// Ensures both tools are installed (download prebuilt or build source).
@@ -66,7 +58,8 @@ public sealed class SetupService
         bool dryRun = false,
         Action<string>? milestone = null,
         Action<long>? downloadProgress = null,
-        Provisioner? provisioner = null)
+        Provisioner? provisioner = null,
+        bool forceLlamaUpdate = false)
     {
         milestone ??= _ => { };
         provisioner ??= CreateProvisioner(milestone, downloadProgress);
@@ -76,7 +69,8 @@ public sealed class SetupService
             var backend = backendsByTool.TryGetValue(spec.Name, out var b) ? b : "cpu";
             milestone($"checking {spec.Name} ({backend}) ...");
             statuses.Add(
-                await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun)
+                await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun,
+                        force: forceLlamaUpdate && spec.Name == "llama")
                     .ConfigureAwait(false));
         }
 

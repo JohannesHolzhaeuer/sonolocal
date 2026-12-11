@@ -90,14 +90,18 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin");
         var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        WhisperEta.Text = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context);
-        LlamaEta.Text = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
+        WhisperEta.Text = context.WhisperApi.Enabled
+            ? $"whisper API {context.WhisperApi.Model} — {context.WhisperApi.BaseUrl}"
+            : "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context);
+        LlamaEta.Text = context.LlamaApi.Enabled
+            ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
+            : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
 
         _running = true;
         _cts = new CancellationTokenSource();
         SetButtons();
         LogText.Text = "";
-        StatusText.Text = "working ... this runs locally; nothing leaves the machine.";
+        StatusText.Text = PrivacyStatus(context);
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
         try
@@ -149,8 +153,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             StatusText.Text = "Stopped: " + exc.Message;
             var hint = exc switch
             {
-                PlaudException p => p.Hint,
-                ProcessingException p => p.Hint,
+                                ProcessingException p => p.Hint,
                 _ => "",
             };
             if (hint.Length > 0)
@@ -165,6 +168,23 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             _cts = null;
             SetButtons();
         }
+    }
+
+    private static string PrivacyStatus(WorkbenchContext context)
+    {
+        if (!context.WhisperApi.Enabled && !context.LlamaApi.Enabled)
+        {
+            return "working ... this runs locally; nothing leaves the machine.";
+        }
+
+        if (context.WhisperApi.Enabled && context.LlamaApi.Enabled)
+        {
+            return $"working ... audio and transcripts are sent to the configured APIs ({context.WhisperApi.BaseUrl} / {context.LlamaApi.BaseUrl}).";
+        }
+
+        return context.WhisperApi.Enabled
+            ? $"working ... audio is sent to {context.WhisperApi.BaseUrl}; summaries stay local."
+            : $"working ... audio stays local; transcripts are sent to {context.LlamaApi.BaseUrl}.";
     }
 
     private static string Estimate(ModelInfo model, string backend, WorkbenchContext context)
@@ -346,7 +366,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private SpeakerNamesSection SpeakerSection(
         WorkbenchContext context, string id, FileSettings? settings = null)
     {
-        var file = settings ?? PlaudState.LoadFileSettings(id, context.BaseDir);
+        var file = settings ?? AppState.LoadFileSettings(id, context.BaseDir);
         var saved = file?.Speakers
             ?? new Dictionary<string, string>(StringComparer.Ordinal);
         // the suggestions: the recording's profile pool (when it has one)
@@ -354,8 +374,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         var profile = file?.Profile is { } name
             ? context.Profiles.FirstOrDefault(p => p.Name == name)
             : null;
-        var enhanced = Plaud.EnhancedAudioPath(context.RecordingsDir, id);
-        var audioPath = File.Exists(enhanced) ? enhanced : Plaud.FindAudio(context.RecordingsDir, id);
+        var enhanced = Recordings.EnhancedAudioPath(context.RecordingsDir, id);
+        var audioPath = File.Exists(enhanced) ? enhanced : Recordings.FindAudio(context.RecordingsDir, id);
         return new SpeakerNamesSection(
             id,
             _recordings.SpeakerProfiles(id),
@@ -392,8 +412,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         foreach (var (id, speakerNames) in names)
         {
-            var settings = PlaudState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
-            PlaudState.SaveFileSettings(
+            var settings = AppState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+            AppState.SaveFileSettings(
                 id,
                 settings with
                 {

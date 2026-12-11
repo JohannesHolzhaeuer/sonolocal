@@ -11,20 +11,15 @@
         </Border>
         <TextBlock Text="Welcome to transcribe" FontSize="28" FontWeight="SemiBold" />
         <TextBlock TextWrapping="Wrap" FontSize="15" LineHeight="22">
-            transcribe reads audio files from your machine, <Bold>transcribes them locally
-            with whisper.cpp</Bold> and <Bold>summarizes the result locally with a Llama
-            model</Bold>. Nothing leaves the machine: no cloud APIs for the audio or the
-            transcript.
-        </TextBlock>
-        <TextBlock TextWrapping="Wrap" FontSize="13" Opacity="0.75">
-            transcribe is an independent project: it is <Bold>not associated with Plaud</Bold>,
-            and is not endorsed or sponsored by Plaud. Plaud devices and the Plaud cloud
-            are optional sources; local audio files work without Plaud.
+            transcribe reads audio files from your machine, <Bold>transcribes them with
+            whisper.cpp</Bold> and <Bold>summarizes the result with a Llama/Qwen model</Bold>.
+            Inference is local by default, so nothing leaves the machine. Optionally you can
+            explicitly enable OpenAI-compatible API endpoints for whisper and/or the LLM.
         </TextBlock>
         <TextBlock TextWrapping="Wrap" FontSize="14" Opacity="0.75">
             This wizard runs once on first start. It detects your system, downloads the
             tools (whisper.cpp and llama.cpp) into your app-data folder, recommends models
-            for your hardware, and chooses the directory where Plaud Note recordings are
+            for your hardware, and chooses the directory where imported recordings are
             saved.
         </TextBlock>
     </StackPanel>

@@ -54,7 +54,7 @@ public sealed partial class LocalPage : WorkbenchPage
         }
 
         // the saved input directory
-        var saved = PlaudState.Load(context.BaseDir);
+        var saved = AppState.Load(context.BaseDir);
         _suppressInputEvents = true;
         InputDirBox.Text = saved?.InputDir ?? "";
         _suppressInputEvents = false;
@@ -62,7 +62,7 @@ public sealed partial class LocalPage : WorkbenchPage
         // the files in the input directory are always added to the list
         if (saved?.InputDir is { Length: > 0 } inputDir)
         {
-            foreach (var path in Plaud.ListAudioFiles(inputDir))
+            foreach (var path in Recordings.ListAudioFiles(inputDir))
             {
                 AddRow(path);
             }
@@ -128,7 +128,7 @@ public sealed partial class LocalPage : WorkbenchPage
         }
 
         var dir = InputDirBox.Text.Trim();
-        PlaudState.SaveInputDir(dir.Length == 0 ? null : dir, context.BaseDir);
+        AppState.SaveInputDir(dir.Length == 0 ? null : dir, context.BaseDir);
     }
 
     private async void OnChooseInputDir(object sender, RoutedEventArgs e)
@@ -164,11 +164,11 @@ public sealed partial class LocalPage : WorkbenchPage
         _suppressInputEvents = true;
         InputDirBox.Text = folder.Path;
         _suppressInputEvents = false;
-        PlaudState.SaveInputDir(folder.Path, context.BaseDir);
+        AppState.SaveInputDir(folder.Path, context.BaseDir);
 
         // the files in the chosen directory are always added to the list
         var added = 0;
-        foreach (var path in Plaud.ListAudioFiles(folder.Path))
+        foreach (var path in Recordings.ListAudioFiles(folder.Path))
         {
             if (AddRow(path))
             {
@@ -192,7 +192,7 @@ public sealed partial class LocalPage : WorkbenchPage
         _suppressInputEvents = true;
         InputDirBox.Text = "";
         _suppressInputEvents = false;
-        PlaudState.SaveInputDir(null, context.BaseDir);
+        AppState.SaveInputDir(null, context.BaseDir);
     }
 
     // -- drag and drop ------------------------------------------------------------------
@@ -238,7 +238,7 @@ public sealed partial class LocalPage : WorkbenchPage
         var skipped = 0;
         foreach (var item in items)
         {
-            if (item is not StorageFile file || !Plaud.IsAudioFile(file.Path))
+            if (item is not StorageFile file || !Recordings.IsAudioFile(file.Path))
             {
                 skipped++;
                 continue;
@@ -323,7 +323,7 @@ public sealed partial class LocalPage : WorkbenchPage
         }
 
         var id = RecordingService.SanitizeId(Path.GetFileNameWithoutExtension(path));
-        var imported = _context is not null && Plaud.IsImported(_context.RecordingsDir, id);
+        var imported = _context is not null && Recordings.IsImported(_context.RecordingsDir, id);
         var choices = FileList.Choices(_context?.Profiles ?? []);
         _rows.Add(new Row(
             path,
@@ -334,7 +334,7 @@ public sealed partial class LocalPage : WorkbenchPage
         {
             IsChecked = committed || !imported,
             ProfileChoices = choices,
-            Choice = FileList.ChoiceFor(PlaudState.LoadFileSettings(id, _context?.BaseDir)?.Profile, choices),
+            Choice = FileList.ChoiceFor(AppState.LoadFileSettings(id, _context?.BaseDir)?.Profile, choices),
         });
         UpdateSummary();
         return true;
@@ -371,7 +371,7 @@ public sealed partial class LocalPage : WorkbenchPage
             ViewMode = PickerViewMode.List,
             SuggestedStartLocation = PickerLocationId.Desktop,
         };
-        foreach (var extension in Plaud.AudioExtensions)
+        foreach (var extension in Recordings.AudioExtensions)
         {
             picker.FileTypeFilter.Add(extension);
         }

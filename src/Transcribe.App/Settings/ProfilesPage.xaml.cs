@@ -262,9 +262,9 @@ public sealed partial class ProfilesPage : SettingsPage
         _profiles[index] = profile;
         _selected = profile;
 
-        var settings = PlaudState.Load(_baseDir)
-            ?? new PlaudSettings(AppPaths.DefaultRecordingsDir, "ble", null, null, null);
-        PlaudState.Save(settings with { Profiles = _profiles }, _baseDir);
+        var settings = AppState.Load(_baseDir)
+            ?? new AppSettings(AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        AppState.Save(settings with { Profiles = _profiles }, _baseDir);
 
         ProfilesSaved?.Invoke(this, _profiles);
     }

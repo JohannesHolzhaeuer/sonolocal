@@ -192,6 +192,37 @@ public class ModelStoreTests
             }
 
             [Fact]
+            public async Task EnsureAsync_DownloadsOnlyMissingSplitShards()
+            {
+                using var dir = new TempDir();
+                var model = new ModelInfo(
+                    "llama", "Qwen4", "org/repo", "Q4/model-00001-of-00002.gguf",
+                    56f, 21f, 8f, 13f)
+                {
+                    AdditionalFiles = ["Q4/model-00002-of-00002.gguf"],
+                };
+                var store = new ModelStore(dir.Path);
+                var main = store.ModelPath(model);
+                Directory.CreateDirectory(Path.GetDirectoryName(main)!);
+                File.WriteAllText(main, "first shard");
+                var urls = new List<Uri>();
+                store = new ModelStore(dir.Path, downloadFile: (uri, dest, _, _) =>
+                {
+                    urls.Add(uri);
+                    File.WriteAllText(dest, "second shard");
+                    return Task.FromResult("sha");
+                });
+
+                var path = await store.EnsureAsync(model, cancellationToken: TestContext.Current.CancellationToken);
+
+                Assert.Equal(main, path);
+                Assert.Equal(model.DownloadUrlFor(model.AdditionalFiles[0]), Assert.Single(urls));
+                Assert.Equal("first shard", File.ReadAllText(main));
+                Assert.Equal("second shard", File.ReadAllText(Path.Combine(dir.Path, "models", "llama", model.AdditionalFiles[0])));
+                Assert.Equal(2, model.Files.Count);
+            }
+
+            [Fact]
             public async Task EnsureAsync_ChecksumMismatchDeletesPartAndThrows()
             {
                 using var dir = new TempDir();

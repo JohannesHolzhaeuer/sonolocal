@@ -24,15 +24,7 @@ public static class Tools
     public static readonly ToolSpec Llama =
         new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp");
 
-    /// <summary>
-    /// The plaude CLI (Plaud Note device access). Not part of <see cref="All"/>:
-    /// it is optional (the app works without a Plaud device) and is provisioned
-    /// separately by <see cref="PlaudToolchain"/> (Rust toolchain + source build).
-    /// </summary>
-    public static readonly ToolSpec Plaud =
-        new("plaud", "Sumatoshi-tech/plaude-cli", ["plaude"], "plaude-cli-master");
-
-    /// <summary>
+        /// <summary>
     /// ffmpeg (converts locally imported audio files to FLAC). Not part of
     /// <see cref="All"/>: it is optional (only needed for local file imports)
     /// and is provisioned on demand by <see cref="FfmpegToolchain"/> from a
@@ -41,16 +33,7 @@ public static class Tools
     public static readonly ToolSpec Ffmpeg =
         new("ffmpeg", "BtbN/FFmpeg-Builds", ["ffmpeg"], "ffmpeg");
 
-    /// <summary>
-    /// The official Plaud cloud CLI (a pinned Node.js distribution plus the
-    /// @plaud-ai/cli npm package). Not part of <see cref="All"/>: it is
-    /// optional (only needed for the Plaud cloud source) and is provisioned
-    /// on demand by <see cref="PlaudCloudToolchain"/>.
-    /// </summary>
-    public static readonly ToolSpec PlaudCloud =
-        new("plaud-cloud", "plaud-ai/cli", ["node"], "plaud-cloud");
-
-    /// <summary>
+        /// <summary>
     /// The speaker-attribution pipeline (a pinned Python plus a virtual
     /// environment with a torch-free ONNX pipeline and runtime). Not part of
     /// <see cref="All"/>: it is optional (speaker labels are opt-in) and is

@@ -7,8 +7,8 @@ namespace Transcribe.App.Settings;
 
 /// <summary>
 /// The always-available environment check: shows the state of the tools
-/// (whisper, llama, plaude CLI) for the current backend and can set up
-/// whatever is missing - or fall back to the full setup wizard.
+/// (whisper, llama and local inference models) for the current backend and can
+/// set up whatever is missing - or fall back to the full setup wizard.
 /// </summary>
 public sealed partial class EnvironmentPage : SettingsPage
 {
@@ -18,6 +18,8 @@ public sealed partial class EnvironmentPage : SettingsPage
     private string _llamaBackend = "cpu";
     private string _lastLine = "";
     private bool _busy;
+    private bool _toolsIncomplete;
+    private bool _qwen4NeedsUpdate;
 
     /// <summary>The backends keyed by tool name (for provisioning).</summary>
     private Dictionary<string, string> ToolBackends() =>
@@ -66,8 +68,13 @@ public sealed partial class EnvironmentPage : SettingsPage
                 .Select(spec => provisioner.Check(spec, spec.Name == "whisper" ? _whisperBackend : _llamaBackend))
                 .ToList();
         });
-        var plaudeOk = _service.PlaudeAvailable();
-        var settings = PlaudState.Load(baseDir);
+                var settings = AppState.Load(baseDir);
+        var recommendedLlama = Models.Recommend(_system, _llamaBackend, settings?.Language ?? "auto").Llama;
+        var selectedLlama = Models.Resolve("llama", settings?.LlamaModel ?? recommendedLlama.File);
+        _toolsIncomplete = statuses.Any(s => !s.Ok);
+        _qwen4NeedsUpdate = settings?.LlamaApi.Enabled != true
+            && LlamaRuntime.IsQwen4(selectedLlama)
+            && !LlamaRuntime.SupportsQwen4(statuses.FirstOrDefault(s => s.Spec.Name == "llama")?.Version);
         var recordingsDir = settings?.RecordingsDir;
         var modelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(baseDir);
         var pyannoteDevice = Diarization.PickDevice(_system);
@@ -83,18 +90,16 @@ public sealed partial class EnvironmentPage : SettingsPage
                 status.Ok ? $"installed ({(status.Version ?? status.Path ?? "?")})" : status.Detail));
         }
 
-        StatusPanel.Children.Add(StatusLine(plaudeOk, "plaude CLI (device source)",
-            plaudeOk ? "available" : "not set up"));
-        StatusPanel.Children.Add(StatusLine(
+                StatusPanel.Children.Add(StatusLine(
             recordingsDir is not null, "recordings directory",
             recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
         StatusPanel.Children.Add(StatusLine(true, "model directory", modelsDir));
         StatusPanel.Children.Add(StatusLine(pyannote.Ok, "speaker attribution (optional)",
             pyannote.Ok ? $"pyannote {pyannote.Version} installed ({pyannoteDevice})" : $"not set up for {pyannoteDevice}"));
 
-        SetupToolsButton.IsEnabled = !statuses.All(s => s.Ok);
-        SetupPlaudeButton.IsEnabled = !plaudeOk;
-        SetupPyannoteButton.IsEnabled = !pyannote.Ok;
+        SetupToolsButton.IsEnabled = _toolsIncomplete || _qwen4NeedsUpdate;
+        SetupToolsText.Text = _qwen4NeedsUpdate ? "Update llama.cpp for Qwen4" : "Set up missing tools";
+                SetupPyannoteButton.IsEnabled = !pyannote.Ok;
     }
 
     private static TextBlock StatusLine(bool ok, string name, string detail) => new()
@@ -108,9 +113,8 @@ public sealed partial class EnvironmentPage : SettingsPage
     {
         _busy = busy;
         BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        SetupToolsButton.IsEnabled = !busy;
-        SetupPlaudeButton.IsEnabled = !busy;
-        SetupPyannoteButton.IsEnabled = !busy;
+        SetupToolsButton.IsEnabled = !busy && (_toolsIncomplete || _qwen4NeedsUpdate);
+                SetupPyannoteButton.IsEnabled = !busy;
     }
 
     private void LogLine(string line)
@@ -135,7 +139,8 @@ public sealed partial class EnvironmentPage : SettingsPage
                 _system,
                 milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
                 downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
-                    BusyText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"));
+                    BusyText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"),
+                forceLlamaUpdate: _qwen4NeedsUpdate);
             if (statuses.All(s => s.Ok))
             {
                 _service.RecordEnvironment(
@@ -154,34 +159,7 @@ public sealed partial class EnvironmentPage : SettingsPage
         await UpdateAsync();
     }
 
-    private async void OnSetupPlaude(object sender, RoutedEventArgs e)
-    {
-        if (_busy)
-        {
-            return;
-        }
-
-        SetBusy(true);
-        LogText.Text = "";
-        try
-        {
-            var toolchain = new PlaudToolchain(
-                _service.BaseDir,
-                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)));
-            var status = await toolchain.EnsureAsync();
-            BusyText.Text = status.Ok
-                ? "plaude CLI ready."
-                : $"plaude CLI setup failed: {status.Detail}";
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-
-        await UpdateAsync();
-    }
-
-    private async void OnSetupPyannote(object sender, RoutedEventArgs e)
+        private async void OnSetupPyannote(object sender, RoutedEventArgs e)
     {
         if (_busy)
         {

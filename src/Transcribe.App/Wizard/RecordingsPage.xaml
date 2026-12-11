@@ -1,5 +1,5 @@
 <wz:WizardPage
-    x:Class="Transcribe.App.Wizard.RecordingsPage"
+        x:Class="Transcribe.App.Wizard.RecordingsPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wz="using:Transcribe.App.Wizard">
@@ -9,52 +9,13 @@
             <TextBlock Text="Recordings" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.85">
-            Plaud Note recordings are downloaded into this folder - one
-            subdirectory per recording, with the audio, the transcript and the
-            summary next to each other. The choice is remembered; you can change
-            it later by re-running the wizard.
+            Local audio files are imported into this folder as FLAC, one subdirectory per
+            recording. Transcripts, summaries and speaker data are written next to the audio.
+            The choice is remembered; you can change it later by re-running the wizard.
         </TextBlock>
-
         <StackPanel Spacing="8">
             <TextBlock Text="Recordings directory" />
             <TextBox x:Name="DirBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnDirChanged" />
         </StackPanel>
-
-        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
-            <StackPanel Spacing="8">
-                <TextBlock Text="plaude CLI (Plaud Note device)" FontWeight="SemiBold" />
-                <TextBlock x:Name="PlaudText" TextWrapping="Wrap" FontSize="13" />
-                <Button x:Name="ProvisionButton"
-                        HorizontalAlignment="Left" Visibility="Collapsed" Click="OnProvision">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <SymbolIcon Symbol="Download" />
-                        <TextBlock Text="Provision plaude (download Rust + build, a few minutes)" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <ScrollViewer x:Name="LogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
-                              Visibility="Collapsed">
-                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
-
-        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
-            <StackPanel Spacing="8">
-                <TextBlock Text="Plaud cloud CLI (optional)" FontWeight="SemiBold" />
-                <TextBlock x:Name="CloudText" TextWrapping="Wrap" FontSize="13" />
-                <Button x:Name="CloudProvisionButton"
-                        HorizontalAlignment="Left" Visibility="Collapsed" Click="OnCloudProvision">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <SymbolIcon Symbol="Download" />
-                        <TextBlock Text="Set up (download Node.js + CLI, about 90 MB)" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
-                <ScrollViewer x:Name="CloudLogScroll" MaxHeight="120" VerticalScrollBarVisibility="Auto"
-                              Visibility="Collapsed">
-                    <TextBlock x:Name="CloudLogText" FontFamily="Cascadia Mono" FontSize="12"
-                               TextWrapping="Wrap" />
-                </ScrollViewer>
-            </StackPanel>
-        </Border>
     </StackPanel>
 </wz:WizardPage>

@@ -37,7 +37,7 @@ on:
 
 jobs:
   build-and-upload:
-    name: Build + attach release artifacts
+    name: Build + attach release MSI
     permissions:
       contents: write
       pull-requests: write
@@ -46,6 +46,4 @@ jobs:
       tag_name: ${{ inputs.tag_name }}
       sha: ${{ inputs.sha }}
       publish: ${{ inputs.publish }}
-    secrets:
-      TRANSCRIBE_CERT_BASE64: ${{ secrets.TRANSCRIBE_CERT_BASE64 }}
-      TRANSCRIBE_CERT_PASSWORD: ${{ secrets.TRANSCRIBE_CERT_PASSWORD }}
+    # No signing secrets are needed for the current MSI-only release asset.

@@ -19,25 +19,27 @@ public static class AppPaths
 }
 
 /// <summary>
-/// The saved Plaud settings. <see cref="Backend"/> and <see cref="Mount"/> select
-/// how recordings are pulled; <see cref="WhisperModel"/> / <see cref="LlamaModel"/>
-/// are model file names (see <see cref="Models.Resolve"/>), <see langword="null"/>
-/// = use the recommendation for this machine; <see cref="WhisperRecordingType"/>
-/// / <see cref="WhisperDictionary"/> feed the optional whisper initial prompt
-/// (see <see cref="WhisperPrompt"/>) - <see langword="null"/> = no hint;
-/// <see cref="SpeakerAttribution"/> turns on the optional pyannote speaker
-/// labels, <see cref="HfToken"/> is the Hugging Face token they need
-/// (<see langword="null"/> = not set); <see cref="Language"/> is the recording's
-/// language (whisper's <c>-l</c> code, <c>auto</c> = auto-detect) - it is also
-/// what the model recommendation considers; <see cref="AudioEnhance"/> is the
-/// run-wide audio preprocessing default (on by default); <see cref="Source"/> is the
-/// remembered input source the workbench skips to on the start (<see
-/// langword="null"/> = ask on the source page); <see cref="InputDir"/> is the
-/// local input directory whose audio files are always added to the local
-/// file list (<see langword="null"/> = none); <see cref="ModelsDir"/> is the
-/// custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>).
+/// The saved application settings. <see cref="Backend"/> and <see cref="Mount"/>
+/// are technical legacy values: older settings files remember how device
+/// recordings were pulled, and they are only retained so those files still
+/// load unchanged (device sourcing is gone); <see cref="WhisperModel"/> /
+/// <see cref="LlamaModel"/> are model file names (see <see cref="Models.Resolve"/>),
+/// <see langword="null"/> = use the recommendation for this machine;
+/// <see cref="WhisperRecordingType"/> / <see cref="WhisperDictionary"/> feed
+/// the optional whisper initial prompt (see <see cref="WhisperPrompt"/>) -
+/// <see langword="null"/> = no hint; <see cref="SpeakerAttribution"/> turns on
+/// the optional pyannote speaker labels, <see cref="HfToken"/> is the Hugging
+/// Face token they need (<see langword="null"/> = not set); <see cref="Language"/>
+/// is the recording's language (whisper's <c>-l</c> code, <c>auto</c> =
+/// auto-detect) - it is also what the model recommendation considers;
+/// <see cref="AudioEnhance"/> is the run-wide audio preprocessing default (on
+/// by default); <see cref="Source"/> is the remembered workbench source
+/// (<see langword="null"/> = ask on the source page); <see cref="InputDir"/>
+/// is the local input directory whose audio files are always added to the
+/// local file list (<see langword="null"/> = none); <see cref="ModelsDir"/> is
+/// the custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>).
 /// </summary>
-public sealed record PlaudSettings(
+public sealed record AppSettings(
     string RecordingsDir,
     string Backend,
     string? Mount,
@@ -59,6 +61,12 @@ public sealed record PlaudSettings(
 
     /// <summary>The saved profiles (see <see cref="Profile"/>); empty when none saved.</summary>
     public IReadOnlyList<Profile> Profiles { get; init; } = [];
+
+    /// <summary>Whisper inference provider: local by default, OpenAI-compatible API when enabled.</summary>
+    public ApiEndpointSettings WhisperApi { get; init; } = ApiEndpointSettings.WhisperDefault;
+
+    /// <summary>LLM inference provider: local by default, OpenAI-compatible API when enabled.</summary>
+    public ApiEndpointSettings LlamaApi { get; init; } = ApiEndpointSettings.LlamaDefault;
 }
 
 /// <summary>
@@ -238,13 +246,13 @@ public sealed record ResolvedProfile(
 
 /// <summary>
 /// Persistent application state (<c>transcribe.json</c>) in the base directory. Remembers
-/// where Plaud Note recordings are saved, how they are pulled (backend + USB
-/// mount point), which models the workbench should use, the optional whisper
-/// initial-prompt settings, the optional speaker attribution (Hugging Face
-/// token), the default recording language, the remembered input source (the
-/// workbench's source step is skipped on the start when one is remembered),
-/// and the per-recording settings (the applied profile + the speaker names),
-/// so later starts do not ask again.
+/// the recordings directory, the legacy device backend / USB mount point
+/// (technical values from older files; they no longer source anything), which
+/// models the workbench should use, the optional whisper initial-prompt
+/// settings, the optional speaker attribution (Hugging Face token), the
+/// default recording language, the remembered workbench source, the custom
+/// model directory, and the per-recording settings (the applied profile + the
+/// speaker names), so later starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
@@ -252,19 +260,17 @@ public sealed record ResolvedProfile(
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
 /// could contain model selections), schema 12 (profiles could follow the
 /// run-wide audio enhancement), schema 13 (local source handling was
-/// configurable) and schema 14 (no per-profile summarization prompt) files
+/// configurable), schema 14 (no per-profile summarization prompt) and schema 15 (no OpenAI-compatible API providers) files
 /// load with the defaults filled in; legacy profile model keys and input
 /// handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
-/// their move into the profile; those are ignored. The former <c>plaud.json</c>
-/// is read as a fallback when <c>transcribe.json</c> does not exist; saving always
-/// writes <c>transcribe.json</c>.
+/// their move into the profile; those are ignored. Saving always writes
+/// <c>transcribe.json</c>.
 /// </summary>
-public static class PlaudState
+public static class AppState
 {
     public const string FileName = "transcribe.json";
-    private const string LegacyFileName = "plaud.json";
-    public const int SchemaVersion = 15;
+    public const int SchemaVersion = 16;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -279,22 +285,22 @@ public static class PlaudState
     private const int LegacySchemaVersion12 = 12;
     private const int LegacySchemaVersion13 = 13;
     private const int LegacySchemaVersion14 = 14;
+    private const int LegacySchemaVersion15 = 15;
+
+    /// <summary>
+    /// The technical legacy backend values an older settings file may carry;
+    /// anything else falls back to the first entry. They no longer select a
+    /// source.
+    /// </summary>
+    private static readonly IReadOnlyList<string> LegacyBackends = ["ble", "usb"];
 
     public static string StateFile(string? baseDir = null) =>
         Path.Combine(baseDir ?? AppPaths.BaseDir, FileName);
 
-    private static string LegacyStateFile(string? baseDir = null) =>
-        Path.Combine(baseDir ?? AppPaths.BaseDir, LegacyFileName);
-
     /// <summary>The saved settings, or <see langword="null"/> when not set / unreadable.</summary>
-    public static PlaudSettings? Load(string? baseDir = null)
+    public static AppSettings? Load(string? baseDir = null)
     {
         var path = StateFile(baseDir);
-        if (!File.Exists(path))
-        {
-            path = LegacyStateFile(baseDir);
-        }
-
         if (!File.Exists(path))
         {
             return null;
@@ -311,7 +317,7 @@ public static class PlaudState
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
-                        or LegacySchemaVersion13 or LegacySchemaVersion14)))
+                        or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15)))
             {
                 return null;
             }
@@ -322,9 +328,9 @@ public static class PlaudState
             }
 
             var backend = GetString(root, "backend");
-            if (backend is not null && !Plaud.Backends.Contains(backend, StringComparer.Ordinal))
+            if (backend is not null && !LegacyBackends.Contains(backend, StringComparer.Ordinal))
             {
-                backend = "ble";
+                backend = LegacyBackends[0];
             }
 
             var language = GetString(root, "language");
@@ -334,9 +340,9 @@ public static class PlaudState
             }
 
             var source = GetString(root, "source");
-            if (source is not null && source is not ("device" or "cloud" or "local"))
+            if (source is not "local")
             {
-                source = null; // an unknown source must not skip to a page that does not exist
+                source = null; // an older (or unknown) source must not skip to a page that does not exist
             }
 
             var profiles = ParseProfiles(root, out var profileNames);
@@ -359,9 +365,9 @@ public static class PlaudState
                 }
             }
 
-            return new PlaudSettings(
+            return new AppSettings(
                 dir.GetString()!,
-                backend ?? "ble",
+                backend ?? LegacyBackends[0],
                 GetString(root, "mount"),
                 GetString(root, "whisper_model"),
                 GetString(root, "llama_model"),
@@ -377,6 +383,8 @@ public static class PlaudState
             {
                 Files = files,
                 Profiles = profiles,
+                WhisperApi = ParseApi(root, "whisper_api", ApiEndpointSettings.WhisperDefault),
+                LlamaApi = ParseApi(root, "llama_api", ApiEndpointSettings.LlamaDefault),
             };
         }
         catch (Exception)
@@ -395,8 +403,8 @@ public static class PlaudState
     /// <summary>Saves the per-recording settings for <paramref name="id"/>, keeping the other settings.</summary>
     public static void SaveFileSettings(string id, FileSettings settings, string? baseDir = null)
     {
-        var current = Load(baseDir) ?? new PlaudSettings(
-            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         var files = new Dictionary<string, FileSettings>(current.Files, StringComparer.Ordinal);
         files[id] = settings;
         Save(current with { Files = files }, baseDir);
@@ -567,6 +575,31 @@ public static class PlaudState
         return entry;
     }
 
+    /// <summary>Reads one API provider entry; old files and malformed entries keep local inference.</summary>
+    private static ApiEndpointSettings ParseApi(JsonElement root, string name, ApiEndpointSettings fallback)
+    {
+        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Object)
+        {
+            return fallback;
+        }
+
+        return new ApiEndpointSettings(
+            GetBool(element, "enabled"),
+            GetString(element, "base_url") ?? fallback.BaseUrl,
+            GetString(element, "model") ?? fallback.Model,
+            GetString(element, "api_key"));
+    }
+
+    /// <summary>The JSON representation of one API provider (the optional key stays local).</summary>
+    private static Dictionary<string, object?> WriteApi(ApiEndpointSettings settings) =>
+        new()
+        {
+            ["enabled"] = settings.Enabled,
+            ["base_url"] = settings.BaseUrl,
+            ["model"] = settings.Model,
+            ["api_key"] = settings.ApiKey,
+        };
+
     private static string? GetString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
@@ -589,7 +622,7 @@ public static class PlaudState
             : fallback;
 
     /// <summary>Writes the settings (atomic write); a <paramref name="baseDir"/> of <see langword="null"/> uses the app base.</summary>
-    public static void Save(PlaudSettings settings, string? baseDir = null)
+    public static void Save(AppSettings settings, string? baseDir = null)
     {
         var basePath = Path.GetFullPath(baseDir ?? AppPaths.BaseDir);
         Directory.CreateDirectory(basePath);
@@ -611,6 +644,8 @@ public static class PlaudState
             ["source"] = settings.Source,
             ["input_dir"] = settings.InputDir,
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
+            ["whisper_api"] = WriteApi(settings.WhisperApi),
+            ["llama_api"] = WriteApi(settings.LlamaApi),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
@@ -645,20 +680,20 @@ public static class PlaudState
     /// <summary>Convenience: remembers the recordings directory, keeping the other settings.</summary>
     public static void SaveRecordingsDir(string recordingsDir, string? baseDir = null)
     {
-        var current = Load(baseDir) ?? new PlaudSettings(
-            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         Save(current with { RecordingsDir = recordingsDir }, baseDir);
     }
 
     /// <summary>
-    /// Convenience: remembers the workbench's input source ("device" |
-    /// "cloud" | "local"), keeping the other settings; <see langword="null"/>
+    /// Convenience: remembers the workbench's input source (<c>"local"</c>,
+    /// the only source left), keeping the other settings; <see langword="null"/>
     /// forgets it (the source page is shown on the start).
     /// </summary>
     public static void SaveSource(string? source, string? baseDir = null)
     {
-        var current = Load(baseDir) ?? new PlaudSettings(
-            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         Save(current with { Source = source }, baseDir);
     }
 
@@ -668,8 +703,8 @@ public static class PlaudState
     /// <summary>Convenience: remembers the input directory, keeping the other settings.</summary>
     public static void SaveInputDir(string? inputDir, string? baseDir = null)
     {
-        var current = Load(baseDir) ?? new PlaudSettings(
-            AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         Save(current with { InputDir = inputDir }, baseDir);
     }
 }

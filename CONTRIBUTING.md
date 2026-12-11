@@ -18,7 +18,7 @@ Thanks for your interest in `transcribe`!
 | --- | --- |
 | `src/Transcribe.Core/` | Platform-neutral setup logic (net11.0) — **all** testable code; imports without WinUI/GPU tooling. |
 | `src/Transcribe.App/` | WinUI 3 UI: setup wizard + main view (net11.0-windows, MSIX, x64). Not unit-tested (Codecov-ignored). |
-| `installer/Install-Transcribe.ps1` | Direct-download bootstrapper; installs the .NET and Windows App runtimes with WinGet before installing the signed MSIX. |
+| `installer/msi/` | WiX v7 project and build script for the only release asset. |
 | `tests/Transcribe.Core.Tests/` | xunit v3 suite + coverlet.msbuild (100 % line-coverage floor). |
 | `Transcribe.slnx` | Solution; maps the App project to `x64`. |
 | `Directory.Build.props` | Shared build settings + the release version (release-please-managed). |
@@ -45,8 +45,9 @@ Thanks for your interest in `transcribe`!
 
 ## Hard product constraints
 
-* **Local-only by design.** Transcription and summarization never call cloud
-  APIs. No audio or transcript may leave the machine.
+* **Local by default.** Transcription and summarization stay local unless the
+  user explicitly enables an OpenAI-compatible provider. Only then may the
+  selected data leave the machine; the UI must disclose that transfer.
 * **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
   `%TEMP%\transcribe`.** The app must never drop build files into the working
   directory or the repo.
@@ -90,17 +91,13 @@ committed.
   `Directory.Build.props` and the appxmanifest `Identity Version` via its
   `extra-files` xml entries. It does not create the GitHub release itself;
   `.github/workflows/release-please.yml` detects the new version and calls
-  `.github/workflows/release-artifact.yml`, which builds a **signed
-  framework-dependent MSIX**, its WinGet prerequisite installer, and the two
-  self-contained offline zips on windows-latest, creates a **draft** release,
-  uploads all four assets, and then publishes it. The draft step is required
-  because this repository uses **immutable releases**: once published, assets
-  can no longer be added. Configure the `TRANSCRIBE_CERT_BASE64` repository
-  secret with a base64-encoded PFX whose subject is `CN=Transcribe` and whose
-  certificate is trusted by target machines; set `TRANSCRIBE_CERT_PASSWORD`
-  when the PFX has a password. The workflow writes the PFX only to the runner
-  temp directory and removes it in an `always()` cleanup step. It never
-  installs a root certificate on users' machines. release-please optionally
+  `.github/workflows/release-artifact.yml`, which builds the **WiX v7
+  framework-dependent MSI** with explicit EULA acceptance on windows-latest,
+  creates a **draft** release, uploads only
+  `transcribe-<version>-windows-x64.msi` and then publishes it. The draft step
+  is required because this repository uses **immutable releases**: once
+  published, assets can no longer be added. MSI signing is a separate deployment
+  follow-up and is not required by this workflow. release-please optionally
   uses the `holzhaeuer-release` GitHub App
   (repository variable `HOLZHAEUER_RELEASE_APP_ID`, secret
   `HOLZHAEUER_RELEASE_PRIVATE_KEY`).

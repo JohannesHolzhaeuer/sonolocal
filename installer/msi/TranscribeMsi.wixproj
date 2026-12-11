@@ -1,0 +1,22 @@
+<Project Sdk="WixToolset.Sdk/7.0.0">
+  <!--
+    Framework-dependent MSI for transcribe. Intentionally NOT part of
+    Transcribe.slnx: build via build-msi.ps1, which passes the preprocessor
+    values below plus FilesWxs (the harvested payload components, generated
+    per build into %TEMP%\transcribe\msi).
+
+    bin/obj go to %TEMP%\transcribe, mirroring Directory.Build.props, so the
+    repository stays free of build artifacts.
+
+    WiX v7 is required. The build accepts the WiX EULA explicitly; review the
+    Open Source Maintenance Fee terms for revenue-generating organizations.
+  -->
+  <PropertyGroup>
+    <OutputPath>$([System.IO.Path]::GetTempPath())transcribe\msi\out\</OutputPath>
+    <DefineConstants>Version=$(Version);PayloadDir=$(PayloadDir);AppIcon=$(AppIcon);LicenseRtf=$(LicenseRtf);SetupDialogImage=$(SetupDialogImage);SetupBannerImage=$(SetupBannerImage)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="7.0.0" />
+    <Compile Include="$(FilesWxs)" />
+  </ItemGroup>
+</Project>

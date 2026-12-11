@@ -38,6 +38,22 @@ public class SummarizerTests
     }
 
     [Fact]
+    public void BuildCommand_Qwen4UsesLazyLoadingAndNonThinkingSampling()
+    {
+        var model = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+        var command = Summarizer.BuildCommand("llama-cli", "m.gguf", "prompt.txt", 8, 32768, model);
+        Assert.Equal(
+        [
+            "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
+            "--no-display-prompt", "--no-warmup",
+            "-c", "32768", "-n", "1024", "-ctk", "q8_0", "-ctv", "q8_0",
+            "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
+            "--reasoning", "off", "--top-p", "0.8", "--top-k", "20", "--min-p", "0.0",
+            "--presence-penalty", "1.5", "--temp", "0.7", "-t", "8",
+        ], command);
+    }
+
+    [Fact]
     public void BuildPrompt_ContainsTheTranscriptAndEndsAtTheMarker()
     {
         var prompt = Summarizer.BuildPrompt("  hello world  ");

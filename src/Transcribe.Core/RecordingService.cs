@@ -1,32 +1,31 @@
 namespace Transcribe.Core;
 
 /// <summary>
-/// Drives the recordings workbench. Recordings arrive from three sources:
-/// the Plaud Note device (BLE/USB via the plaude CLI), local audio files
-/// (imported and converted to FLAC with ffmpeg), and the Plaud cloud
-/// (presigned URL from the official plaud CLI). Each recording lands in its
-/// own subdirectory of the recordings directory, and is transcribed with
-/// whisper and summarized with a Llama model - everything local, everything
-/// next to the audio. Steps are sequential and idempotent (a step is skipped
-/// when its output file already exists), so batch runs can be re-run after an
-/// interruption. All device/model/network I/O goes through injectable seams
-/// (no real device, network or ffmpeg in tests).
+/// Drives the recordings workbench. Recordings are local audio: either already
+/// present in the recordings directory or still on the machine, where an
+/// import moves them into the directory as FLAC (converting non-FLAC sources
+/// with ffmpeg). Each recording lands in its own subdirectory of the
+/// recordings directory and is transcribed with whisper and summarized with
+/// llama - locally by default or through an explicitly enabled
+/// OpenAI-compatible API. Outputs are written next to the audio. Steps are
+/// sequential and idempotent (a step is skipped when its output file already
+/// exists), so batch runs can be re-run after an interruption. All
+/// model/network/ffmpeg I/O goes through injectable seams (no real network or
+/// ffmpeg in tests).
 /// </summary>
 public sealed class RecordingService
 {
-    private readonly Func<string?> _findPlaud;
-    private readonly ProcessRunner.CommandRunner _plaude;
     private readonly SystemDetector.Runner _runner;
     private readonly Func<ModelInfo, CancellationToken, Task<string>> _ensureModel;
     private readonly Func<ToolSpec, string> _findTool;
     private readonly Provisioner.DownloadFile _downloadFile;
-    private readonly Func<(string Node, string Cli)?> _findPlaudCloud;
-    private readonly ProcessRunner.CommandRunner _cloudCommand;
     private readonly Func<string?> _findFfmpeg;
     private readonly Func<Task<ToolStatus>> _ensureFfmpeg;
     private readonly Func<string, (string Python, string Script)?> _findPyannote;
     private readonly Func<string, Task<ToolStatus>> _ensurePyannote;
     private readonly ProcessRunner.StreamingRunner? _lineStreaming;
+    private readonly OpenAiApi _openAi;
+    private readonly Func<ToolSpec, ToolStatus> _checkTool;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
@@ -47,6 +46,12 @@ public sealed class RecordingService
     /// <summary>How many threads whisper/llama get (processor count by default).</summary>
     public int Threads { get; }
 
+    /// <summary>Whisper inference provider for subsequent runs.</summary>
+    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
+
+    /// <summary>LLM inference provider for summaries and spelling corrections.</summary>
+    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
+
     /// <summary>Milestone lines for the UI log.</summary>
     public Action<string> Milestone { get; }
 
@@ -65,115 +70,77 @@ public sealed class RecordingService
 
     private readonly ProcessRunner.StreamingRunner _streaming;
 
-        // Only the callers that created their log line callback (a non-null
-        // LogLine) ever invoke this, so the invocation itself cannot miss.
-        private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
+    // Only the callers that created their log line callback (a non-null
+    // LogLine) ever invoke this, so the invocation itself cannot miss.
+    private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
 
-        /// <summary>
-        /// The injectable seams of a <see cref="RecordingService"/>. Every property
-        /// is optional: a <see langword="null"/> property falls back to the real
-        /// implementation (the same default the old constructor used).
-        /// </summary>
-        public sealed record RecordingServiceSeams
-        {
-            public Func<string?>? FindPlaud { get; init; }
-            public ProcessRunner.CommandRunner? PlaudeCommand { get; init; }
-            public SystemDetector.Runner? Runner { get; init; }
-            public Func<ModelInfo, CancellationToken, Task<string>>? EnsureModel { get; init; }
-            public Func<ToolSpec, string>? FindTool { get; init; }
-            public Provisioner.DownloadFile? DownloadFile { get; init; }
-            public Func<(string Node, string Cli)?>? FindPlaudCloud { get; init; }
-            public ProcessRunner.CommandRunner? CloudCommand { get; init; }
-            public Func<string?>? FindFfmpeg { get; init; }
-            public Func<Task<ToolStatus>>? EnsureFfmpeg { get; init; }
-            public Func<string, (string Python, string Script)?>? FindPyannote { get; init; }
-            public Func<string, Task<ToolStatus>>? EnsurePyannote { get; init; }
-            public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
-            public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
-        }
-
-        public RecordingService(
-            string baseDir,
-            string recordingsDir,
-            Action<string>? milestone = null,
-            Action<double?>? progress = null,
-            Action<string>? logLine = null,
-            RecordingServiceSeams? seams = null,
-            Action<ModelDownloadProgress>? modelDownloadProgress = null)
-        {
-            BaseDir = baseDir;
-            RecordingsDir = recordingsDir;
-            ModelsDir = ModelStore.ModelsRoot(baseDir);
-            Threads = Environment.ProcessorCount;
-            Milestone = milestone ?? (_ => { });
-            Progress = progress;
-            LogLine = logLine;
-            _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
-            _lineStreaming = seams?.LineStreaming;
-            _findPlaud = seams?.FindPlaud ?? (() => PlaudToolchain.FindInstalled(BaseDir) ?? Plaud.FindPlaud());
-            _plaude = seams?.PlaudeCommand ?? ProcessRunner.DefaultCommandRunner("plaude");
-            _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
-            _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
-            // default: the model store reports its downloads through the same
-            // milestone lines and progress displays the run uses
-            _ensureModel = seams?.EnsureModel ?? ((model, cancellationToken) => new ModelStore(
-                BaseDir, _downloadFile, Milestone, Progress, ModelsDir, modelDownloadProgress)
-                .EnsureAsync(model, cancellationToken));
-            _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
-            _findPlaudCloud = seams?.FindPlaudCloud ?? (() => PlaudCloudToolchain.FindInstalled(BaseDir));
-            _cloudCommand = seams?.CloudCommand ?? ProcessRunner.DefaultCommandRunner("the plaud cloud CLI");
-            _findFfmpeg = seams?.FindFfmpeg ?? DefaultFindFfmpeg;
-            _ensureFfmpeg = seams?.EnsureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
-            _findPyannote = seams?.FindPyannote ?? (device =>
-            {
-                var toolchain = new PyannoteToolchain(BaseDir, device: device);
-                return toolchain.Check().Ok ? PyannoteToolchain.FindInstalled(BaseDir) : null;
-            });
-            _ensurePyannote = seams?.EnsurePyannote ?? (device =>
-                new PyannoteToolchain(BaseDir, milestone: Milestone, device: device).EnsureAsync());
-        }
-
-    /// <summary>The plaude binary (self-provisioned first, then PATH), or <see langword="null"/>.</summary>
-    public string? FindPlaud() => _findPlaud();
-
-    /// <summary>Lists the recordings on the device. Over BLE only unsynced ones are reported.</summary>
-    public IReadOnlyList<Recording> ListDevice(string backend, string? mount)
+    /// <summary>
+    /// The injectable seams of a <see cref="RecordingService"/>. Every property
+    /// is optional: a <see langword="null"/> property falls back to the real
+    /// implementation (the same default the old constructor used).
+    /// </summary>
+    public sealed record RecordingServiceSeams
     {
-        var plaude = RequirePlaud();
-        return Plaud.ListRecordings(plaude, _plaude, backend, mount);
+        public SystemDetector.Runner? Runner { get; init; }
+        public Func<ModelInfo, CancellationToken, Task<string>>? EnsureModel { get; init; }
+        public Func<ToolSpec, string>? FindTool { get; init; }
+        public Provisioner.DownloadFile? DownloadFile { get; init; }
+        public Func<string?>? FindFfmpeg { get; init; }
+        public Func<Task<ToolStatus>>? EnsureFfmpeg { get; init; }
+        public Func<string, (string Python, string Script)?>? FindPyannote { get; init; }
+        public Func<string, Task<ToolStatus>>? EnsurePyannote { get; init; }
+        public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
+        public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
+        public OpenAiApi? OpenAi { get; init; }
+        public Func<ToolSpec, ToolStatus>? CheckTool { get; init; }
+    }
+
+    public RecordingService(
+        string baseDir,
+        string recordingsDir,
+        Action<string>? milestone = null,
+        Action<double?>? progress = null,
+        Action<string>? logLine = null,
+        RecordingServiceSeams? seams = null,
+        Action<ModelDownloadProgress>? modelDownloadProgress = null)
+    {
+        BaseDir = baseDir;
+        RecordingsDir = recordingsDir;
+        ModelsDir = ModelStore.ModelsRoot(baseDir);
+        Threads = Environment.ProcessorCount;
+        Milestone = milestone ?? (_ => { });
+        Progress = progress;
+        LogLine = logLine;
+        _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
+        _lineStreaming = seams?.LineStreaming;
+        _openAi = seams?.OpenAi ?? new OpenAiApi();
+        _checkTool = seams?.CheckTool ?? (spec => new Provisioner(BaseDir).Check(spec));
+        _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
+        _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
+        // default: the model store reports its downloads through the same
+        // milestone lines and progress displays the run uses
+        _ensureModel = seams?.EnsureModel ?? ((model, cancellationToken) => new ModelStore(
+            BaseDir, _downloadFile, Milestone, Progress, ModelsDir, modelDownloadProgress)
+            .EnsureAsync(model, cancellationToken));
+        _findTool = seams?.FindTool ?? (spec => DefaultFindTool(BaseDir, spec));
+        _findFfmpeg = seams?.FindFfmpeg ?? DefaultFindFfmpeg;
+        _ensureFfmpeg = seams?.EnsureFfmpeg ?? (() => new FfmpegToolchain(BaseDir, milestone: Milestone).EnsureAsync());
+        _findPyannote = seams?.FindPyannote ?? (device =>
+        {
+            var toolchain = new PyannoteToolchain(BaseDir, device: device);
+            return toolchain.Check().Ok ? PyannoteToolchain.FindInstalled(BaseDir) : null;
+        });
+        _ensurePyannote = seams?.EnsurePyannote ?? (device =>
+            new PyannoteToolchain(BaseDir, milestone: Milestone, device: device).EnsureAsync());
     }
 
     /// <summary>Lists the recordings already in the recordings directory.</summary>
-    public IReadOnlyList<Plaud.LocalRecording> ListLocal() => Plaud.ListLocal(RecordingsDir);
-
-    /// <summary>Downloads one recording from the device into <c>&lt;recordingsDir&gt;/&lt;id&gt;/</c>.</summary>
-    public async Task<string> DownloadAsync(string id, string backend, string? mount, CancellationToken cancellationToken = default)
-    {
-        var plaude = RequirePlaud();
-        var dest = Plaud.RecordingDir(RecordingsDir, id);
-        Progress?.Invoke(null); // the pull can take a long time over BLE
-        Milestone($"downloading {id} ({backend}) ... this can take a while over BLE");
-        try
-        {
-            var wav = await Task.Run(
-                () => Plaud.PullOne(plaude, _plaude, id, dest, backend, mount, cancellationToken),
-                cancellationToken).ConfigureAwait(false);
-            Milestone($"{id}: audio saved");
-            return wav;
-        }
-        catch (OperationCanceledException)
-        {
-            // an interrupted pull must not leave a half file that idempotency would treat as done
-            Provisioner.TryDelete(Plaud.AudioPath(RecordingsDir, id));
-            Provisioner.TryDelete(Plaud.AsrPath(RecordingsDir, id));
-            throw;
-        }
-    }
+    public IReadOnlyList<Recordings.LocalRecording> ListLocal() => Recordings.ListLocal(RecordingsDir);
 
     /// <summary>
-    /// Transcribes one downloaded recording with whisper; returns the
-    /// transcript path. With <paramref name="preferEnhanced"/>, the enhanced
-    /// copy (the preprocessing output) is transcribed when it exists.
+    /// Transcribes one local recording with whisper; returns the transcript
+    /// path. With <paramref name="preferEnhanced"/>, the enhanced copy (the
+    /// preprocessing output) is transcribed when it exists.
     /// </summary>
     public async Task<string> TranscribeAsync(
         string id, ModelInfo model, string? initialPrompt = null, string language = "auto",
@@ -182,10 +149,10 @@ public sealed class RecordingService
         var audio = AudioFor(id, preferEnhanced);
         if (audio is null)
         {
-            throw new ProcessingException($"no audio for {id}", "download the recording first");
+            throw new ProcessingException($"no audio for {id}", "import the audio file first");
         }
 
-        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (File.Exists(transcript) && new FileInfo(transcript).Length > 0)
         {
             Milestone($"{id}: transcript already exists");
@@ -193,6 +160,11 @@ public sealed class RecordingService
         }
 
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
+        if (WhisperApi.Enabled)
+        {
+            return await TranscribeApiAsync(id, audio, transcript, initialPrompt, language, cancellationToken).ConfigureAwait(false);
+        }
+
         var whisper = _findTool(Tools.Whisper);
         var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         string? vadModel = null;
@@ -226,6 +198,36 @@ public sealed class RecordingService
         }
     }
 
+    /// <summary>Sends the selected audio to the configured OpenAI-compatible whisper endpoint.</summary>
+    private async Task<string> TranscribeApiAsync(
+        string id, string audio, string transcript, string? initialPrompt, string language,
+        CancellationToken cancellationToken)
+    {
+        var baseName = Path.ChangeExtension(transcript, null);
+        Milestone($"{id}: sending audio to the whisper API ...");
+        try
+        {
+            var result = await _openAi.TranscribeAsync(
+                WhisperApi, audio, initialPrompt, language, cancellationToken).ConfigureAwait(false);
+            var text = Transcriber.DeduplicateRepeatedLines(result.Text).Trim();
+            if (text.Length == 0)
+            {
+                throw new ProcessingException("the whisper API returned an empty transcript");
+            }
+
+            File.WriteAllText(transcript, text + "\n");
+            File.WriteAllText(baseName + ".tsv", OpenAiApi.Tsv(result.Segments));
+            Milestone($"{id}: transcript received from the whisper API");
+            return transcript;
+        }
+        catch (OperationCanceledException)
+        {
+            Provisioner.TryDelete(transcript);
+            Provisioner.TryDelete(baseName + ".tsv");
+            throw;
+        }
+    }
+
     /// <summary>
     /// The optional audio preprocessing: improves the recording's audio with
     /// ffmpeg (high-pass + loudness normalization, see
@@ -236,13 +238,13 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> EnhanceAudioAsync(string id, AudioEnhanceSettings? settings = null, CancellationToken cancellationToken = default)
     {
-        var source = Plaud.FindAudio(RecordingsDir, id);
+        var source = Recordings.FindAudio(RecordingsDir, id);
         if (source is null)
         {
-            throw new ProcessingException($"no audio for {id}", "download the recording first");
+            throw new ProcessingException($"no audio for {id}", "import the audio file first");
         }
 
-        var dest = Plaud.EnhancedAudioPath(RecordingsDir, id);
+        var dest = Recordings.EnhancedAudioPath(RecordingsDir, id);
         if (File.Exists(dest) && new FileInfo(dest).Length > 0)
         {
             Milestone($"{id}: enhanced audio already exists");
@@ -279,14 +281,14 @@ public sealed class RecordingService
     {
         if (preferEnhanced)
         {
-            var enhanced = Plaud.EnhancedAudioPath(RecordingsDir, id);
+            var enhanced = Recordings.EnhancedAudioPath(RecordingsDir, id);
             if (File.Exists(enhanced) && new FileInfo(enhanced).Length > 0)
             {
                 return enhanced;
             }
         }
 
-        return Plaud.FindAudio(RecordingsDir, id);
+        return Recordings.FindAudio(RecordingsDir, id);
     }
 
     /// <summary>
@@ -296,13 +298,13 @@ public sealed class RecordingService
     public async Task<string> SummarizeAsync(
         string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default)
     {
-        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
         {
             throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
         }
 
-        var outPath = Plaud.SummaryPath(RecordingsDir, id);
+        var outPath = Recordings.SummaryPath(RecordingsDir, id);
         if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
         {
             Milestone($"{id}: summary already exists");
@@ -310,13 +312,18 @@ public sealed class RecordingService
         }
 
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
-        var llama = _findTool(Tools.Llama);
+        if (LlamaApi.Enabled)
+        {
+            return await SummarizeApiAsync(id, transcript, outPath, summaryPrompt, cancellationToken).ConfigureAwait(false);
+        }
+
+        var llama = FindLlama(model);
         var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         try
         {
             return await Task.Run(
                 () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
-                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null, modelInfo: model,
                     streaming: _lineStreaming, cancellationToken: cancellationToken, instructions: summaryPrompt),
                 cancellationToken).ConfigureAwait(false);
         }
@@ -325,6 +332,53 @@ public sealed class RecordingService
             Provisioner.TryDelete(outPath);
             throw;
         }
+    }
+
+    /// <summary>Sends a summary prompt to the configured OpenAI-compatible chat endpoint.</summary>
+    private async Task<string> SummarizeApiAsync(
+        string id, string transcript, string outPath, string? summaryPrompt, CancellationToken cancellationToken)
+    {
+        var text = File.ReadAllText(transcript);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ProcessingException("the transcript is empty; nothing to summarize");
+        }
+
+        var prompt = Summarizer.BuildPrompt(text, summaryPrompt);
+        Milestone($"{id}: sending the transcript to the LLM API ...");
+        try
+        {
+            var summary = await _openAi.CompleteAsync(
+                LlamaApi, prompt, Summarizer.MaxTokens,
+                LlamaApi.Model.Contains("qwen4", StringComparison.OrdinalIgnoreCase) ? 0.7 : 0.3,
+                cancellationToken).ConfigureAwait(false);
+            File.WriteAllText(outPath, summary + "\n");
+            Milestone($"{id}: summary received from the LLM API");
+            return outPath;
+        }
+        catch (OperationCanceledException)
+        {
+            Provisioner.TryDelete(outPath);
+            throw;
+        }
+    }
+
+    /// <summary>Finds a local llama.cpp and rejects versions that predate Qwen4 support.</summary>
+    private string FindLlama(ModelInfo model)
+    {
+        var llama = _findTool(Tools.Llama);
+        if (LlamaRuntime.IsQwen4(model))
+        {
+            var version = _checkTool(Tools.Llama).Version;
+            if (!LlamaRuntime.SupportsQwen4(version))
+            {
+                throw new ProcessingException(
+                    $"Qwen4 requires llama.cpp {LlamaRuntime.MinimumQwen4Build} or v1.1.1+ (installed: {version ?? "unknown"})",
+                    "update llama.cpp in Check environment");
+            }
+        }
+
+        return llama;
     }
 
     /// <summary>
@@ -344,7 +398,7 @@ public sealed class RecordingService
     public async Task<string> CorrectTranscriptAsync(
         string id, ModelInfo model, string? dictionary = null, CancellationToken cancellationToken = default)
     {
-        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
         {
             throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
@@ -356,7 +410,7 @@ public sealed class RecordingService
             return transcript;
         }
 
-        var raw = Plaud.RawTranscriptPath(RecordingsDir, id);
+        var raw = Recordings.RawTranscriptPath(RecordingsDir, id);
         if (File.Exists(raw)
             && new FileInfo(transcript).LastWriteTimeUtc <= new FileInfo(raw).LastWriteTimeUtc)
         {
@@ -368,16 +422,28 @@ public sealed class RecordingService
         // (re-transcription, or a speaker re-label - see RelabelSpeakers)
         File.Copy(transcript, raw, overwrite: true);
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
-        var llama = _findTool(Tools.Llama);
-        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         try
         {
-            await Task.Run(
-                () => TranscriptCorrector.Correct(
-                    llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
-                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                    streaming: _lineStreaming, cancellationToken: cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            if (LlamaApi.Enabled)
+            {
+                Milestone($"{id}: sending the transcript for spelling correction to the LLM API ...");
+                var rawText = File.ReadAllText(raw);
+                var corrected = await _openAi.CompleteAsync(
+                    LlamaApi, TranscriptCorrector.BuildPrompt(rawText, dictionary),
+                    TranscriptCorrector.MaxTokens, 0.1, cancellationToken).ConfigureAwait(false);
+                File.WriteAllText(transcript, corrected + "\n");
+            }
+            else
+            {
+                var llama = FindLlama(model);
+                var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+                await Task.Run(
+                    () => TranscriptCorrector.Correct(
+                        llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
+                        onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                        streaming: _lineStreaming, cancellationToken: cancellationToken, modelInfo: model),
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -408,7 +474,7 @@ public sealed class RecordingService
         string language = "auto", VadSettings? vad = null, bool preferEnhanced = false,
         string pyannoteDevice = "cpu", CancellationToken cancellationToken = default)
     {
-        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
         {
             throw new ProcessingException($"no transcript for {id}", "transcribe the recording first");
@@ -424,7 +490,7 @@ public sealed class RecordingService
         var audio = AudioFor(id, preferEnhanced);
         if (audio is null)
         {
-            throw new ProcessingException($"no audio for {id}", "download the recording first");
+            throw new ProcessingException($"no audio for {id}", "import the audio file first");
         }
 
         var baseName = Path.ChangeExtension(transcript, null);
@@ -495,7 +561,7 @@ public sealed class RecordingService
     /// <c>transcribe.json</c>), <see langword="null"/> when none are saved.
     /// </summary>
     public IReadOnlyDictionary<string, string>? SpeakerNames(string id) =>
-        PlaudState.LoadFileSettings(id, BaseDir)?.Speakers;
+        AppState.LoadFileSettings(id, BaseDir)?.Speakers;
 
     /// <summary>
     /// The speaker profiles of one attributed recording (the display label,
@@ -528,7 +594,7 @@ public sealed class RecordingService
     /// </summary>
     public string RelabelSpeakers(string id)
     {
-        var transcript = Plaud.TranscriptPath(RecordingsDir, id);
+        var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         var tsv = TranscriptTsvFor(id);
         var rttm = Diarization.RtFileFor(RecordingsDir, id);
         if (!File.Exists(tsv) || !File.Exists(rttm))
@@ -546,7 +612,7 @@ public sealed class RecordingService
 
     /// <summary>The per-line timing TSV next to a transcript (whisper's derived output).</summary>
     private string TranscriptTsvFor(string id) =>
-        Path.ChangeExtension(Plaud.TranscriptPath(RecordingsDir, id), null) + ".tsv";
+        Path.ChangeExtension(Recordings.TranscriptPath(RecordingsDir, id), null) + ".tsv";
 
     /// <summary>
     /// The installed pyannote <c>(venv python, driver script)</c> pair,
@@ -573,18 +639,16 @@ public sealed class RecordingService
     }
 
     /// <summary>
-    /// One unit of a processing run: a recording plus where its audio comes
-    /// from. <c>"ble"</c>/<c>"usb"</c> pull from the Plaud Note device (the
-    /// source is the connection), <c>"cloud"</c> downloads from the Plaud
-    /// cloud, <c>"local"</c> audio already sits in the recordings directory -
-    /// or, when <c>SourceFile</c> is set, is still on the machine and gets
-    /// imported (converted to FLAC) first. <paramref name="Language"/> is the
-    /// recording's language (whisper's <c>-l</c>, <c>auto</c> = detect);
-    /// <paramref name="Vad"/> is its Voice Activity Detection settings
-    /// (<see langword="null"/> = VAD off). The model/prompt/attribution
-    /// parameters are optional per-item overrides supplied by the caller:
-    /// <see langword="null"/> keeps the run-wide value, except
-    /// <see cref="InitialPrompt"/> where the empty
+    /// One unit of a processing run: a local recording plus, optionally, the
+    /// audio file that still has to be imported (converted to FLAC) first.
+    /// <paramref name="Source"/> is the workbench's remembered source and is
+    /// always <c>"local"</c> - local audio is the only input.
+    /// <paramref name="Language"/> is the recording's language (whisper's
+    /// <c>-l</c>, <c>auto</c> = detect); <paramref name="Vad"/> is its Voice
+    /// Activity Detection settings (<see langword="null"/> = VAD off). The
+    /// model/prompt/attribution parameters are optional per-item overrides
+    /// supplied by the caller: <see langword="null"/> keeps the run-wide
+    /// value, except <see cref="InitialPrompt"/> where the empty
     /// string is an explicit "no hint". <paramref name="AudioEnhance"/>
     /// turns on the audio preprocessing for this recording (its audio is
     /// enhanced and the enhanced copy is what gets transcribed), and
@@ -594,16 +658,12 @@ public sealed class RecordingService
     /// (<see langword="null"/> = <see cref="Summarizer.DefaultPrompt"/>).
     /// </summary>
     public sealed record WorkItem(
-        string Id, string Source, string? Mount = null, string? SourceFile = null,
+        string Id, string Source = "local", string? SourceFile = null,
         string Language = "auto", VadSettings? Vad = null,
         ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
         bool AudioEnhance = false, SpellingSettings? Spelling = null,
-        string? SummaryPrompt = null)
-    {
-        /// <summary>Whether the audio still has to be fetched (device or cloud).</summary>
-        public bool NeedsDownload => Source is "ble" or "usb" or "cloud";
-    }
+        string? SummaryPrompt = null);
 
     /// <summary>
     /// The optional spelling correction of one recording's transcript: the
@@ -615,9 +675,9 @@ public sealed class RecordingService
     public sealed record SpellingSettings(ModelInfo Model, string? Dictionary);
 
     /// <summary>
-    /// Processes the given work items sequentially: fetch the audio (from the
-    /// device or the cloud, when needed), enhance it (when the item asks for
-    /// the audio preprocessing), transcribe, attribute the speakers (when
+    /// Processes the given work items sequentially: imports the audio (when
+    /// the item carries a source file), enhances it (when the item asks for
+    /// the audio preprocessing), transcribes, attributes the speakers (when
     /// enabled), gives the caller a chance to assign speaker names, corrects
     /// the spelling (when the item carries one), then summarizes. Each item
     /// carries its own language and VAD settings, and optional per-item
@@ -627,9 +687,9 @@ public sealed class RecordingService
     /// not set model overrides from profiles. For an item in a concrete
     /// non-English language without an item llama model, the summary model
     /// follows the language (the
-    /// multilingual Qwen3 recommendation for <paramref name="system"/>)
+    /// multilingual Qwen recommendation for <paramref name="system"/>)
     /// instead of the run-wide <paramref name="llama"/>. Sequential, one
-    /// recording at a time (BLE is the bottleneck); steps are idempotent, a
+    /// recording at a time; steps are idempotent, a
     /// failure stops the run and the remaining items can be selected again.
     /// <paramref name="nameSpeakers"/> is awaited after attribution and before
     /// correction/summarization, so the UI can save names and relabel the
@@ -654,16 +714,15 @@ public sealed class RecordingService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var id = item.Id;
-            Milestone($"processing {id} ({DescribeSource(item.Source)}) ...");
-            if (item.Source is "ble" or "usb")
+            if (item.Source != "local")
             {
-                await DownloadAsync(id, item.Source, item.Mount, cancellationToken).ConfigureAwait(false);
+                throw new ProcessingException(
+                    $"unsupported source '{item.Source}' for {id}",
+                    "only local audio files can be processed");
             }
-            else if (item.Source == "cloud")
-            {
-                await DownloadCloudAsync(id, cancellationToken).ConfigureAwait(false);
-            }
-            else if (item.SourceFile is not null)
+
+            Milestone($"processing {id} ...");
+            if (item.SourceFile is not null)
             {
                 // the import owns the id (SanitizeId of the file name); for an
                 // empty stem it differs from the precomputed one
@@ -713,179 +772,15 @@ public sealed class RecordingService
         return done;
     }
 
-    private static string DescribeSource(string source) => source switch
-    {
-        "ble" => "Plaud Note, BLE",
-        "usb" => "Plaud Note, USB",
-        "cloud" => "Plaud cloud",
-        _ => "this machine",
-    };
-
     /// <summary>
     /// The summarization model for one item: for a concrete non-English
-    /// language the multilingual Qwen3 recommendation (the English-centric
+    /// language the multilingual Qwen recommendation (the English-centric
     /// Llama 3.2 models are weak there), otherwise the run-wide choice.
     /// </summary>
     private static ModelInfo LlamaForItem(WorkItem item, ModelInfo fallback, SystemInfo? system, string backend) =>
         system is not null && Models.LlamaForLanguage(system, backend, item.Language) is { } forLanguage
             ? forLanguage
             : fallback;
-
-    /// <summary>
-    /// Downloads, transcribes and summarizes every recording on the device that
-    /// is not in the recordings directory yet. Returns the number of
-    /// recordings processed.
-    /// </summary>
-    public async Task<int> ProcessAllNewAsync(
-        string backend, string? mount, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu", CancellationToken cancellationToken = default)
-    {
-        var plaude = RequirePlaud();
-        Milestone("listing recordings on the device ...");
-        var device = await Task.Run(
-            () => Plaud.ListRecordings(plaude, _plaude, backend, mount, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        var pending = device
-            .Where(r => Plaud.IsDownloaded(RecordingsDir, r.Id) is false)
-            .OrderBy(r => r.StartedAtUnixSeconds)
-            .ToList();
-        if (pending.Count == 0)
-        {
-            Milestone("no new recordings on the device");
-            return 0;
-        }
-
-        return await ProcessItemsAsync(
-            [.. pending.Select(r => new WorkItem(r.Id, backend, mount, Language: language, Vad: vad))],
-            whisper, llama, initialPrompt, attributeSpeakers, hfToken,
-            system, computeBackend, cancellationToken: cancellationToken).ConfigureAwait(false);
-    }
-
-    // -- Plaud cloud -------------------------------------------------------------
-
-    /// <summary>Lists the recordings in the Plaud cloud account (most recent first).</summary>
-    public async Task<IReadOnlyList<CloudFile>> ListCloud(CancellationToken cancellationToken = default)
-    {
-        var (node, cli) = RequirePlaudCloud();
-        return await Task.Run(
-            () => PlaudCloud.ListCloud(node, cli, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir), cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>Runs one already-built plaud-cloud-CLI command (e.g. the login) with the CLI environment.</summary>
-    public Task<(int ReturnCode, string Stdout, string Stderr)> RunCloudAsync(string[] command, int timeoutMs, CancellationToken cancellationToken = default) =>
-        Task.Run(() => _cloudCommand(command, timeoutMs, PlaudCloudToolchain.Environment(BaseDir), cancellationToken), cancellationToken);
-
-    /// <summary>
-    /// Downloads one cloud recording into <c>&lt;recordingsDir&gt;/&lt;id&gt;/</c>:
-    /// the CLI hands out a 24-hour presigned URL, this app downloads the audio
-    /// (the file's magic bytes decide its extension). Returns the audio path.
-    /// </summary>
-    public async Task<string> DownloadCloudAsync(string id, CancellationToken cancellationToken = default)
-    {
-        var existing = Plaud.FindAudio(RecordingsDir, id);
-        if (existing is not null)
-        {
-            Milestone($"{id}: already downloaded");
-            return existing;
-        }
-
-        Progress?.Invoke(null); // the URL fetch and the download can take a while
-        Milestone($"fetching the download URL for {id} ...");
-        var (node, cli) = RequirePlaudCloud();
-        var url = await Task.Run(
-            () => PlaudCloud.GetAudioUrl(node, cli, id, _cloudCommand, PlaudCloudToolchain.Environment(BaseDir), cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        Milestone("downloading audio ...");
-
-        var dest = Plaud.RecordingDir(RecordingsDir, id);
-        Directory.CreateDirectory(dest);
-        var part = Path.Combine(dest, id + ExtensionFor(url) + ".part");
-        Provisioner.TryDelete(part); // a leftover of an interrupted download
-        Action<long, long?>? onProgress = null;
-        if (Progress is { } progress)
-        {
-            int? lastPercent = null;
-            onProgress = (done, total) =>
-            {
-                var percent = Provisioner.Percent(done, total);
-                if (percent is not { } p)
-                {
-                    if (lastPercent is not null)
-                    {
-                        lastPercent = null;
-                        progress(null);
-                    }
-                }
-                else if (p != lastPercent)
-                {
-                    lastPercent = p;
-                    progress(p);
-                }
-            };
-        }
-
-        try
-        {
-            await _downloadFile(new Uri(url), part, onProgress, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            Provisioner.TryDelete(part);
-            throw;
-        }
-        catch (Exception exc)
-        {
-            Provisioner.TryDelete(part);
-            throw new ProcessingException(
-                $"the cloud download failed: {exc.Message}",
-                "the URL is valid for 24 hours; run the download again");
-        }
-
-        // the URL's extension is a hint; the bytes decide
-        var audio = Path.Combine(dest, id + (SniffExtension(part) ?? ExtensionFor(url)));
-        Provisioner.TryDelete(audio); // a leftover of an interrupted run
-        File.Move(part, audio);
-        Milestone($"{id}: audio saved");
-        return audio;
-    }
-
-    /// <summary>
-    /// Downloads, transcribes, attributes the speakers (when enabled) and
-    /// summarizes one cloud recording (the full pipeline, same
-    /// sequential/idempotent semantics as the device steps).
-    /// </summary>
-    public async Task ProcessCloudAsync(
-        string id, ModelInfo whisper, ModelInfo llama,
-        string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
-        string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
-        string computeBackend = "cpu", bool audioEnhance = false, CancellationToken cancellationToken = default)
-    {
-        Milestone($"processing {id} (Plaud cloud) ...");
-        await DownloadCloudAsync(id, cancellationToken).ConfigureAwait(false);
-        if (audioEnhance)
-        {
-            await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-
-        await TranscribeAsync(
-            id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        if (attributeSpeakers)
-        {
-            await AttributeSpeakersAsync(
-                id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
-                pyannoteDevice: Diarization.PickDevice(system), cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        await SummarizeAsync(
-            id, LlamaForItem(new WorkItem(id, "cloud", Language: language), llama, system, computeBackend),
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-        Milestone($"{id}: done");
-    }
 
     // -- local file import -----------------------------------------------------------
 
@@ -905,14 +800,14 @@ public sealed class RecordingService
 
         Progress?.Invoke(null); // the ffmpeg conversion can take a while
         var id = SanitizeId(Path.GetFileNameWithoutExtension(sourceFile));
-        var existing = Plaud.FindAudio(RecordingsDir, id);
+        var existing = Recordings.FindAudio(RecordingsDir, id);
         if (existing is not null)
         {
             Milestone($"{id}: already imported");
             return existing;
         }
 
-        var dest = Path.Combine(Plaud.RecordingDir(RecordingsDir, id), id + ".flac");
+        var dest = Path.Combine(Recordings.RecordingDir(RecordingsDir, id), id + ".flac");
         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
         var extension = Path.GetExtension(sourceFile).ToLowerInvariant();
         try
@@ -952,7 +847,7 @@ public sealed class RecordingService
 
     /// <summary>
     /// Imports one audio file and runs the full pipeline on it - convert,
-    /// transcribe, summarize - like the device and cloud flows do. Re-importing
+    /// transcribe, summarize - like the batch processing does. Re-importing
     /// the same file is a no-op for the conversion; the transcription and the
     /// summary are simply produced (or overwritten). Returns the recording id.
     /// </summary>
@@ -1006,94 +901,6 @@ public sealed class RecordingService
         return cleaned.Length == 0
             ? $"import-{DateTimeOffset.UtcNow.ToUnixTimeSeconds()}"
             : cleaned;
-    }
-
-    /// <summary>The audio extension promised by a download URL (its path's extension when known, else <c>.flac</c>).</summary>
-    public static string ExtensionFor(string url)
-    {
-        var extension = Path.GetExtension(new Uri(url).AbsolutePath).ToLowerInvariant();
-        return Plaud.AudioExtensions.Contains(extension) ? extension : ".flac";
-    }
-
-    /// <summary>
-    /// The audio format in a file's magic bytes (FLAC, WAV, OGG, MP3, M4A),
-    /// or <see langword="null"/> when unrecognized.
-    /// </summary>
-    public static string? SniffExtension(string path)
-    {
-        byte[] head;
-        try
-        {
-            using var handle = File.OpenRead(path);
-            head = new byte[12];
-            if (handle.Read(head, 0, 12) < 4)
-            {
-                return null;
-            }
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-
-        if (head[0] == (byte)'R' && head[1] == (byte)'I' && head[2] == (byte)'F' && head[3] == (byte)'F')
-        {
-            return ".wav";
-        }
-
-        if (head[0] == (byte)'f' && head[1] == (byte)'L' && head[2] == (byte)'a' && head[3] == (byte)'C')
-        {
-            return ".flac";
-        }
-
-        if (head[0] == (byte)'O' && head[1] == (byte)'g' && head[2] == (byte)'g' && head[3] == (byte)'S')
-        {
-            return ".ogg";
-        }
-
-        if (head[0] == 0x1A && head[1] == 0x45 && head[2] == 0xDF && head[3] == 0xA3)
-        {
-            return ".m4a";
-        }
-
-        if (head[0] == (byte)'I' && head[1] == (byte)'D' && head[2] == (byte)'3')
-        {
-            return ".mp3";
-        }
-
-        if (head[0] == 0xFF && (head[1] & 0xC0) == 0xC0)
-        {
-            return ".mp3"; // MPEG frame sync
-        }
-
-        return null;
-    }
-
-    private string RequirePlaud()
-    {
-        var plaude = _findPlaud();
-        if (plaude is null)
-        {
-            throw new ProcessingException(
-                "plaude is not available",
-                "provision it in the setup wizard (Recordings step) or install it from "
-                + $"{Plaud.Repo} and put it on PATH");
-        }
-
-        return plaude;
-    }
-
-    private (string Node, string Cli) RequirePlaudCloud()
-    {
-        var installed = _findPlaudCloud();
-        if (installed is null)
-        {
-            throw new ProcessingException(
-                "the Plaud cloud CLI is not set up",
-                "set it up in the workbench (Plaud cloud - Set up) or in the setup wizard (Recordings step)");
-        }
-
-        return installed.Value;
     }
 
     private async Task<string> EnsureFfmpegAsync()

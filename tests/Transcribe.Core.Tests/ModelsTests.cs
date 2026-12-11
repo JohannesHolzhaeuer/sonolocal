@@ -82,12 +82,12 @@ public class ModelsTests
     [InlineData(8, false, 0, "tiny", "Llama 3.2 1B")] // nothing fits: smallest-model floor
     [InlineData(10, false, 0, "small", "Llama 3.2 1B")] // small fits exactly (2 + 8 = 10)
     [InlineData(14, false, 0, "medium", "Llama 3.2 3B")]
-    [InlineData(24, false, 0, "large-v3", "Qwen3 14B")]
-    [InlineData(31, false, 0, "large-v3", "Qwen3 14B")] // a 32 GiB machine reports ~31.3 (BIOS reserve)
-    [InlineData(64, false, 0, "large-v3", "Qwen3 14B")] // Qwen3 32B is excluded on CPU
-    [InlineData(64, true, 24, "large-v3", "Qwen3 32B")]
-    [InlineData(64, true, 8, "large-v3", "Qwen3 14B")]
-    [InlineData(64, true, 0, "large-v3", "Qwen3 14B")] // VRAM reported as 0: stay CPU-tier
+    [InlineData(24, false, 0, "large-v3", "Qwen4 35B-A3B IQ2_XS")]
+    [InlineData(31, false, 0, "large-v3", "Qwen4 35B-A3B IQ4_XS")] // a 32 GiB machine reports ~31.3 (BIOS reserve)
+    [InlineData(64, false, 0, "large-v3", "Qwen4 35B-A3B Q4_K_XL")] // Qwen3 32B stays excluded on CPU
+    [InlineData(64, true, 24, "large-v3", "Qwen4 35B-A3B Q4_K_XL")]
+    [InlineData(64, true, 8, "large-v3", "Qwen4 35B-A3B Q4_K_XL")]
+    [InlineData(64, true, 0, "large-v3", "Qwen4 35B-A3B Q4_K_XL")] // VRAM reported as 0: stay CPU-tier, RAM still selects the quant
     public void Recommend_LargestFittingModelPerFamily(long ramGb, bool cuda, long vramGb, string whisper, string llama)
     {
         var recommendation = Models.Recommend(System(ramGb, cuda, vramGb), backend: cuda ? "cuda" : "cpu");
@@ -108,8 +108,8 @@ public class ModelsTests
     [Theory]
     [InlineData(14, "de", "Qwen3 8B")]    // without a language: Llama 3.2 3B (2.5 + 8 fits in 14)
     [InlineData(8, "de", "Qwen3 8B")]     // without a language: the Llama 3.2 1B floor
-    [InlineData(24, "ja", "Qwen3 14B")]   // the same Qwen3 that auto picks when it already wins
-    [InlineData(64, "fr", "Qwen3 14B")]   // Qwen3 32B stays excluded on CPU
+    [InlineData(24, "ja", "Qwen4 35B-A3B IQ2_XS")]
+    [InlineData(64, "fr", "Qwen4 35B-A3B Q4_K_XL")] // Qwen3 32B stays excluded on CPU
     [InlineData(14, "en", "Llama 3.2 3B")]  // English: English-centric models are fine
     [InlineData(14, "auto", "Llama 3.2 3B")] // auto-detect: no preference
     public void Recommend_ANonEnglishLanguagePrefersTheMultilingualLlamaModels(
@@ -136,8 +136,8 @@ public class ModelsTests
     }
 
     [Theory]
-    [InlineData(64, "de", "Qwen3 14B")]   // the biggest Qwen3 that fits on CPU (32B is CUDA-only)
-    [InlineData(24, "de", "Qwen3 14B")]
+    [InlineData(64, "de", "Qwen4 35B-A3B Q4_K_XL")]
+    [InlineData(24, "de", "Qwen4 35B-A3B IQ2_XS")]
     [InlineData(16, "fr", "Qwen3 8B")]    // 14B needs 11 + 8 GiB, too much for 16
     [InlineData(14, "de", "Qwen3 8B")]    // nothing fits: the smallest Qwen3 is the floor
     [InlineData(6, "ja", "Qwen3 8B")]
@@ -145,14 +145,14 @@ public class ModelsTests
     {
         var model = Models.LlamaForLanguage(System(ramGb), backend: "cpu", language);
         Assert.Equal(expected, model!.Name);
-        Assert.StartsWith("Qwen3", model.Name, StringComparison.Ordinal); // no English-centric model for non-English
+        Assert.StartsWith("Qwen", model.Name, StringComparison.Ordinal); // no English-centric model for non-English
     }
 
     [Fact]
-    public void LlamaForLanguage_CudaWithEnoughVramPicksQwen332B()
+    public void LlamaForLanguage_CudaWithEnoughVramPicksQwen4()
     {
         var model = Models.LlamaForLanguage(System(64, cuda: true, vramGb: 24), backend: "cuda", "de");
-        Assert.Equal("Qwen3 32B", model!.Name);
+        Assert.Equal("Qwen4 35B-A3B Q4_K_XL", model!.Name);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public class ModelsTests
     {
         // Qwen3 32B is multilingual: it is still recommended on a big CUDA GPU
         var recommendation = Models.Recommend(System(64, cuda: true, vramGb: 24), backend: "cuda", language: "de");
-        Assert.Equal("Qwen3 32B", recommendation.Llama.Name);
+        Assert.Equal("Qwen4 35B-A3B Q4_K_XL", recommendation.Llama.Name);
         Assert.Contains("English-centric", recommendation.Reason);
     }
 
@@ -169,7 +169,7 @@ public class ModelsTests
     {
         var recommendation = Models.Recommend(System(64, cuda: false), backend: "cuda");
         Assert.Equal("large-v3", recommendation.Whisper.Name);
-        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
+        Assert.Equal("Qwen4 35B-A3B Q4_K_XL", recommendation.Llama.Name);
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public class ModelsTests
     {
         var recommendation = Models.Recommend(System(64, cuda: true, vramGb: null), backend: "cuda");
         Assert.Equal("large-v3", recommendation.Whisper.Name);
-        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
+        Assert.Equal("Qwen4 35B-A3B Q4_K_XL", recommendation.Llama.Name);
     }
 
     [Fact]
@@ -188,9 +188,11 @@ public class ModelsTests
         Assert.Equal("ggml-tiny.bin", tiny.File);
         Assert.Equal(0.039f, tiny.ParamsB);
         var llama = Models.LlamaModels[^1];
-        Assert.Equal("Qwen/Qwen3-32B-GGUF", llama.Repo);
-        Assert.Equal("Qwen3-32B-Q4_K_M.gguf", llama.File);
-        Assert.Equal(32.0f, llama.ParamsB);
+        Assert.Equal("unsloth/Qwen4-35B-A3B-GGUF", llama.Repo);
+        Assert.Equal("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", llama.File);
+        Assert.Equal("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", Assert.Single(llama.AdditionalFiles));
+        Assert.Equal("qwen4", llama.RuntimeProfile);
+        Assert.Equal(56.0f, llama.ParamsB);
     }
 
     [Fact]

@@ -20,14 +20,16 @@ public sealed partial class DonePage : WizardPage
         if (context.System is not null)
         {
             // keep the saved pull settings (backend/mount), update dir + model choice
-            var settings = PlaudState.Load(context.BaseDir)
-                ?? new PlaudSettings(context.RecordingsDir, "ble", null, null, null);
-            PlaudState.Save(settings with
+            var settings = AppState.Load(context.BaseDir)
+                ?? new AppSettings(context.RecordingsDir, "ble", null, null, null);
+            AppState.Save(settings with
             {
                 RecordingsDir = context.RecordingsDir,
                 ModelsDir = context.ModelsDir,
                 WhisperModel = context.WhisperModel,
                 LlamaModel = context.LlamaModel,
+                WhisperApi = context.WhisperApi,
+                LlamaApi = context.LlamaApi,
                 SpeakerAttribution = context.SpeakerAttribution,
                 HfToken = context.HfToken,
                 Language = context.Language,
@@ -49,8 +51,8 @@ public sealed partial class DonePage : WizardPage
         if (context.System is { } system)
         {
             lines.Add($"backend:   whisper {context.WhisperBackend} / llama {context.LlamaBackend}");
-            lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
-            lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
+            lines.Add($"whisper:   {ProviderName("whisper", context.WhisperModel, context.WhisperApi)}");
+            lines.Add($"llama:     {ProviderName("llama", context.LlamaModel, context.LlamaApi)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
             lines.Add($"language:  {LanguageName(context.Language)}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
@@ -60,18 +62,16 @@ public sealed partial class DonePage : WizardPage
         lines.Add($"models:     {context.ModelsDir}");
         SummaryText.Text = string.Join(Environment.NewLine, lines);
 
-        var plaude = PlaudToolchain.FindInstalled(context.BaseDir) ?? Plaud.FindPlaud();
-        WarningsText.Text = plaude is null
-            ? "Heads up: the plaude CLI is not set up yet, so Plaud Note recordings cannot be listed or "
-              + "downloaded yet. You can provision it in the Recordings step of this wizard "
-              + $"(or install it yourself from {Plaud.Repo})."
-            : "";
+        WarningsText.Text = "";
     }
 
     public override bool CanGoForward(SetupContext context) => context.System is not null;
 
     private static string ModelName(string family, string? file) =>
         file is null ? "recommendation" : Models.Resolve(family, file).Name;
+
+    private static string ProviderName(string family, string? file, ApiEndpointSettings api) =>
+        api.Enabled ? $"API {api.Model} @ {api.BaseUrl}" : ModelName(family, file);
 
     private static string LanguageName(string code) =>
         Models.Languages.FirstOrDefault(l => l.Code == code)?.Name ?? code;

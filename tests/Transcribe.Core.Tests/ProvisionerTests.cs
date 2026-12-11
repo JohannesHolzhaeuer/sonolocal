@@ -284,6 +284,20 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public async Task FindReleaseAndAsset_UsesGenericSelectionWhenTheToolPrefixIsMissing()
+    {
+        using var dir = new TempDir();
+        const string json = """
+            [{"tag_name": "b1", "draft": false, "assets": [
+                {"name": "tool-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/tool.zip", "size": 1}
+            ]}]
+            """;
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(json));
+        var (_, asset) = await provisioner.FindReleaseAndAssetAsync(Tools.Llama, "cpu", "windows", "x86_64");
+        Assert.Equal("tool-bin-win-cpu-x64.zip", asset);
+    }
+
+    [Fact]
     public async Task FindReleaseAndAsset_NoAssetYieldsFirstReleaseAndNull()
     {
         using var dir = new TempDir();
@@ -718,6 +732,32 @@ public class ProvisionerTests
         Assert.True(status.Ok);
         Assert.Equal("b999", status.Version);
         Assert.Equal(0, fetched); // no release lookup needed
+    }
+
+    [Fact]
+    public async Task EnsureAsync_ForceUpdatesAnAlreadyInstalledTool()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b1", "backend": "cuda"}""");
+        var downloads = 0;
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(CudaReleaseJson),
+            downloadFile: (_, dest, _, _) =>
+            {
+                downloads++;
+                using var zip = ZipFile.Open(dest, ZipArchiveMode.Create);
+                zip.CreateEntry("bin/whisper-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            });
+
+        var status = await provisioner.EnsureAsync(Tools.Whisper, "cuda", "windows", "x86_64", force: true);
+
+        Assert.True(status.Ok);
+        Assert.Equal("b520", status.Version);
+        Assert.Equal(1, downloads);
     }
 
     [Fact]
