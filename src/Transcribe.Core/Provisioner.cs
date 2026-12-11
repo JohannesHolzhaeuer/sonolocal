@@ -290,7 +290,10 @@ public sealed class Provisioner
         foreach (var release in releases)
         {
             var names = release.AssetList.Select(a => a.Name).ToList();
-            var asset = Tools.SelectAsset(names, backend, osName, arch);
+            // A release can ship assets for several tools. Prefer this tool's
+            // namespace so a llama update never picks a similarly-shaped whisper zip.
+            var preferred = names.Where(n => n.StartsWith(spec.Name + "-", StringComparison.OrdinalIgnoreCase)).ToList();
+            var asset = Tools.SelectAsset(preferred.Count > 0 ? preferred : names, backend, osName, arch);
             if (asset is not null)
             {
                 return (release, asset);
@@ -347,11 +350,11 @@ public sealed class Provisioner
 
     /// <summary>Makes sure <paramref name="spec"/> is installed; downloads a prebuilt binary or builds the source.</summary>
     public async Task<ToolStatus> EnsureAsync(
-        ToolSpec spec, string backend, string osName, string arch, bool dryRun = false)
+        ToolSpec spec, string backend, string osName, string arch, bool dryRun = false, bool force = false)
     {
         // a build for a different backend counts as missing: it is replaced below
         var status = Check(spec, backend);
-        if (status.Ok)
+        if (status.Ok && !force)
         {
             return status;
         }

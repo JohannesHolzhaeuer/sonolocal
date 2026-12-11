@@ -57,40 +57,44 @@ public sealed class ModelStore
     /// </summary>
     public async Task<string> EnsureAsync(ModelInfo model, CancellationToken cancellationToken = default)
     {
-        var path = ModelPath(model);
-        if (File.Exists(path))
+        foreach (var file in model.Files)
         {
-            return path;
-        }
-
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var part = path + ".part";
-        if (File.Exists(part))
-        {
-            var existing = new FileInfo(part).Length;
-            if (existing > 0)
+            var path = Path.Combine(ModelsDir, model.Family, file);
+            if (File.Exists(path))
             {
-                _milestone($"resuming model download {model.Name} at {Provisioner.HumanSize(existing)}");
+                continue;
             }
-        }
-        else
-        {
-            _milestone($"downloading model {model.Name} ({model.File}) ...");
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var part = path + ".part";
+            if (File.Exists(part))
+            {
+                var existing = new FileInfo(part).Length;
+                if (existing > 0)
+                {
+                    _milestone($"resuming model download {model.Name} at {Provisioner.HumanSize(existing)}");
+                }
+            }
+            else
+            {
+                _milestone($"downloading model {model.Name} ({file}) ...");
+            }
+
+            string sha256;
+            try
+            {
+                sha256 = await _downloadFile(model.DownloadUrlFor(file), part, OnProgress(model), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exc)
+            {
+                throw new ProvisionException($"could not download model {model.Name} ({file}): {exc.Message}");
+            }
+
+            Provisioner.VerifySha256(part, sha256, file == model.File ? model.Sha256 : null, file);
+            File.Move(part, path);
         }
 
-        string sha256;
-        try
-        {
-            sha256 = await _downloadFile(model.DownloadUrl, part, OnProgress(model), cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception exc)
-        {
-            throw new ProvisionException($"could not download model {model.Name} ({model.File}): {exc.Message}");
-        }
-
-        Provisioner.VerifySha256(part, sha256, model.Sha256, model.File);
-        File.Move(part, path);
-        return path;
+        return ModelPath(model);
     }
 
     private Action<long, long?>? OnProgress(ModelInfo model)

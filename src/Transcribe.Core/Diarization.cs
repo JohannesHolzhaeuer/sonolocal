@@ -55,7 +55,7 @@ public static class Diarization
 
     /// <summary>The per-recording RTTM sidecar path, next to the audio.</summary>
     public static string RtFileFor(string recordingsDir, string recordingId) =>
-        Path.Combine(Plaud.RecordingDir(recordingsDir, recordingId), RtFile);
+        Path.Combine(Recordings.RecordingDir(recordingsDir, recordingId), RtFile);
 
     /// <summary>
     /// The Python driver that loads the pipeline and writes the RTTM; written

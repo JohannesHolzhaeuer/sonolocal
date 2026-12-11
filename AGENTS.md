@@ -4,33 +4,23 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## Project overview
 
-`transcribe` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK,
-packaged MSIX)** that transcribes audio **locally with Whisper** and
-summarizes the result **locally with a Llama model**. Nothing leaves the
-machine.
-
-The project is **not associated with Plaud**, and is not endorsed or sponsored
-by Plaud. Keep this independence notice in the README, app UI, package metadata,
-and any future Microsoft Store listing. Plaud device/cloud support is optional
-interoperability, not an official Plaud product.
+`transcribe` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK)**
+that imports local audio files, transcribes them with **Whisper** and summarizes
+them with **Llama/Qwen**. Local inference is the default; explicitly enabled
+OpenAI-compatible APIs can handle either step on another machine.
 
 Distribution & self-provisioning design:
 
-* The primary app download is a **signed, framework-dependent packaged MSIX**
-  (x64, about 12 MiB), built with `dotnet publish -r win-x64
-  -p:SelfContained=false -p:WindowsAppSDKSelfContained=false
-  -p:PublishAppxPackage=true`. The companion `installer/Install-Transcribe.ps1`
-  installs the .NET Desktop Runtime 11 and Windows App Runtime 2 through
-  WinGet before installing the MSIX; it never trusts a certificate itself.
-  Self-contained offline zips remain release fallbacks.
-* The MSIX manifest contains both package and application descriptions and
-  references the complete app-list, tile, Store, badge, and splash assets in
-  `src/Transcribe.App/Assets/`. Store screenshots, promotional artwork, and
-  the optional 300×300 listing icon are Partner Center uploads, not package
-  assets. Keep the Plaud independence notice in both manifest descriptions.
-* On **first start** it shows a **setup wizard** that checks whether all
-  needed tools are available and downloads or builds the missing ones
-  (Whisper with GPU support, a Llama runtime, ...).
+* The only release asset is a **framework-dependent WiX v7 MSI** (x64), built
+  by `installer/msi/build-msi.ps1`. It installs the app per machine and needs
+  the .NET Desktop Runtime 11 and Windows App Runtime 2. MSI signing is a
+  separate deployment task.
+* The appxmanifest still carries build/version and icon information for the
+  WinUI application and CI's packaging validation; no MSIX is attached to the
+  release. `Package.appxmanifest` has package and application descriptions.
+* On **first start** a **setup wizard** checks the tools, provisions missing
+  Whisper/llama runtimes, selects local models or API providers and chooses
+  the local recordings directory.
 * Runtime tools go to **`%APPDATA%\transcribe`**; models default to its
   `models` subdirectory, with an optional custom model directory saved in
   `transcribe.json`. Files needed to **build** anything go to **`%TEMP%\transcribe`** only.
@@ -43,18 +33,12 @@ Distribution & self-provisioning design:
   Models step. These environment-wide choices apply to every recording
   (profiles do not select models) and persist in `transcribe.json`.
 
-**Current step:** the setup wizard (GUI parity to the old Python
-`transcribe doctor`: system detection, backend selection, whisper.cpp /
-llama.cpp provisioning, model recommendations, plus the recordings-directory
-setup and the optional self-provisioning of the plaude CLI and the official
-Plaud cloud CLI) **and the recordings workbench**: recordings arrive from
-three sources — the Plaud Note device (plaude CLI, BLE or USB), audio files
-from the machine (moved into the recordings directory as FLAC, converting
-non-FLAC sources with a self-provisioned ffmpeg first), and the Plaud cloud
-(the official @plaud-ai/cli hands out a 24-hour presigned URL); each lands in
-its own subdirectory, is transcribed with whisper and
-summarized with a Llama model, both written next to the audio. Later steps:
-polishing (progress reporting, interruption handling, model re-download UX).
+**Current feature set:** local audio import via picker, drag/drop or input
+directory becomes FLAC in per-recording subdirectories. Local or explicitly
+configured remote inference then transcribes and summarizes it, with optional
+speaker attribution/naming, spelling correction and all outputs next to the
+audio. Qwen4 split downloads and quant selection, `/models` remote selection,
+cancellation/idempotence and MSI-only release packaging are part of this tree.
 
 ## Repository layout
 
@@ -63,21 +47,20 @@ polishing (progress reporting, interruption handling, model re-download UX).
 ├── Transcribe.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
-├── installer/Install-Transcribe.ps1     # WinGet prerequisite bootstrapper for the signed MSIX
+├── installer/msi/                       # release MSI (WiX v7 .wixproj + build-msi.ps1, see its README)
 ├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
 │   ├── BuildToolchain.cs            # self-provisioned portable gcc/ninja/cmake/Vulkan build toolchain
 │   ├── Diarization.cs               # pyannote GPU selection/driver + RTTM to transcript merge
-│   ├── Tools.cs                     # ToolSpec (whisper/llama/plaud/ffmpeg/plaud-cloud) + prebuilt asset matching
+│   ├── Tools.cs                     # ToolSpec (whisper/llama/ffmpeg/pyannote) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
 │   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
-│   ├── ModelStore.cs                # model download/cache under <modelsDir>/<family>/ + byte progress
-│   ├── Plaud.cs                     # plaude CLI invocations, per-recording layout, JSON parsing, exit codes
-│   ├── PlaudToolchain.cs            # self-provisioning of Rust + plaude (stub patch, cargo)
-│   ├── PlaudCloud.cs                # official @plaud-ai/cli contract: command builders, table/URL parsing, exit codes
-│   ├── PlaudCloudToolchain.cs       # self-provisioning of Node.js + @plaud-ai/cli (pinned, npm --prefix)
+│   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte progress
+│   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
+│   ├── OpenAiApi.cs                 # optional OpenAI-compatible whisper transcription + chat completion clients
+│   ├── Recordings.cs                # local audio input, per-recording layout and library listing
 │   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
@@ -87,11 +70,11 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── Vad.cs                       # whisper VAD settings
 │   ├── WhisperPrompt.cs             # initial prompt from recording type and dictionary
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
-│   ├── RecordingService.cs          # workbench orchestration (device/import/cloud → transcribe → attribute → name → summarize)
+│   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + PlaudState (transcribe.json, schema 15)
+│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 16)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
@@ -104,12 +87,10 @@ polishing (progress reporting, interruption handling, model re-download UX).
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
 │   ├── Settings/                    # non-modal settings pages shown over the current page:
 │   │                                #   environment check + setup, profiles (SettingsPage base)
-│   ├── Workbench/                   # wizard-like workbench: WorkbenchPage base + context +
-│   │                                #   FileList helpers; Source (imported library) /
-│   │                                #   Device/Cloud/Local (checkbox file lists with
-│   │                                #   per-file profiles) /Processing pages
+│   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
+│   │                                #   Source (library), Local (local audio list) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (935 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (920 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
@@ -119,12 +100,12 @@ polishing (progress reporting, interruption handling, model re-download UX).
    `Transcribe.Core` (net11.0, no WinUI/Windows-App-SDK imports; OS/network
    I/O goes through injectable seams). The `Transcribe.App` UI layer is not
    unit-tested (it is excluded from Codecov via `codecov.yml`).
-2. **Local-only.** Transcription and summarization never call cloud APIs. No
-   audio or transcript may leave the machine; the only network access is
-   downloading prebuilt tools from GitHub releases / cloning source repos —
-   plus, for the *optional* Plaud cloud source, fetching the user's own
-   recordings from Plaud's servers (user-initiated; the token and telemetry
-   are kept under the app's control, see `PlaudCloudToolchain`).
+2. **Local by default.** Transcription and summarization run locally unless
+   the user explicitly enables the corresponding OpenAI-compatible API
+   provider. Only then may the selected audio (whisper API) or transcript and
+   prompts (LLM API) leave the machine; the settings and processing UI must
+   disclose this transfer and API keys stay in `transcribe.json`. Other network
+   access is limited to downloading tools/models or cloning source repos.
 3. **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
    `%TEMP%\transcribe`.** Never drop build files into the working directory
    or the repo.
@@ -153,19 +134,8 @@ dotnet build Transcribe.slnx                                   # whole solution 
 # → dist/Transcribe.App.exe (same location for Debug and Release; normal builds
 # are self-contained in both .NET and the Windows App SDK, so no runtime
 # installation is needed; keep the generated DLLs beside the exe)
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
-# → dist/AppPackages/Transcribe.App_<version>.0_x64_Test/Transcribe.App_<version>.0_x64.msix
-#   (framework-dependent; declares Microsoft.WindowsAppRuntime.2 and needs .NET Desktop Runtime 11)
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
-  -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None
-# → dist/publish/ (the folder the release zip is made from; self-contained,
-# ships the .NET and the Windows App SDK runtimes, so it runs on a clean
-# machine; WindowsPackageType=None is overridden per publish, never in the
-# csproj, or the MSIX build breaks)
-dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=true \
-  -p:WindowsAppSDKSelfContained=true -p:WindowsPackageType=None -p:PublishSingleFile=true
-# → dist/publish/ with a SINGLE Transcribe.App.exe and no DLLs (the
-# single-file release artifact)
+pwsh installer/msi/build-msi.ps1
+# → dist/transcribe-<version>-windows-x64.msi (the only release asset)
 ```
 
 ## How to test
@@ -187,7 +157,7 @@ Test-suite conventions (keep them when adding tests):
   injectable `fetchJson`/`downloadFile`/`runner` seams (fake JSON, fake
   archives). A test that hits api.github.com is a bug (rate limits make CI
   flaky).
-* PATH manipulation (fake `git`/`cmake`/`plaude` binaries) must save and
+* PATH manipulation (fake `git`/`cmake` binaries) must save and
   restore the original PATH in `try/finally` (or a `PathScope`).
 * Tests create scratch under `%TEMP%\transcribe-tests`; a real `tar.exe`
   exists on this machine and on `windows-latest` (used for `.tar.gz` cases).
@@ -221,16 +191,11 @@ Test-suite conventions (keep them when adding tests):
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;
   `release-please.yml` detects the new version and `release-artifact.yml`
-  builds a **signed framework-dependent MSIX**, the WinGet prerequisite
-  installer, and the two self-contained offline zips. The MSIX is validated
-  for its signature, `Microsoft.WindowsAppRuntime.2` dependency, and absence
-  of unused AI/ML payloads. The workflow requires the
-  `TRANSCRIBE_CERT_BASE64` and (if needed) `TRANSCRIBE_CERT_PASSWORD`
-  repository secrets, writes the PFX only to the runner temp directory, and
-  removes it in an `always()` cleanup step. It creates a **draft** release,
-  uploads all four assets, and then publishes it (releases are immutable, so
-  assets cannot be added later). The unsigned test MSIX is still built and
-  uploaded as a workflow artifact by `ci.yml`.
+  builds and validates the **WiX v7 framework-dependent MSI** with explicit
+  EULA acceptance. The workflow creates a **draft**, uploads only
+  `transcribe-<version>-windows-x64.msi` and then publishes it (published
+  releases are immutable). The separate CI packaging test artifact is not a
+  release asset and needs no signing secrets in this workflow.
 
 ## When adding a feature
 
@@ -247,6 +212,11 @@ Test-suite conventions (keep them when adding tests):
 * .NET 11 SDK; Windows App SDK 2.7.0 + `Microsoft.Windows.SDK.BuildTools
   10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only). NAudio 2.2.1
   provides per-sample audio playback in the speaker-naming dialog.
+* The release MSI installer (`installer/msi/`) uses WiX **v7** for both the SDK
+  and UI extension. `build-msi.ps1` passes `-p:AcceptEula=wix7` explicitly.
+  Review the OSMF sponsorship terms for revenue-generating organizations (see
+  `installer/msi/README.md`). The release workflow uploads only this MSI; no
+  ZIP or MSIX assets are attached.
 * The slnx maps the App project to `x64` (built-in C# projects otherwise map
   to AnyCPU, which the MSIX tooling rejects); Core and the tests build as
   Any CPU. Build the solution without `-p:Platform`.
@@ -266,13 +236,12 @@ Test-suite conventions (keep them when adding tests):
   `SelfContained`, and `WindowsAppSDKSelfContained`, so
   `dist/Transcribe.App.exe` (plain `dotnet build`) bundles both the .NET and
   Windows App runtimes and starts without installing either runtime. Keep the
-  generated DLLs beside the exe. For a portable single-folder copy, use the
-  self-contained offline publish command above with `-o <tmp>` and start the
-  exe. Verifying the UI without a screenshot: query the window's UI Automation
+  generated DLLs beside the exe and copy the full `dist/` folder for an
+  unpackaged development run. Verifying the UI without a screenshot: query the UI Automation
   tree (PrintWindow renders WinUI 3 client areas black).
 * MSIX packaging: `dotnet build` does NOT produce the MSIX; you need
   `dotnet publish -p:PublishAppxPackage=true` (output in `dist/AppPackages/`).
-  Release/CI MSIX publishes pass `-r win-x64 -p:SelfContained=false
+  CI MSIX publishes pass `-r win-x64 -p:SelfContained=false
   -p:WindowsAppSDKSelfContained=false`, so the package declares the Windows
   App Runtime dependency instead of bundling it. The app references only the
   WinUI, Runtime, and DWrite Windows App SDK components; the all-in-one

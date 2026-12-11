@@ -1,11 +1,9 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Transcribe.Core;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
-using Windows.UI;
 
 namespace Transcribe.App.Workbench;
 
@@ -35,10 +33,6 @@ public sealed partial class SourcePage : WorkbenchPage
     public override async Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
-        // the remembered input source is pre-selected for the next import;
-        // this library is nevertheless the first view on each start.
-        RememberCheckBox.IsChecked = context.RememberSource;
-        ShowSelected();
         await RefreshLibraryAsync();
     }
 
@@ -55,21 +49,21 @@ public sealed partial class SourcePage : WorkbenchPage
         LibraryStatusText.Text = "";
         var rows = await Task.Run(() =>
         {
-            return Plaud.ListLocal(context.RecordingsDir)
+            return Recordings.ListLocal(context.RecordingsDir)
                 .OrderByDescending(r => r.StartedAt)
                 .Select(recording =>
                 {
                     var id = recording.Id;
-                    var saved = PlaudState.LoadFileSettings(id, context.BaseDir);
+                    var saved = AppState.LoadFileSettings(id, context.BaseDir);
                     var profile = saved?.Profile is { } name
                         ? context.Profiles.FirstOrDefault(p => p.Name == name)
                         : null;
-                    var enhanced = Plaud.EnhancedAudioPath(context.RecordingsDir, id);
-                    var tsv = Path.ChangeExtension(Plaud.TranscriptPath(context.RecordingsDir, id), null) + ".tsv";
-                    var raw = Plaud.RawTranscriptPath(context.RecordingsDir, id);
+                    var enhanced = Recordings.EnhancedAudioPath(context.RecordingsDir, id);
+                    var tsv = Path.ChangeExtension(Recordings.TranscriptPath(context.RecordingsDir, id), null) + ".tsv";
+                    var raw = Recordings.RawTranscriptPath(context.RecordingsDir, id);
                     var corrected = File.Exists(raw)
-                        && File.GetLastWriteTimeUtc(Plaud.TranscriptPath(context.RecordingsDir, id)) <= File.GetLastWriteTimeUtc(raw);
-                    var summary = Plaud.SummaryPath(context.RecordingsDir, id);
+                        && File.GetLastWriteTimeUtc(Recordings.TranscriptPath(context.RecordingsDir, id)) <= File.GetLastWriteTimeUtc(raw);
+                    var summary = Recordings.SummaryPath(context.RecordingsDir, id);
                     return new LibraryRow(
                         id,
                         $"{id} — {recording.StartedAt:g}",
@@ -82,7 +76,7 @@ public sealed partial class SourcePage : WorkbenchPage
                             NonEmpty(Diarization.RtFileFor(context.RecordingsDir, id)),
                             profile?.SpellingCorrection ?? false,
                             corrected),
-                        Plaud.RecordingDir(context.RecordingsDir, id),
+                        Recordings.RecordingDir(context.RecordingsDir, id),
                         summary,
                         NonEmpty(summary));
                 })
@@ -175,49 +169,8 @@ public sealed partial class SourcePage : WorkbenchPage
         }
     }
 
-    public override void CommitSelection(WorkbenchContext context)
-    {
-        // remember only the input choice for the next import; the library
-        // remains the initial page instead of being skipped
-        PlaudState.SaveSource(context.RememberSource ? context.Source : null, context.BaseDir);
-    }
-
     private void OnPick(object sender, RoutedEventArgs e)
     {
-        var source = (sender as Button) == CloudButton ? "cloud"
-            : (sender as Button) == LocalButton ? "local" : "device";
-        if (_context is { } context)
-        {
-            context.Source = source;
-        }
-
-        ShowSelected();
-        ImportRequested?.Invoke(this, source);
-    }
-
-    private void OnRememberToggled(object sender, RoutedEventArgs e)
-    {
-        if (_context is { } context)
-        {
-            context.RememberSource = RememberCheckBox.IsChecked == true;
-        }
-    }
-
-    private void ShowSelected()
-    {
-        // The WinUI resource indexer throws (unlike WPF) when a key is missing,
-        // and system themes can define different resources, so resolve the
-        // highlight brush defensively instead of hard-coding a lookup.
-        var selected = Application.Current.Resources
-            .TryGetValue("SubtleFillColorSecondaryBrush", out var value) && value is Brush brush
-            ? brush
-            : new SolidColorBrush(new Color { R = 0x80, G = 0x80, B = 0x80 });
-        var unselected = new SolidColorBrush(new Color()); // fully transparent
-        Highlight(DeviceButton, _context?.Source == "device");
-        Highlight(CloudButton, _context?.Source == "cloud");
-        Highlight(LocalButton, _context?.Source == "local");
-
-        void Highlight(Button button, bool isSelected) =>
-            button.Background = isSelected ? selected : unselected;
+        ImportRequested?.Invoke(this, "local");
     }
 }

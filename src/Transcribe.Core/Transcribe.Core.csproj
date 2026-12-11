@@ -2,6 +2,6 @@
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <RootNamespace>Transcribe.Core</RootNamespace>
-    <Description>Platform-neutral setup logic for transcribe: system detection, backend selection, tool provisioning, model recommendations, Plaud Note access.</Description>
+    <Description>Platform-neutral setup logic for transcribe: system detection, backend selection, tool provisioning, model recommendations and local audio processing.</Description>
   </PropertyGroup>
 </Project>

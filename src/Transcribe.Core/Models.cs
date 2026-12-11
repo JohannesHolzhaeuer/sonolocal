@@ -11,7 +11,7 @@ namespace Transcribe.Core;
 /// <param name="Repo">Hugging Face repo that hosts the file.</param>
 /// <param name="File">Filename inside the repo.</param>
 /// <param name="ParamsB">Parameters in billions.</param>
-/// <param name="RamGb">Working set in GiB (int8/Q4_K_M + context).</param>
+/// <param name="RamGb">Estimated working set in GiB (weights + context/runtime reserve; Qwen4 excludes its SSD-resident n-gram table).</param>
 /// <param name="CpuFactor">whisper: time per 10-min audio; llama: tok/s on CPU.</param>
 /// <param name="GpuFactor">Ditto on a mid-range GPU.</param>
 /// <param name="Note">Short catalog note.</param>
@@ -28,8 +28,20 @@ public sealed record ModelInfo(
     string Note = "",
     string? Sha256 = null)
 {
-    /// <summary>Direct download URL of the model file (Hugging Face resolve endpoint).</summary>
-    public Uri DownloadUrl => new($"https://huggingface.co/{Repo}/resolve/main/{File}");
+    /// <summary>Additional repository files required by a split GGUF model.</summary>
+    public IReadOnlyList<string> AdditionalFiles { get; init; } = [];
+
+    /// <summary>The llama.cpp feature profile, or <see langword="null"/> for the ordinary invocation.</summary>
+    public string? RuntimeProfile { get; init; }
+
+    /// <summary>Every repository file the model needs, main GGUF shard first.</summary>
+    public IReadOnlyList<string> Files => [File, .. AdditionalFiles];
+
+    /// <summary>Direct download URL of one model file (Hugging Face resolve endpoint).</summary>
+    public Uri DownloadUrlFor(string file) => new($"https://huggingface.co/{Repo}/resolve/main/{file}");
+
+    /// <summary>Direct download URL of the main model file (Hugging Face resolve endpoint).</summary>
+    public Uri DownloadUrl => DownloadUrlFor(File);
 
     /// <summary>
     /// Human-readable time estimate for the given backend (SYCL - the Intel
@@ -81,7 +93,7 @@ public static class Models
 
     // Llama 3.1 8B/70B and Gemma 2 are gated on Hugging Face (license acceptance +
     // token), so the catalog sticks to ungated sources: the small Llama 3.2 models
-    // (community license, ungated) and Qwen3 (Apache-2.0, official GGUFs).
+    // (community license, ungated) and Qwen3/Qwen4 (Apache-2.0, official/dynamic GGUFs).
     public static readonly IReadOnlyList<ModelInfo> LlamaModels =
     [
         new("llama", "Llama 3.2 1B", "bartowski/Llama-3.2-1B-Instruct-GGUF", "Llama-3.2-1B-Instruct-Q4_K_M.gguf", 1.0f, 1.5f, 40.0f, 120.0f, "fits in almost anything", "6f85a640a97cf2bf5b8e764087b1e83da0fdb51d7c9fab7d0fece9385611df83"),
@@ -89,7 +101,27 @@ public static class Models
         new("llama", "Qwen3 8B", "Qwen/Qwen3-8B-GGUF", "Qwen3-8B-Q4_K_M.gguf", 8.0f, 7.0f, 8.0f, 60.0f, "good for < 32 GiB RAM", "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"),
         new("llama", "Qwen3 14B", "Qwen/Qwen3-14B-GGUF", "Qwen3-14B-Q4_K_M.gguf", 14.0f, 11.0f, 4.5f, 40.0f, "strong, needs ~11 GiB", "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0"),
         new("llama", "Qwen3 32B", "Qwen/Qwen3-32B-GGUF", "Qwen3-32B-Q4_K_M.gguf", 32.0f, 23.0f, 1.5f, 20.0f, "strongest, needs ~23 GiB", "efd971561896866f0e910cce52761ca77b1b138090c7f15fe284676d57d1f689"),
+        Qwen4("IQ2_XXS", 13.1f, 12.0f, 18.0f, "smallest 2-bit footprint; quality loss is noticeable"),
+        Qwen4("IQ2_XS", 14.1f, 11.5f, 20.0f, "compact; suitable for memory-constrained hybrid/GPU runs"),
+        Qwen4("IQ3_XXS", 18.0f, 10.0f, 18.0f, "3-bit balance of quality and memory"),
+        Qwen4("IQ4_XS", 21.1f, 8.0f, 13.0f, "recommended 4-bit balance; keep the n-gram table on SSD"),
+        Qwen4("Q4_K_XL", 25.0f, 7.0f, 13.0f, "highest-quality 4-bit quant; needs ample free RAM"),
     ];
+
+    /// <summary>One of Unsloth's dynamic Qwen4 splits: working set + 2 GiB context/runtime reserve.</summary>
+    private static ModelInfo Qwen4(string quant, float ramGb, float cpuFactor, float gpuFactor, string note)
+    {
+        var folder = "UD-" + quant;
+        var stem = $"Qwen4-35B-A3B-UD-{quant}";
+        return new ModelInfo(
+            "llama", $"Qwen4 35B-A3B {quant}", "unsloth/Qwen4-35B-A3B-GGUF",
+            $"{folder}/{stem}-00001-of-00002.gguf", 56.0f, ramGb, cpuFactor, gpuFactor,
+            note + "; llama.cpp b12969+ required")
+        {
+            AdditionalFiles = [$"{folder}/{stem}-00002-of-00002.gguf"],
+            RuntimeProfile = "qwen4",
+        };
+    }
 
     /// <summary>
     /// The Silero voice activity detection model whisper.cpp runs with
@@ -159,7 +191,7 @@ public static class Models
     /// Qwen3 32B is impractical on CPU (~1.5 tok/s), so it is only recommended
     /// with a CUDA GPU that has at least 24 GiB of VRAM. For a recording in a
     /// concrete non-English language the English-centric Llama 3.2 models are
-    /// skipped and the multilingual Qwen3 models are recommended instead (all
+    /// skipped and the multilingual Qwen3/Qwen4 models are recommended instead (all
     /// whisper models in the catalog are multilingual, so the whisper choice
     /// does not depend on the language). The user can always pick any other
     /// model (wizard Models step or workbench).
@@ -168,7 +200,6 @@ public static class Models
     {
         const double headroomGb = 8; // OS + app + audio buffers
         var ram = system.RamGb;
-        var vram = system.Gpus.Select(g => g.VramBytes ?? 0).DefaultIfEmpty(0).Max() / 1024d / 1024 / 1024;
 
         var (whisper, whisperFits) = LargestFitting(WhisperModels, ram, headroomGb);
         var (llama, llamaFits) = PickLlama(system, backend, language);
@@ -177,11 +208,9 @@ public static class Models
         var whisperReason = whisperFits
             ? $"~{whisper.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
             : "RAM too tight: smallest whisper model";
-        var llamaReason = llama.Name == "Qwen3 32B"
-            ? $"~{llama.RamGb:0.0} GiB, offloaded to {vram:0} GiB VRAM"
-            : llamaFits
-                ? $"~{llama.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
-                : "RAM too tight: smallest llama model";
+        var llamaReason = llamaFits
+            ? $"~{llama.RamGb:0.0} GiB fits in {ram:0} GiB RAM"
+            : "RAM too tight: smallest llama model";
         if (nonEnglish)
         {
             llamaReason = $"non-English recording: English-centric models skipped; {llamaReason}";
@@ -195,7 +224,7 @@ public static class Models
     /// <summary>
     /// The llama model to summarize a recording in <paramref name="language"/>:
     /// for a concrete non-English language the English-centric Llama 3.2 models
-    /// are skipped and the multilingual Qwen3 model that fits is recommended.
+    /// are skipped and the multilingual Qwen3/Qwen4 model that fits is recommended.
     /// <see langword="null"/> for <c>auto</c>/<c>en</c> (no preference - the
     /// caller's own choice or the plain recommendation then applies).
     /// </summary>
@@ -211,11 +240,11 @@ public static class Models
 
         // Qwen3 32B only makes sense on a CUDA GPU with enough VRAM (too slow
         // on CPU, and it does not fit into smaller VRAM either); for a
-        // non-English recording only the multilingual Qwen3 models are
+        // non-English recording only multilingual Qwen models are
         // recommended (Llama 3.2 is English-centric).
         var llamaModels = LlamaModels
             .Where(m => m.Name != "Qwen3 32B" || (hasCuda && system.Gpus.Any(g => (g.VramBytes ?? 0) / 1024d / 1024 / 1024 >= 24)))
-            .Where(m => nonEnglish is false || m.Name.StartsWith("Qwen3", StringComparison.Ordinal))
+            .Where(m => nonEnglish is false || m.Name.StartsWith("Qwen", StringComparison.Ordinal))
             .ToList();
         return LargestFitting(llamaModels, ram, headroomGb);
     }

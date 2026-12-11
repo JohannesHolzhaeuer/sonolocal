@@ -4,7 +4,7 @@ namespace Transcribe.Core.Tests;
 
 public class TranscriptionProgressTests
 {
-    private static Plaud.LocalRecording Recording(bool audio = true, bool transcript = false, bool summary = false) =>
+    private static Recordings.LocalRecording Recording(bool audio = true, bool transcript = false, bool summary = false) =>
         new("1730000000", new DateTime(2024, 1, 2), audio, transcript, summary);
 
     [Fact]

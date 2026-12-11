@@ -9,7 +9,7 @@ public static class TranscriptionProgress
     /// output files/idempotency rules as the processing service.
     /// </summary>
     public static string DescribeNext(
-        Plaud.LocalRecording recording,
+        Recordings.LocalRecording recording,
         bool audioEnhance,
         bool hasEnhancedAudio,
         bool attributeSpeakers,

@@ -7,8 +7,8 @@ using Windows.Storage.Pickers;
 namespace Transcribe.App.Wizard;
 
 /// <summary>
-/// Shows the model recommendation (preselected) and lets the user pick any model;
-/// the choice is persisted with the setup and is the workbench default afterwards.
+/// Selects local models/quantizations or an OpenAI-compatible API separately
+/// for whisper and the LLM. Local recommendations are RAM-based; settings persist.
 /// </summary>
 public sealed partial class ModelsPage : WizardPage
 {
@@ -17,10 +17,18 @@ public sealed partial class ModelsPage : WizardPage
         public override string ToString() => Name;
     }
 
+    private static readonly ComboItem[] Providers =
+    [
+        new("Local model (nothing leaves this machine)", "local"),
+        new("OpenAI-compatible API (data is sent to the endpoint)", "api"),
+    ];
+
     private readonly Window _window;
+    private readonly OpenAiApi _openAi = new();
     private SetupContext? _context;
     private Recommendation? _recommendation;
     private bool _loading;
+    private bool _loadingRemoteModels;
 
     public ModelsPage(Window window)
     {
@@ -28,7 +36,7 @@ public sealed partial class ModelsPage : WizardPage
         _window = window;
     }
 
-    public override string Title => "Models";
+    public override string Title => "Models & inference";
 
     public override Task LoadAsync(SetupContext context)
     {
@@ -38,31 +46,43 @@ public sealed partial class ModelsPage : WizardPage
         }
 
         _context = context;
-        var settings = PlaudState.Load(context.BaseDir);
+        var settings = AppState.Load(context.BaseDir);
         context.Language = settings?.Language ?? "auto";
         context.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(context.BaseDir);
+        context.WhisperApi = settings?.WhisperApi ?? ApiEndpointSettings.WhisperDefault;
+        context.LlamaApi = settings?.LlamaApi ?? ApiEndpointSettings.LlamaDefault;
         ModelDirBox.Text = context.ModelsDir;
+        _recommendation = Models.Recommend(context.System, context.Backend, context.Language);
 
-        // the language box goes first: its selection drives the recommendation
         _loading = true;
         LanguageBox.ItemsSource = Models.Languages.Select(l => new ComboItem(l.Name, l.Code)).ToList();
-        Select(LanguageBox, context.Language);
-        _loading = false;
-
-        _recommendation = Models.Recommend(context.System, context.Backend, context.Language);
+        WhisperProviderBox.ItemsSource = Providers;
+        LlamaProviderBox.ItemsSource = Providers;
         WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
         LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
-
+        Select(LanguageBox, context.Language);
         Select(WhisperBox, settings?.WhisperModel ?? _recommendation.Whisper.File);
         Select(LlamaBox, settings?.LlamaModel ?? _recommendation.Llama.File);
+        Select(WhisperProviderBox, context.WhisperApi.Enabled ? "api" : "local");
+        Select(LlamaProviderBox, context.LlamaApi.Enabled ? "api" : "local");
+        WhisperApiBaseBox.Text = context.WhisperApi.BaseUrl;
+        WhisperApiModelBox.Text = context.WhisperApi.Model;
+        WhisperApiKeyBox.Password = context.WhisperApi.ApiKey ?? "";
+        LlamaApiBaseBox.Text = context.LlamaApi.BaseUrl;
+        LlamaApiModelBox.Text = context.LlamaApi.Model;
+        LlamaApiKeyBox.Password = context.LlamaApi.ApiKey ?? "";
+        _loading = false;
+
         ApplyToContext();
-        UpdateReasonText();
         CatalogText.Text = string.Join('\n', Models.Catalog());
         return Task.CompletedTask;
     }
 
     public override bool CanGoForward(SetupContext context) =>
-        context.System is not null && !string.IsNullOrWhiteSpace(context.ModelsDir);
+        context.System is not null
+        && !string.IsNullOrWhiteSpace(context.ModelsDir)
+        && context.WhisperApi.ConfigurationError is null
+        && context.LlamaApi.ConfigurationError is null;
 
     private void OnModelDirChanged(object sender, TextChangedEventArgs e)
     {
@@ -91,17 +111,79 @@ public sealed partial class ModelsPage : WizardPage
         }
     }
 
-    private void OnModelChanged(object sender, SelectionChangedEventArgs e)
+    private async void OnLoadWhisperModels(object sender, RoutedEventArgs e) => await LoadModelsAsync(whisper: true);
+
+    private async void OnLoadLlamaModels(object sender, RoutedEventArgs e) => await LoadModelsAsync(whisper: false);
+
+    private async Task LoadModelsAsync(bool whisper)
     {
-        // assigning ItemsSource fires the event with an (incomplete) selection: ignore it
-        if (_loading || _context is null
-            || WhisperBox.SelectedItem is not ComboItem || LlamaBox.SelectedItem is not ComboItem)
+        if (_loadingRemoteModels || _context is null)
         {
             return;
         }
 
         ApplyToContext();
-        UpdateReasonText();
+        var settings = whisper ? _context.WhisperApi : _context.LlamaApi;
+        _loadingRemoteModels = true;
+        LoadWhisperModelsButton.IsEnabled = false;
+        LoadLlamaModelsButton.IsEnabled = false;
+        ApiStatusText.Text = $"loading model IDs from {settings.UriEndpoint(OpenAiApi.ModelsRoute)} ...";
+        try
+        {
+            var models = await _openAi.ListModelsAsync(settings);
+            var items = models.Select(id => new ComboItem(id, id)).ToList();
+            if (whisper)
+            {
+                WhisperApiModelChoices.ItemsSource = items;
+            }
+            else
+            {
+                LlamaApiModelChoices.ItemsSource = items;
+            }
+
+            ApiStatusText.Text = $"{models.Count} model ID(s) loaded; choose one or enter a name manually.";
+        }
+        catch (Exception exc)
+        {
+            ApiStatusText.Text = $"could not load model IDs: {exc.Message} You can still enter the model name manually.";
+        }
+        finally
+        {
+            _loadingRemoteModels = false;
+            LoadWhisperModelsButton.IsEnabled = true;
+            LoadLlamaModelsButton.IsEnabled = true;
+        }
+    }
+
+    private void OnWhisperApiModelChoice(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && WhisperApiModelChoices.SelectedItem is ComboItem item)
+        {
+            WhisperApiModelBox.Text = item.Value;
+        }
+    }
+
+    private void OnLlamaApiModelChoice(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && LlamaApiModelChoices.SelectedItem is ComboItem item)
+        {
+            LlamaApiModelBox.Text = item.Value;
+        }
+    }
+
+    private void OnModelChanged(object sender, SelectionChangedEventArgs e) => ApplyAndValidate();
+
+    private void OnModelChanged(object sender, TextChangedEventArgs e) => ApplyAndValidate();
+
+    private void OnModelChanged(object sender, RoutedEventArgs e) => ApplyAndValidate();
+
+    private void ApplyAndValidate()
+    {
+        if (!_loading && _context is not null)
+        {
+            ApplyToContext();
+            RaiseStateChanged();
+        }
     }
 
     private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
@@ -112,43 +194,77 @@ public sealed partial class ModelsPage : WizardPage
             return;
         }
 
-        // changing the language can change the llama recommendation
-        // (non-English recordings skip the English-centric models); reapply
-        // it - the user can override afterwards
         context.Language = language.Value;
         _recommendation = Models.Recommend(context.System, context.Backend, language.Value);
         Select(LlamaBox, _recommendation.Llama.File);
         ApplyToContext();
-        UpdateReasonText();
+        RaiseStateChanged();
     }
 
     private void ApplyToContext()
     {
-        _context!.WhisperModel = (WhisperBox.SelectedItem as ComboItem)?.Value;
-        _context!.LlamaModel = (LlamaBox.SelectedItem as ComboItem)?.Value;
-    }
-
-    private void UpdateReasonText()
-    {
-        if (WhisperBox.SelectedItem is not ComboItem whisperItem
-            || LlamaBox.SelectedItem is not ComboItem llamaItem
-            || _recommendation is null)
+        if (_context is not { } context)
         {
             return;
         }
 
-        if (whisperItem.Value == _recommendation.Whisper.File && llamaItem.Value == _recommendation.Llama.File)
+        context.WhisperModel = (WhisperBox.SelectedItem as ComboItem)?.Value;
+        context.LlamaModel = (LlamaBox.SelectedItem as ComboItem)?.Value;
+        context.WhisperApi = context.WhisperApi with
+        {
+            Enabled = (WhisperProviderBox.SelectedItem as ComboItem)?.Value == "api",
+            BaseUrl = WhisperApiBaseBox.Text.Trim(),
+            Model = WhisperApiModelBox.Text.Trim(),
+            ApiKey = NullIfBlank(WhisperApiKeyBox.Password),
+        };
+        context.LlamaApi = context.LlamaApi with
+        {
+            Enabled = (LlamaProviderBox.SelectedItem as ComboItem)?.Value == "api",
+            BaseUrl = LlamaApiBaseBox.Text.Trim(),
+            Model = LlamaApiModelBox.Text.Trim(),
+            ApiKey = NullIfBlank(LlamaApiKeyBox.Password),
+        };
+        WhisperLocalPanel.Visibility = context.WhisperApi.Enabled ? Visibility.Collapsed : Visibility.Visible;
+        WhisperApiPanel.Visibility = context.WhisperApi.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        LlamaLocalPanel.Visibility = context.LlamaApi.Enabled ? Visibility.Collapsed : Visibility.Visible;
+        LlamaApiPanel.Visibility = context.LlamaApi.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        UpdateReasonText();
+    }
+
+    private void UpdateReasonText()
+    {
+        if (_recommendation is null || _context is null)
+        {
+            return;
+        }
+
+        if (!_context.WhisperApi.Enabled && !_context.LlamaApi.Enabled
+            && _context.WhisperModel == _recommendation.Whisper.File
+            && _context.LlamaModel == _recommendation.Llama.File)
         {
             ReasonText.Text = $"Why: {_recommendation.Reason}";
             return;
         }
 
-        var whisper = Models.Resolve("whisper", whisperItem.Value);
-        var llama = Models.Resolve("llama", llamaItem.Value);
-        ReasonText.Text =
-            $"{whisper.Name}: ~{whisper.RamGb:0.0} GiB, {whisper.Estimate(_context!.WhisperBackend)}   |   "
-            + $"{llama.Name}: ~{llama.RamGb:0.0} GiB, {llama.Estimate(_context!.LlamaBackend)}";
+        ReasonText.Text = Describe("whisper", _context.WhisperModel, _context.WhisperApi, _context.WhisperBackend)
+            + Environment.NewLine
+            + Describe("LLM", _context.LlamaModel, _context.LlamaApi, _context.LlamaBackend);
     }
+
+    private static string Describe(string label, string? file, ApiEndpointSettings api, string backend)
+    {
+        if (api.Enabled)
+        {
+            return api.ConfigurationError is { } error
+                ? $"{label}: {error}"
+                : $"{label}: API {api.Model} @ {api.BaseUrl}";
+        }
+
+        var model = Models.Resolve(label == "whisper" ? "whisper" : "llama", file ?? "");
+        return $"{label}: {model.Name} — ~{model.RamGb:0.0} GiB working set, {model.Estimate(backend)}";
+    }
+
+    private static string? NullIfBlank(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static void Select(ComboBox box, string value)
     {

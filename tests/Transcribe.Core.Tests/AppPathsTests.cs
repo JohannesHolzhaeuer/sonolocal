@@ -26,56 +26,29 @@ public class AppPathsTests
     }
 }
 
-public class PlaudStateTests
+public class AppStateTests
 {
     [Fact]
     public void Save_Load_RoundTrips()
     {
         using var dir = new TempDir();
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
-        Assert.Equal(@"D:\recordings", PlaudState.LoadRecordingsDir(dir.Path));
-        Assert.Equal("transcribe.json", PlaudState.FileName);
-        Assert.True(File.Exists(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.False(File.Exists(Path.Combine(dir.Path, "plaud.json")));
-    }
-
-    [Fact]
-    public void Load_ReadsLegacyPlaudFileWhenTranscribeFileIsMissing()
-    {
-        using var dir = new TempDir();
-        File.WriteAllText(
-            Path.Combine(dir.Path, "plaud.json"),
-            """{"schema": 15, "recordings_dir": "D:\\legacy", "language": "de"}""");
-
-        var settings = PlaudState.Load(dir.Path)!;
-
-        Assert.Equal(@"D:\legacy", settings.RecordingsDir);
-        Assert.Equal("de", settings.Language);
-    }
-
-    [Fact]
-    public void Load_PrefersTranscribeFileOverLegacyPlaudFile()
-    {
-        using var dir = new TempDir();
-        File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
-            """{"schema": 15, "recordings_dir": "D:\\new"}""");
-        File.WriteAllText(
-            Path.Combine(dir.Path, "plaud.json"),
-            """{"schema": 15, "recordings_dir": "D:\\legacy"}""");
-
-        Assert.Equal(@"D:\new", PlaudState.Load(dir.Path)!.RecordingsDir);
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        Assert.Equal(@"D:\recordings", AppState.LoadRecordingsDir(dir.Path));
+        Assert.Equal("transcribe.json", AppState.FileName);
+        Assert.True(File.Exists(Path.Combine(dir.Path, AppState.FileName)));
     }
 
     [Fact]
     public void Save_Load_FullSettingsRoundTrip()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(
-            @"D:\recordings", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "cloud",
+        AppState.Save(new AppSettings(
+            @"D:\recordings", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
+            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "local",
             ModelsDir: @"E:\models")
         {
+            WhisperApi = new ApiEndpointSettings(true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"),
+            LlamaApi = new ApiEndpointSettings(true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"),
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
                 ["rec1"] = new FileSettings(Profile: "German doctors"),
@@ -88,10 +61,10 @@ public class PlaudStateTests
                     SummaryPrompt: "Summarize the medical findings and treatment plan."),
             ],
         }, dir.Path);
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
-        Assert.Equal(@"E:\PLAUD_NOTE", settings.Mount);
+        Assert.Equal(@"E:\NOTES_DEVICE", settings.Mount);
         Assert.Equal("ggml-small.bin", settings.WhisperModel);
         Assert.Equal("Qwen3-8B-Q4_K_M.gguf", settings.LlamaModel);
         Assert.Equal("doctor", settings.WhisperRecordingType);
@@ -113,8 +86,12 @@ public class PlaudStateTests
         Assert.True(profile.AudioEnhance);
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
-        Assert.Equal("cloud", settings.Source);
-        Assert.Equal(15, PlaudState.SchemaVersion);
+        Assert.Equal("local", settings.Source);
+        Assert.Equal(16, AppState.SchemaVersion);
+        Assert.Equal(new ApiEndpointSettings(
+            true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"), settings.WhisperApi);
+        Assert.Equal(new ApiEndpointSettings(
+            true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"), settings.LlamaApi);
     }
 
     [Fact]
@@ -122,10 +99,10 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 14, "recordings_dir": "D:\\recordings", "profiles": [{"name": "Legacy"}]}""");
 
-        var profile = Assert.Single(PlaudState.Load(dir.Path)!.Profiles);
+        var profile = Assert.Single(AppState.Load(dir.Path)!.Profiles);
 
         Assert.Equal(Summarizer.DefaultPrompt, profile.SummaryPrompt);
     }
@@ -135,10 +112,10 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 10, "recordings_dir": "D:\\recordings"}""");
 
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
 
         Assert.Null(settings.ModelsDir);
     }
@@ -148,7 +125,7 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """
             {"schema": 11, "recordings_dir": "D:\\recordings", "profiles": [
               {"name": "Legacy", "language": "de", "whisper_model": "ggml-small.bin",
@@ -157,15 +134,15 @@ public class PlaudStateTests
             ]}
             """);
 
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         var profile = Assert.Single(settings.Profiles);
         Assert.Equal("de", profile.Language);
         Assert.True(profile.SpellingCorrection);
 
-        PlaudState.Save(settings, dir.Path);
+        AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.Equal(15, document.RootElement.GetProperty("schema").GetInt32());
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        Assert.Equal(16, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
@@ -177,7 +154,7 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """
             {"schema": 12, "recordings_dir": "D:\\recordings", "profiles": [
               {"name": "Defaulted"},
@@ -186,7 +163,7 @@ public class PlaudStateTests
             ]}
             """);
 
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.True(settings.AudioEnhance);
         Assert.True(settings.Profiles.Single(p => p.Name == "Defaulted").AudioEnhance);
         Assert.False(settings.Profiles.Single(p => p.Name == "Off").AudioEnhance);
@@ -198,9 +175,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 4, "recordings_dir": "D:\\recordings", "speaker_attribution": true}""");
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("auto", settings.Language);
     }
@@ -212,9 +189,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             $"{{\"schema\": 5, \"recordings_dir\": \"D:\\recordings\", \"language\": {languageJson}}}");
-        Assert.Equal("auto", PlaudState.Load(dir.Path)!.Language);
+        Assert.Equal("auto", AppState.Load(dir.Path)!.Language);
     }
 
     [Fact]
@@ -222,7 +199,7 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         var names = new Dictionary<string, string> { ["SPEAKER_00"] = "Dr. Weber" };
-        var settings = new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        var settings = new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles = [new Profile("German doctors")], // the reference must resolve to a known profile
             Files = new Dictionary<string, FileSettings>
@@ -231,8 +208,8 @@ public class PlaudStateTests
                 ["rec2"] = new FileSettings(),
             },
         };
-        PlaudState.Save(settings, dir.Path);
-        var loaded = PlaudState.Load(dir.Path)!;
+        AppState.Save(settings, dir.Path);
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Equal(2, loaded.Files.Count);
         // record equality does not compare the speaker dictionaries by value,
         // so check the fields individually
@@ -249,14 +226,14 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         // the referenced profiles must exist for the per-file reference to survive
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles = [new Profile("A"), new Profile("B"), new Profile("C")],
         }, dir.Path);
-        PlaudState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
-        PlaudState.SaveFileSettings("rec2", new FileSettings(Profile: "B"), dir.Path);
-        PlaudState.SaveFileSettings("rec1", new FileSettings(Profile: "C"), dir.Path);
-        var loaded = PlaudState.Load(dir.Path)!;
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
+        AppState.SaveFileSettings("rec2", new FileSettings(Profile: "B"), dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "C"), dir.Path);
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", loaded.RecordingsDir); // the other settings survive
         Assert.Equal(2, loaded.Files.Count);
         Assert.Equal("C", loaded.Files["rec1"].Profile);
@@ -267,14 +244,14 @@ public class PlaudStateTests
     public void SaveFileSettings_KeepsTheSpeakerNames()
     {
         using var dir = new TempDir();
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
         var names = new Dictionary<string, string>
         {
             ["SPEAKER_00"] = "Dr. Weber",
             ["SPEAKER_01"] = "Anna",
         };
-        PlaudState.SaveFileSettings("rec1", new FileSettings() with { Speakers = names }, dir.Path);
-        var loaded = PlaudState.LoadFileSettings("rec1", dir.Path)!;
+        AppState.SaveFileSettings("rec1", new FileSettings() with { Speakers = names }, dir.Path);
+        var loaded = AppState.LoadFileSettings("rec1", dir.Path)!;
         Assert.Equal(2, loaded.Speakers!.Count);
         Assert.Equal("Dr. Weber", loaded.Speakers["SPEAKER_00"]);
         Assert.Equal("Anna", loaded.Speakers["SPEAKER_01"]);
@@ -284,26 +261,26 @@ public class PlaudStateTests
     public void Save_OmitsEmptySpeakerNamesFromTheFile()
     {
         using var dir = new TempDir();
-        PlaudState.SaveFileSettings("rec1", new FileSettings() with { Speakers = new Dictionary<string, string>() }, dir.Path);
-        var json = File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName));
+        AppState.SaveFileSettings("rec1", new FileSettings() with { Speakers = new Dictionary<string, string>() }, dir.Path);
+        var json = File.ReadAllText(Path.Combine(dir.Path, AppState.FileName));
         Assert.DoesNotContain("speakers", json);
-        Assert.Null(PlaudState.LoadFileSettings("rec1", dir.Path)!.Speakers);
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path)!.Speakers);
     }
 
     [Fact]
     public void LoadFileSettings_ReturnsNullForUnknownId()
     {
         using var dir = new TempDir();
-        PlaudState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
-        Assert.Null(PlaudState.LoadFileSettings("other", dir.Path));
-        Assert.NotNull(PlaudState.LoadFileSettings("rec1", dir.Path));
+        AppState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
+        Assert.Null(AppState.LoadFileSettings("other", dir.Path));
+        Assert.NotNull(AppState.LoadFileSettings("rec1", dir.Path));
     }
 
     [Fact]
     public void LoadFileSettings_MissingStateFileReturnsNull()
     {
         using var dir = new TempDir();
-        Assert.Null(PlaudState.LoadFileSettings("rec1", dir.Path));
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path));
     }
 
     [Fact]
@@ -314,7 +291,7 @@ public class PlaudStateTests
         // profile, no speaker names) and the keys do not break the run
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """
             {"schema": 9, "recordings_dir": "D:\\recordings",
              "profiles": [{"name": "German doctors"}], "files": {
@@ -324,7 +301,7 @@ public class PlaudStateTests
                 "empty": {}
             }}
             """);
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Null(loaded.Files["known"].Profile);
         Assert.Null(loaded.Files["known"].Speakers);
         Assert.Equal("German doctors", loaded.Files["profiled"].Profile);
@@ -337,9 +314,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 5, "recordings_dir": "D:\\recordings", "language": "de"}""");
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Equal("de", loaded.Language);
         Assert.Empty(loaded.Files);
     }
@@ -349,9 +326,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 6, "recordings_dir": "D:\\recordings", "files": {"rec1": {"language": "de"}}}""");
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Null(loaded.Files["rec1"].Profile); // the legacy language is ignored
         Assert.Null(loaded.Files["rec1"].Speakers);
     }
@@ -361,7 +338,7 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """
             {"schema": 7, "recordings_dir": "D:\\recordings", "files": {
                 "named": {"speakers": {"SPEAKER_00": "  Anna ", "SPEAKER_01": "Dr. Weber"}},
@@ -370,7 +347,7 @@ public class PlaudStateTests
                 "none": {}
             }}
             """);
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Equal("Anna", loaded.Files["named"].Speakers!["SPEAKER_00"]); // trimmed
         Assert.Equal("Dr. Weber", loaded.Files["named"].Speakers!["SPEAKER_01"]);
         Assert.Single(loaded.Files["messy"].Speakers!); // non-strings and blanks are skipped
@@ -384,9 +361,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 7, "recordings_dir": "D:\\recordings", "files": {"rec1": {"language": "de"}}}""");
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Empty(loaded.Profiles);
         Assert.Null(loaded.Files["rec1"].Profile);
     }
@@ -396,9 +373,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 8, "recordings_dir": "D:\\recordings", "profiles": [{"name": "p"}]}""");
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.True(loaded.AudioEnhance);
         Assert.True(Assert.Single(loaded.Profiles).AudioEnhance);
     }
@@ -407,13 +384,13 @@ public class PlaudStateTests
     public void Save_Load_AudioEnhanceRoundTrips()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: true), dir.Path);
-        Assert.True(PlaudState.Load(dir.Path)!.AudioEnhance);
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: false), dir.Path);
-        Assert.False(PlaudState.Load(dir.Path)!.AudioEnhance);
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: true), dir.Path);
+        Assert.True(AppState.Load(dir.Path)!.AudioEnhance);
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null, AudioEnhance: false), dir.Path);
+        Assert.False(AppState.Load(dir.Path)!.AudioEnhance);
         // the default (On) is written too (the run-wide setting is explicit)
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
-        Assert.True(PlaudState.Load(dir.Path)!.AudioEnhance);
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        Assert.True(AppState.Load(dir.Path)!.AudioEnhance);
     }
 
     [Fact]
@@ -421,33 +398,52 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 9, "recordings_dir": "D:\\recordings", "audio_enhance": true}""");
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.True(loaded.AudioEnhance);
         Assert.Null(loaded.Source);
     }
 
     [Theory]
-    [InlineData("\"bogus\"")]  // a source the workbench does not have
-    [InlineData("42")]        // not a string
-    public void Load_UnknownSourceFallsBackToNull(string sourceJson)
+    [InlineData("\"bogus\"")]   // a source the workbench does not have
+    [InlineData("\"device\"")]  // an older source that no longer exists
+    [InlineData("\"cloud\"")]   // an older source that no longer exists
+    [InlineData("42")]          // not a string
+    public void Load_NonLocalSourceFallsBackToNull(string sourceJson)
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             $"{{\"schema\": 10, \"recordings_dir\": \"D:\\recordings\", \"source\": {sourceJson}}}");
-        Assert.Null(PlaudState.Load(dir.Path)!.Source);
+        Assert.Null(AppState.Load(dir.Path)!.Source);
+    }
+
+    [Fact]
+    public void Load_IncompleteApiObjectUsesTheProviderDefaults()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """{"schema": 16, "recordings_dir": "D:\\recordings", "whisper_api": {"enabled": true, "api_key": "secret"}, "llama_api": "invalid"}""");
+
+        var settings = AppState.Load(dir.Path)!;
+
+        Assert.Equal(ApiEndpointSettings.DefaultBaseUrl, settings.WhisperApi.BaseUrl);
+        Assert.Equal(ApiEndpointSettings.WhisperDefault.Model, settings.WhisperApi.Model);
+        Assert.True(settings.WhisperApi.Enabled);
+        Assert.Equal("secret", settings.WhisperApi.ApiKey);
+        Assert.Equal(ApiEndpointSettings.LlamaDefault, settings.LlamaApi);
     }
 
     [Fact]
     public void Save_Load_SourceRoundTrips()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null, Source: "cloud"), dir.Path);
-        Assert.Equal("cloud", PlaudState.Load(dir.Path)!.Source);
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
-        Assert.Null(PlaudState.Load(dir.Path)!.Source); // not remembered -> the source page is shown
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null, Source: "local"), dir.Path);
+        Assert.Equal("local", AppState.Load(dir.Path)!.Source);
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        Assert.Null(AppState.Load(dir.Path)!.Source); // not remembered -> the source page is shown
     }
 
     [Fact]
@@ -455,16 +451,16 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         // no transcribe.json yet: the convenience starts from the defaults
-        PlaudState.SaveSource("local", dir.Path);
-        var remembered = PlaudState.Load(dir.Path)!;
+        AppState.SaveSource("local", dir.Path);
+        var remembered = AppState.Load(dir.Path)!;
         Assert.Equal("local", remembered.Source);
         Assert.Equal(AppPaths.DefaultRecordingsDir, remembered.RecordingsDir);
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
-        var withDir = PlaudState.Load(dir.Path)!;
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var withDir = AppState.Load(dir.Path)!;
         Assert.Equal("local", withDir.Source); // the other settings are kept
         Assert.Equal(@"D:\recordings", withDir.RecordingsDir);
-        PlaudState.SaveSource(null, dir.Path);
-        var forgotten = PlaudState.Load(dir.Path)!;
+        AppState.SaveSource(null, dir.Path);
+        var forgotten = AppState.Load(dir.Path)!;
         Assert.Null(forgotten.Source);
         Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
     }
@@ -473,13 +469,13 @@ public class PlaudStateTests
     public void Save_Load_InputDirRoundTrip()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null,
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null,
             InputDir: @"D:\inbox"), dir.Path);
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\inbox", loaded.InputDir);
 
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
-        loaded = PlaudState.Load(dir.Path)!;
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null), dir.Path);
+        loaded = AppState.Load(dir.Path)!;
         Assert.Null(loaded.InputDir);
     }
 
@@ -488,16 +484,16 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 13, "recordings_dir": "D:\\recordings", "input_dir": "D:\\inbox", "input_handling": "delete"}""");
 
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\inbox", settings.InputDir);
 
-        PlaudState.Save(settings, dir.Path);
+        AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
-        Assert.Equal(15, document.RootElement.GetProperty("schema").GetInt32());
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        Assert.Equal(16, document.RootElement.GetProperty("schema").GetInt32());
         Assert.False(document.RootElement.TryGetProperty("input_handling", out _));
     }
 
@@ -505,21 +501,21 @@ public class PlaudStateTests
     public void SaveInputDir_RemembersAndClearsKeepingTheOtherSettings()
     {
         using var dir = new TempDir();
-        Assert.Null(PlaudState.LoadInputDir(dir.Path)); // no transcribe.json yet
+        Assert.Null(AppState.LoadInputDir(dir.Path)); // no transcribe.json yet
         // no transcribe.json yet: the convenience starts from the defaults
-        PlaudState.SaveInputDir(@"D:\inbox", dir.Path);
-        var remembered = PlaudState.Load(dir.Path)!;
+        AppState.SaveInputDir(@"D:\inbox", dir.Path);
+        var remembered = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\inbox", remembered.InputDir);
-        Assert.Equal(@"D:\inbox", PlaudState.LoadInputDir(dir.Path));
+        Assert.Equal(@"D:\inbox", AppState.LoadInputDir(dir.Path));
         Assert.Equal(AppPaths.DefaultRecordingsDir, remembered.RecordingsDir);
-        PlaudState.SaveRecordingsDir(@"D:\recordings", dir.Path);
-        var withDir = PlaudState.Load(dir.Path)!;
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        var withDir = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\inbox", withDir.InputDir); // the other settings are kept
         Assert.Equal(@"D:\recordings", withDir.RecordingsDir);
-        PlaudState.SaveInputDir(null, dir.Path);
-        var forgotten = PlaudState.Load(dir.Path)!;
+        AppState.SaveInputDir(null, dir.Path);
+        var forgotten = AppState.Load(dir.Path)!;
         Assert.Null(forgotten.InputDir);
-        Assert.Null(PlaudState.LoadInputDir(dir.Path));
+        Assert.Null(AppState.LoadInputDir(dir.Path));
         Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
     }
 
@@ -528,7 +524,7 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """
             {"schema": 8, "recordings_dir": "D:\\recordings",
              "profiles": [
@@ -545,7 +541,7 @@ public class PlaudStateTests
                 "noname": {}
              }}
             """);
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         // blank names, duplicates (kept the first) and non-objects are skipped
         var (doctor, meeting) = (loaded.Profiles[0], loaded.Profiles[1]);
         Assert.Equal(2, loaded.Profiles.Count);
@@ -571,7 +567,7 @@ public class PlaudStateTests
     public void Save_ProfilesWriteTheDefaults()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles =
             [
@@ -581,7 +577,7 @@ public class PlaudStateTests
         // the run-wide settings always write their (null) model keys, so the
         // omission check applies to the profile entry itself
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.Equal("Minimal", entry.GetProperty("name").GetString());
         Assert.Equal("auto", entry.GetProperty("language").GetString());
@@ -603,7 +599,7 @@ public class PlaudStateTests
     public void Save_ProfilesWriteTheSpellingCorrectionWhenSet()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles =
             [
@@ -612,7 +608,7 @@ public class PlaudStateTests
             ],
         }, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
         var entries = document.RootElement.GetProperty("profiles");
         Assert.True(entries[0].GetProperty("spelling_correction").GetBoolean());
         Assert.False(entries[0].TryGetProperty("correct_model", out _));
@@ -624,7 +620,7 @@ public class PlaudStateTests
     public void Save_ProfilesWriteTheAudioEnhanceWhenSet()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles =
             [
@@ -633,7 +629,7 @@ public class PlaudStateTests
             ],
         }, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
         var entries = document.RootElement.GetProperty("profiles");
         Assert.True(entries[0].GetProperty("audio_enhance").GetBoolean());
         Assert.False(entries[1].GetProperty("audio_enhance").GetBoolean());
@@ -803,7 +799,7 @@ public class PlaudStateTests
     public void Save_ProfilesRoundTripTheVadSettings()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles =
             [
@@ -816,7 +812,7 @@ public class PlaudStateTests
                 new Profile("Off", VadEnabled: false),
             ],
         }, dir.Path);
-        var loaded = PlaudState.Load(dir.Path)!;
+        var loaded = AppState.Load(dir.Path)!;
         var custom = loaded.Profiles.First(p => p.Name == "Custom");
         Assert.True(custom.VadEnabled);
         Assert.Equal(0.7, custom.VadThreshold);
@@ -838,12 +834,12 @@ public class PlaudStateTests
     public void Save_ProfilesOmitTheDefaultVadNumbers()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\recordings", "ble", null, null, null)
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
         {
             Profiles = [new Profile("Minimal")],
         }, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
-            File.ReadAllText(Path.Combine(dir.Path, PlaudState.FileName)));
+            File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
         var entry = document.RootElement.GetProperty("profiles")[0];
         // the on/off is always present (on by default) ...
         Assert.True(entry.GetProperty("vad_enabled").GetBoolean());
@@ -860,9 +856,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 3, "recordings_dir": "D:\\recordings", "backend": "usb"}""");
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
         Assert.False(settings.SpeakerAttribution);
@@ -874,9 +870,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 1, "recordings_dir": "D:\\recordings"}""");
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Equal("ble", settings.Backend);
         Assert.Null(settings.Mount);
@@ -891,9 +887,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 2, "recordings_dir": "D:\\recordings", "whisper_model": "ggml-base.bin"}""");
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal("ggml-base.bin", settings.WhisperModel);
         Assert.Null(settings.WhisperRecordingType);
         Assert.Null(settings.WhisperDictionary);
@@ -906,8 +902,8 @@ public class PlaudStateTests
     public void Load_InvalidSchemaStructureReturnsNull(string json)
     {
         using var dir = new TempDir();
-        File.WriteAllText(Path.Combine(dir.Path, PlaudState.FileName), json);
-        Assert.Null(PlaudState.Load(dir.Path));
+        File.WriteAllText(Path.Combine(dir.Path, AppState.FileName), json);
+        Assert.Null(AppState.Load(dir.Path));
     }
 
     [Fact]
@@ -915,9 +911,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 2, "recordings_dir": "D:\\recordings", "backend": "wifi"}""");
-        Assert.Equal("ble", PlaudState.Load(dir.Path)!.Backend);
+        Assert.Equal("ble", AppState.Load(dir.Path)!.Backend);
     }
 
     [Fact]
@@ -925,9 +921,9 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 3, "recordings_dir": "D:\\recordings", "mount": 42, "llama_model": null, "whisper_recording_type": 7, "whisper_dictionary": ["a"], "speaker_attribution": 42, "hf_token": 7}""");
-        var settings = PlaudState.Load(dir.Path)!;
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(@"D:\recordings", settings.RecordingsDir);
         Assert.Null(settings.Mount);
         Assert.Null(settings.LlamaModel);
@@ -942,21 +938,21 @@ public class PlaudStateTests
     {
         using var dir = new TempDir();
         File.WriteAllText(
-            Path.Combine(dir.Path, PlaudState.FileName),
+            Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 2, "recordings_dir": 42}""");
-        Assert.Null(PlaudState.Load(dir.Path));
+        Assert.Null(AppState.Load(dir.Path));
     }
 
     [Fact]
     public void SaveRecordingsDir_PreservesOtherSettings()
     {
         using var dir = new TempDir();
-        PlaudState.Save(new PlaudSettings(@"D:\old", "usb", @"E:\PLAUD_NOTE", "ggml-small.bin", null), dir.Path);
-        PlaudState.SaveRecordingsDir(@"D:\new", dir.Path);
-        var settings = PlaudState.Load(dir.Path)!;
+        AppState.Save(new AppSettings(@"D:\old", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", null), dir.Path);
+        AppState.SaveRecordingsDir(@"D:\new", dir.Path);
+        var settings = AppState.Load(dir.Path)!;
         Assert.Equal(Path.GetFullPath(@"D:\new"), settings.RecordingsDir);
         Assert.Equal("usb", settings.Backend);
-        Assert.Equal(@"E:\PLAUD_NOTE", settings.Mount);
+        Assert.Equal(@"E:\NOTES_DEVICE", settings.Mount);
         Assert.Equal("ggml-small.bin", settings.WhisperModel);
         Assert.Null(settings.LlamaModel);
     }
@@ -967,10 +963,10 @@ public class PlaudStateTests
         using var dir = new TempDir();
         var relative = Path.Combine(dir.Path, "recordings");
         Directory.CreateDirectory(relative);
-        PlaudState.SaveRecordingsDir(relative, dir.Path);
-        var state = PlaudState.LoadRecordingsDir(dir.Path)!;
+        AppState.SaveRecordingsDir(relative, dir.Path);
+        var state = AppState.LoadRecordingsDir(dir.Path)!;
         Assert.Equal(Path.GetFullPath(relative), state);
-        Assert.Equal([Path.Combine(dir.Path, PlaudState.FileName)], Directory.GetFiles(dir.Path));
+        Assert.Equal([Path.Combine(dir.Path, AppState.FileName)], Directory.GetFiles(dir.Path));
     }
 
     [Theory]
@@ -986,73 +982,30 @@ public class PlaudStateTests
         using var dir = new TempDir();
         if (content is not "")
         {
-            File.WriteAllText(Path.Combine(dir.Path, PlaudState.FileName), content);
+            File.WriteAllText(Path.Combine(dir.Path, AppState.FileName), content);
         }
 
-        Assert.Null(PlaudState.LoadRecordingsDir(dir.Path));
+        Assert.Null(AppState.LoadRecordingsDir(dir.Path));
     }
 
     [Fact]
     public void StateFile_DefaultBaseDir_IsUnderAppData()
     {
-        Assert.Equal(Path.Combine(AppPaths.BaseDir, PlaudState.FileName), PlaudState.StateFile());
+        Assert.Equal(Path.Combine(AppPaths.BaseDir, AppState.FileName), AppState.StateFile());
     }
 
     // Exercises the default (AppData) base dir. The real state file is
     // saved/restored around the write, so the machine state is untouched.
     [Fact]
-    public void Load_DefaultBaseDir_ReadsLegacyFileWhenTranscribeFileIsMissing()
-    {
-        var stateFile = PlaudState.StateFile();
-        var legacyFile = Path.Combine(AppPaths.BaseDir, "plaud.json");
-        var originalState = File.Exists(stateFile) ? File.ReadAllText(stateFile) : null;
-        var originalLegacy = File.Exists(legacyFile) ? File.ReadAllText(legacyFile) : null;
-        try
-        {
-            Directory.CreateDirectory(AppPaths.BaseDir);
-            File.WriteAllText(
-                legacyFile,
-                """{"schema": 15, "recordings_dir": "D:\\legacy-default"}""");
-            File.Delete(stateFile);
-
-            Assert.Equal(@"D:\legacy-default", PlaudState.Load()!.RecordingsDir);
-        }
-        finally
-        {
-            RestoreFile(stateFile, originalState);
-            RestoreFile(legacyFile, originalLegacy);
-        }
-    }
-
-    private static void RestoreFile(string path, string? content)
-    {
-        try
-        {
-            if (content is null)
-            {
-                File.Delete(path);
-            }
-            else
-            {
-                File.WriteAllText(path, content);
-            }
-        }
-        catch (IOException)
-        {
-            // best-effort restore on CI
-        }
-    }
-
-    [Fact]
     public void Save_Load_DefaultBaseDir_RoundTrips()
     {
-        var stateFile = PlaudState.StateFile();
+        var stateFile = AppState.StateFile();
         var original = File.Exists(stateFile) ? File.ReadAllText(stateFile) : null;
         try
         {
             using var dir = new TempDir();
-            PlaudState.SaveRecordingsDir(dir.Path);
-            Assert.Equal(Path.GetFullPath(dir.Path), PlaudState.LoadRecordingsDir());
+            AppState.SaveRecordingsDir(dir.Path);
+            Assert.Equal(Path.GetFullPath(dir.Path), AppState.LoadRecordingsDir());
         }
         finally
         {

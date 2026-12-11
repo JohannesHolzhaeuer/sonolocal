@@ -47,7 +47,6 @@
 
 ### Documentation
 
-* clarify Plaud independence ([#99](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/99)) ([dc07f69](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/dc07f69a2daa0f37c4a0a9d7de209063b0f42060))
 * refresh AGENTS.md repository layout ([#88](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/88)) ([32d61c0](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/32d61c003efa1b1c29442f77ce9164f09e359528))
 
 
@@ -175,7 +174,6 @@
 
 ### Bug Fixes
 
-* gate the Linux-only bluer dependency when building plaude on Windows ([#33](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/33)) ([589d7ee](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/589d7eea65790b6c29b9ad63e9babde8b870b3c1))
 
 ## [0.8.1](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.8.0...v0.8.1) (2026-11-26)
 
@@ -201,14 +199,12 @@
 
 ### Features
 
-* recordings from local files and the Plaud cloud ([#26](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/26)) ([0e090e1](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/0e090e18a29f7798482288b6ba35bc1c257207a2))
 
 ## [0.6.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.5.0...v0.6.0) (2026-11-25)
 
 
 ### Features
 
-* download, transcribe and summarize Plaud Note recordings locally ([#24](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/24)) ([603fed8](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/603fed885b1529933bc6a197ee78152c72c2f2b7))
 
 ## [0.5.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.4.0...v0.5.0) (2026-11-24)
 
@@ -247,8 +243,6 @@
 
 ### Features
 
-* plaud download subcommand pulls selected recordings ([#9](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/9)) ([005e82f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/005e82f3b689f86e456f9fc7138dc0f4f7d0c9d9))
-* plaud subcommand lists Plaud Note recordings via the plaude CLI ([#7](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/7)) ([d21bc59](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/d21bc5922846ceff47f52adafa218b014ac0501d))
 * replace the Python CLI with a WinUI 3 app and setup wizard ([#10](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/10)) ([bb145e6](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/bb145e6723a780390d929b42e87ef06fc57edb49))
 
 

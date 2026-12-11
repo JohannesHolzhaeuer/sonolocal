@@ -1,0 +1,153 @@
+using System.Globalization;
+
+namespace Transcribe.Core;
+
+/// <summary>
+/// The local recordings directory layout and the queries that read it.
+///
+/// One subdirectory per recording; the transcript and the summary live next to
+/// the audio:
+///
+///   &lt;recordingsDir&gt;/&lt;id&gt;/&lt;id&gt;.wav       audio as delivered by its source
+///   &lt;recordingsDir&gt;/&lt;id&gt;/&lt;id&gt;.flac      imported audio (converted with ffmpeg)
+///   &lt;recordingsDir&gt;/&lt;id&gt;/&lt;id&gt;.&lt;ext&gt;     audio in whatever format the source stored
+///   &lt;recordingsDir&gt;/&lt;id&gt;/transcript.txt whisper output
+///   &lt;recordingsDir&gt;/&lt;id&gt;/summary.md     llama output
+/// </summary>
+public static class Recordings
+{
+    /// <summary>Audio file names (lowercase, with dot) whisper's built-in decoder understands.</summary>
+    public static readonly IReadOnlyList<string> AudioExtensions =
+        [".wav", ".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".aiff"];
+
+    /// <summary>True when the file name ends in one of the supported audio extensions (case-insensitive).</summary>
+    public static bool IsAudioFile(string path) =>
+        AudioExtensions.Contains(Path.GetExtension(path).ToLowerInvariant());
+
+    /// <summary>
+    /// The audio files directly inside <paramref name="directory"/> (not
+    /// recursive), sorted by name; empty when the directory does not exist.
+    /// </summary>
+    public static IReadOnlyList<string> ListAudioFiles(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return [];
+        }
+
+        return Directory.EnumerateFiles(directory)
+            .Where(IsAudioFile)
+            .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The recording's subdirectory (<c>&lt;recordingsDir&gt;/&lt;id&gt;</c>).</summary>
+    public static string RecordingDir(string recordingsDir, string recordingId) =>
+        Path.Combine(recordingsDir, recordingId);
+
+    /// <summary>Path of the recording's plain WAV audio.</summary>
+    public static string AudioPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.wav");
+
+    /// <summary>
+    /// Path of the enhanced (improved) copy of the recording's audio, written
+    /// by the optional preprocessing step (see <c>Ffmpeg.Enhance</c>).
+    /// <see cref="FindAudio"/> never matches it (it only looks for
+    /// <c>&lt;id&gt;&lt;ext&gt;</c>), so the original stays the recording's
+    /// audio and the enhanced file is purely an intermediate.
+    /// </summary>
+    public static string EnhancedAudioPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.enhanced.flac");
+
+    /// <summary>
+    /// The recording's audio file, whatever its source: pulled audio delivers
+    /// <c>&lt;id&gt;.wav</c>, imports <c>&lt;id&gt;.flac</c>, downloads keep the
+    /// format the source stored (usually <c>.flac</c>). <see langword="null"/>
+    /// when no audio is present.
+    /// </summary>
+    public static string? FindAudio(string recordingsDir, string recordingId)
+    {
+        var dir = RecordingDir(recordingsDir, recordingId);
+        foreach (var ext in AudioExtensions)
+        {
+            var candidate = Path.Combine(dir, recordingId + ext);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>True when at least one audio file of the recording is in its subdirectory.</summary>
+    public static bool IsDownloaded(string recordingsDir, string recordingId) =>
+        FindAudio(recordingsDir, recordingId) is not null;
+
+    /// <summary>Path of the whisper transcript, next to the audio.</summary>
+    public static string TranscriptPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.txt");
+
+    /// <summary>
+    /// Path of the uncorrected transcript copy the optional spelling
+    /// correction works from (<c>transcript.raw.txt</c>). It is what makes
+    /// the step idempotent: a transcript no newer than its raw copy has
+    /// already been corrected (see <c>RecordingService.CorrectTranscriptAsync</c>).
+    /// </summary>
+    public static string RawTranscriptPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.raw.txt");
+
+    /// <summary>Path of the llama summary, next to the audio.</summary>
+    public static string SummaryPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.md");
+
+    /// <summary>True when the recording was fully processed already (transcript + summary exist).</summary>
+    public static bool IsImported(string recordingsDir, string recordingId) =>
+        File.Exists(TranscriptPath(recordingsDir, recordingId))
+        && File.Exists(SummaryPath(recordingsDir, recordingId));
+
+    /// <summary>One recording that already exists in the recordings directory.</summary>
+    public sealed record LocalRecording(string Id, DateTime StartedAt, bool HasAudio, bool HasTranscript, bool HasSummary)
+    {
+        /// <summary>True when the recording is fully processed (audio + transcript + summary).</summary>
+        public bool IsComplete => HasAudio && HasTranscript && HasSummary;
+    }
+
+    /// <summary>
+    /// Scans the recordings directory for per-recording subdirectories: every
+    /// directory that is named like a unix timestamp (recording ids) or that
+    /// contains an audio file is reported. The start time comes from the id
+    /// (timestamps) or from the audio file.
+    /// </summary>
+    public static IReadOnlyList<LocalRecording> ListLocal(string recordingsDir)
+    {
+        if (!Directory.Exists(recordingsDir))
+        {
+            return [];
+        }
+
+        var result = new List<LocalRecording>();
+        foreach (var dir in Directory.EnumerateDirectories(recordingsDir).OrderBy(d => d, StringComparer.Ordinal))
+        {
+            var id = Path.GetFileName(dir);
+            var isTimestamp = long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unix);
+            var audio = FindAudio(recordingsDir, id);
+            if (isTimestamp is false && audio is null)
+            {
+                continue; // not a recording (no audio, no timestamp-style id)
+            }
+
+            var startedAt = isTimestamp
+                ? DateTimeOffset.FromUnixTimeSeconds(unix).LocalDateTime
+                : File.GetLastWriteTime(audio!);
+            result.Add(new LocalRecording(
+                id,
+                startedAt,
+                audio is not null,
+                File.Exists(TranscriptPath(recordingsDir, id)),
+                File.Exists(SummaryPath(recordingsDir, id))));
+        }
+
+        return result;
+    }
+}

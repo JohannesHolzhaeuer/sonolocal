@@ -9,56 +9,20 @@
             <TextBlock Text="Recordings" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
-                   Text="Import new recordings or open an existing recording from the library." />
-        <TextBlock TextWrapping="Wrap" Opacity="0.7" FontSize="12"
-                   Text="transcribe is not associated with Plaud and is not endorsed or sponsored by Plaud. Plaud sources are optional; local audio files work without Plaud." />
-        <Grid ColumnSpacing="10">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="*" />
-            </Grid.ColumnDefinitions>
-            <Button x:Name="DeviceButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    ToolTipService.ToolTip="Recordings on the Plaud Note device, over Bluetooth or USB"
-                    MinHeight="76" Click="OnPick">
-                <StackPanel Orientation="Horizontal" Spacing="14">
-                    <Border Width="44" Height="44" CornerRadius="8"
-                            Background="{ThemeResource SubtleFillColorSecondary}">
-                        <SymbolIcon Symbol="Microphone" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Bluetooth / device" FontSize="14" FontWeight="SemiBold" />
-                    </StackPanel>
+                   Text="Import audio files from this machine or open an existing recording from the library." />
+                <Button x:Name="LocalButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                ToolTipService.ToolTip="WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF files from this machine"
+                MinHeight="76" Click="OnPick">
+            <StackPanel Orientation="Horizontal" Spacing="14">
+                <Border Width="44" Height="44" CornerRadius="8"
+                        Background="{ThemeResource SubtleFillColorSecondary}">
+                    <SymbolIcon Symbol="Folder" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="Add audio files ..." FontSize="14" FontWeight="SemiBold" />
                 </StackPanel>
-            </Button>
-            <Button Grid.Column="1" x:Name="CloudButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    ToolTipService.ToolTip="Recordings in your Plaud cloud account (official CLI, your own recordings only)"
-                    MinHeight="76" Click="OnPick">
-                <StackPanel Orientation="Horizontal" Spacing="14">
-                    <Border Width="44" Height="44" CornerRadius="8"
-                            Background="{ThemeResource SubtleFillColorSecondary}">
-                        <FontIcon Glyph="&#xE753;" FontFamily="Segoe Fluent Icons" FontSize="22"
-                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Plaud cloud" FontSize="14" FontWeight="SemiBold" />
-                    </StackPanel>
-                </StackPanel>
-            </Button>
-            <Button Grid.Column="2" x:Name="LocalButton" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    ToolTipService.ToolTip="WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF files from this machine"
-                    MinHeight="76" Click="OnPick">
-                <StackPanel Orientation="Horizontal" Spacing="14">
-                    <Border Width="44" Height="44" CornerRadius="8"
-                            Background="{ThemeResource SubtleFillColorSecondary}">
-                        <SymbolIcon Symbol="Folder" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <StackPanel Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="Local files" FontSize="14" FontWeight="SemiBold" />
-                    </StackPanel>
-                </StackPanel>
-            </Button>
-        </Grid>
+            </StackPanel>
+        </Button>
         <StackPanel Spacing="8">
             <TextBlock Text="Existing recordings" FontWeight="SemiBold" />
             <ListView x:Name="LibraryList" MaxHeight="420">
@@ -112,12 +76,5 @@
             </ListView>
             <TextBlock x:Name="LibraryStatusText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
         </StackPanel>
-        <!-- the choice is only a pre-selection for the next import; the
-             recordings library is always shown first. -->
-        <CheckBox
-            x:Name="RememberCheckBox"
-            Content="Remember the selected source for the next import"
-            Checked="OnRememberToggled"
-            Unchecked="OnRememberToggled" />
     </StackPanel>
 </wb:WorkbenchPage>

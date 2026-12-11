@@ -65,7 +65,7 @@ public class SetupServiceTests
     {
         var recommendation = SetupService.RecommendModels(Machine(ramGb: 24), "cpu");
         Assert.Equal("large-v3", recommendation.Whisper.Name);
-        Assert.Equal("Qwen3 14B", recommendation.Llama.Name);
+        Assert.Equal("Qwen4 35B-A3B IQ2_XS", recommendation.Llama.Name);
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class SetupServiceTests
         // recordings dir alone is not enough
         var recordingsDir = Path.Combine(dir.Path, "recordings");
         Directory.CreateDirectory(recordingsDir);
-        PlaudState.SaveRecordingsDir(recordingsDir, dir.Path);
+        AppState.SaveRecordingsDir(recordingsDir, dir.Path);
         Assert.False(service.IsConfigured());
 
         // ... and tools alone are not enough
@@ -111,7 +111,7 @@ public class SetupServiceTests
         var service = new SetupService(dir.Path);
         var recordingsDir = Path.Combine(dir.Path, "recordings");
         Directory.CreateDirectory(recordingsDir);
-        PlaudState.SaveRecordingsDir(recordingsDir, dir.Path);
+        AppState.SaveRecordingsDir(recordingsDir, dir.Path);
         var provisioner = new Provisioner(dir.Path);
         dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
         dir.CreateFile("tools/whisper/manifest.json", """{"version": "1", "backend": "cpu"}""");
@@ -129,52 +129,17 @@ public class SetupServiceTests
     public void WorkbenchReady_FalseWhileTheEnvironmentIsIncomplete()
     {
         using var dir = new TempDir();
-        dir.CreateFile("tools/plaud/plaude.exe");
         var service = new SetupService(dir.Path);
-        Assert.True(service.PlaudeAvailable());
         Assert.False(service.IsConfigured());
         Assert.False(service.WorkbenchReady());
     }
 
     [Fact]
-    public void WorkbenchReady_TrueWithTheSelfProvisionedPlaude()
+    public void WorkbenchReady_TrueWithLocalModelsAndARecordingsDirectory()
     {
         using var dir = new TempDir();
         var service = ConfiguredService(dir);
-        dir.CreateFile("tools/plaud/plaude.exe");
-
-        var originalPath = Environment.GetEnvironmentVariable("PATH")!;
-        Environment.SetEnvironmentVariable("PATH", ""); // force the provisioned-binary branch
-        try
-        {
-            Assert.True(service.PlaudeAvailable());
-            Assert.True(service.WorkbenchReady());
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PATH", originalPath);
-        }
-    }
-
-    [Fact]
-    public void PlaudeAvailable_TrueForAPathBinary()
-    {
-        using var dir = new TempDir();
-        var service = ConfiguredService(dir);
-        using var bin = new TempDir("bin");
-        bin.CreateFile("plaude.exe", "\0");
-
-        var originalPath = Environment.GetEnvironmentVariable("PATH")!;
-        Environment.SetEnvironmentVariable("PATH", bin.Path + Path.PathSeparator + originalPath);
-        try
-        {
-            Assert.True(service.PlaudeAvailable());
-            Assert.True(service.WorkbenchReady());
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("PATH", originalPath);
-        }
+        Assert.True(service.WorkbenchReady());
     }
 
     [Fact]
@@ -244,6 +209,38 @@ public class SetupServiceTests
             "\"backend\": \"cpu\"", File.ReadAllText(Path.Combine(dir.Path, "tools/whisper/manifest.json")));
         Assert.Contains(
             "\"backend\": \"cuda\"", File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json")));
+    }
+
+    [Fact]
+    public async Task EnsureToolsAsync_ForceLlamaUpdateLeavesWhisperUntouched()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b1", "backend": "cpu"}""");
+        dir.CreateFile("tools/llama/llama-cli.exe");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b1", "backend": "cpu"}""");
+        var urls = new List<Uri>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: _ => Task.FromResult(CpuAndCudaReleaseJson),
+            downloadFile: (uri, dest, _, _) =>
+            {
+                urls.Add(uri);
+                using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("llama-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            });
+        var service = new SetupService(dir.Path);
+
+        var statuses = await service.EnsureToolsAsync(
+            new Dictionary<string, string> { ["whisper"] = "cpu", ["llama"] = "cpu" },
+            Machine(), provisioner: provisioner, forceLlamaUpdate: true);
+
+        Assert.All(statuses, s => Assert.True(s.Ok));
+        Assert.Equal("https://example.org/l-cpu.zip", Assert.Single(urls).ToString());
+        Assert.Equal("b1", statuses.Single(s => s.Spec.Name == "whisper").Version);
+        Assert.Equal("b520", statuses.Single(s => s.Spec.Name == "llama").Version);
     }
 
     // No injected Provisioner: the default wiring is created, and the already

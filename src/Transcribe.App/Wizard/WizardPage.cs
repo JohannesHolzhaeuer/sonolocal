@@ -34,6 +34,12 @@ public sealed class SetupContext
     /// <summary>Llama model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
     public string? LlamaModel { get; set; }
 
+    /// <summary>Whisper inference provider selected in the wizard.</summary>
+    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
+
+    /// <summary>LLM inference provider selected in the wizard.</summary>
+    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
+
     /// <summary>The optional speaker attribution (pyannote), picked on the Speakers page.</summary>
     public bool SpeakerAttribution { get; set; }
 
