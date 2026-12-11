@@ -50,7 +50,8 @@ public sealed class SetupService
     /// do not always share one - e.g. llama on an Intel GPU runs SYCL while
     /// whisper runs Vulkan/CPU); a tool without an entry uses the CPU
     /// backend. Reports milestone lines and current-download byte counts
-    /// through the callbacks.
+    /// through the callbacks. <paramref name="forceToolUpdates"/> names installed
+    /// tools to replace with the newest usable release even when their checks pass.
     /// </summary>
     public async Task<IReadOnlyList<ToolStatus>> EnsureToolsAsync(
         IReadOnlyDictionary<string, string> backendsByTool,
@@ -59,7 +60,7 @@ public sealed class SetupService
         Action<string>? milestone = null,
         Action<long>? downloadProgress = null,
         Provisioner? provisioner = null,
-        bool forceLlamaUpdate = false)
+        IReadOnlyCollection<string>? forceToolUpdates = null)
     {
         milestone ??= _ => { };
         provisioner ??= CreateProvisioner(milestone, downloadProgress);
@@ -70,7 +71,7 @@ public sealed class SetupService
             milestone($"checking {spec.Name} ({backend}) ...");
             statuses.Add(
                 await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun,
-                        force: forceLlamaUpdate && spec.Name == "llama")
+                        force: forceToolUpdates?.Contains(spec.Name) == true)
                     .ConfigureAwait(false));
         }
 

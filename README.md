@@ -55,6 +55,13 @@ The first start checks the environment and provisions missing components:
    torch-free ONNX Runtime pipeline. CUDA/DirectML is used where available,
    with CPU fallback.
 
+Later starts check installed whisper.cpp and llama.cpp releases in the background.
+A dialog offers each available update with its installed and latest versions;
+**Update now** uses the tool's existing backend and shows progress in Environment,
+while **Not now** leaves the offer available there. The startup check never blocks
+the library and does not offer updates during inference. The pinned ffmpeg and
+speaker-attribution dependencies are not moved to unverified upstream versions.
+
 ### Local models and Qwen4 quantizations
 
 Whisper and language-specific multilingual models are recommended from the
