@@ -20,6 +20,7 @@ public sealed partial class EnvironmentPage : SettingsPage
     private bool _busy;
     private bool _toolsIncomplete;
     private bool _qwen4NeedsUpdate;
+    private IReadOnlyList<ToolUpdate> _availableUpdates = [];
 
     /// <summary>The backends keyed by tool name (for provisioning).</summary>
     private Dictionary<string, string> ToolBackends() =>
@@ -36,12 +37,21 @@ public sealed partial class EnvironmentPage : SettingsPage
 
     public override string Title => "Environment";
 
-    public override Task LoadAsync(WorkbenchContext context)
+    /// <summary>Makes release updates discovered at startup available on this page.</summary>
+    public void SetAvailableUpdates(IReadOnlyList<ToolUpdate> updates)
     {
-        // the check always reads the current state from disk (it is opened
-        // from any page, wizard or workbench)
-        _ = UpdateAsync();
-        return Task.CompletedTask;
+        _availableUpdates = updates;
+        RefreshToolAction();
+    }
+
+    /// <summary>Installs accepted updates using each tool's current backend.</summary>
+    public Task ApplyAvailableUpdatesAsync() => SetupToolsAsync();
+
+    public override async Task LoadAsync(WorkbenchContext context)
+    {
+        // Await the current-state check: the startup update offer opens this page
+        // and can start provisioning immediately afterward.
+        await UpdateAsync();
     }
 
     private async Task UpdateAsync()
@@ -68,7 +78,7 @@ public sealed partial class EnvironmentPage : SettingsPage
                 .Select(spec => provisioner.Check(spec, spec.Name == "whisper" ? _whisperBackend : _llamaBackend))
                 .ToList();
         });
-                var settings = AppState.Load(baseDir);
+        var settings = AppState.Load(baseDir);
         var recommendedLlama = Models.Recommend(_system, _llamaBackend, settings?.Language ?? "auto").Llama;
         var selectedLlama = Models.Resolve("llama", settings?.LlamaModel ?? recommendedLlama.File);
         _toolsIncomplete = statuses.Any(s => !s.Ok);
@@ -84,22 +94,27 @@ public sealed partial class EnvironmentPage : SettingsPage
         StatusPanel.Children.Clear();
         foreach (var status in statuses)
         {
-            StatusPanel.Children.Add(StatusLine(
-                status.Ok,
-                status.Spec.Name,
-                status.Ok ? $"installed ({(status.Version ?? status.Path ?? "?")})" : status.Detail));
+            var detail = status.Ok
+                ? $"installed ({(status.Version ?? status.Path ?? "?")})"
+                : status.Detail;
+            var update = _availableUpdates.FirstOrDefault(u => u.Spec.Name == status.Spec.Name);
+            if (status.Ok && update is not null)
+            {
+                detail += $" — update available: {update.LatestVersion}";
+            }
+
+            StatusPanel.Children.Add(StatusLine(status.Ok, status.Spec.Name, detail));
         }
 
-                StatusPanel.Children.Add(StatusLine(
+        StatusPanel.Children.Add(StatusLine(
             recordingsDir is not null, "recordings directory",
             recordingsDir is null ? "not saved yet (the setup wizard picks it)" : recordingsDir));
         StatusPanel.Children.Add(StatusLine(true, "model directory", modelsDir));
         StatusPanel.Children.Add(StatusLine(pyannote.Ok, "speaker attribution (optional)",
             pyannote.Ok ? $"pyannote {pyannote.Version} installed ({pyannoteDevice})" : $"not set up for {pyannoteDevice}"));
 
-        SetupToolsButton.IsEnabled = _toolsIncomplete || _qwen4NeedsUpdate;
-        SetupToolsText.Text = _qwen4NeedsUpdate ? "Update llama.cpp for Qwen4" : "Set up missing tools";
-                SetupPyannoteButton.IsEnabled = !pyannote.Ok;
+        RefreshToolAction();
+        SetupPyannoteButton.IsEnabled = !pyannote.Ok;
     }
 
     private static TextBlock StatusLine(bool ok, string name, string detail) => new()
@@ -109,12 +124,25 @@ public sealed partial class EnvironmentPage : SettingsPage
         TextWrapping = TextWrapping.Wrap,
     };
 
+    private void RefreshToolAction()
+    {
+        SetupToolsButton.IsEnabled = !_busy
+            && (_toolsIncomplete || _qwen4NeedsUpdate || _availableUpdates.Count > 0);
+        SetupToolsText.Text = _toolsIncomplete
+            ? "Set up missing tools"
+            : _availableUpdates.Count > 0
+                ? $"Update {_availableUpdates.Count} tool{(_availableUpdates.Count == 1 ? "" : "s")}"
+                : _qwen4NeedsUpdate
+                    ? "Update llama.cpp for Qwen4"
+                    : "Set up missing tools";
+    }
+
     private void SetBusy(bool busy)
     {
         _busy = busy;
         BusyBar.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        SetupToolsButton.IsEnabled = !busy && (_toolsIncomplete || _qwen4NeedsUpdate);
-                SetupPyannoteButton.IsEnabled = !busy;
+        RefreshToolAction();
+        SetupPyannoteButton.IsEnabled = !busy;
     }
 
     private void LogLine(string line)
@@ -123,11 +151,19 @@ public sealed partial class EnvironmentPage : SettingsPage
         LogText.Text += line + Environment.NewLine;
     }
 
-    private async void OnSetupTools(object sender, RoutedEventArgs e)
+    private async void OnSetupTools(object sender, RoutedEventArgs e) => await SetupToolsAsync();
+
+    private async Task SetupToolsAsync()
     {
         if (_system is null || _busy)
         {
             return;
+        }
+
+        var forcedUpdates = _availableUpdates.Select(u => u.Spec.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (_qwen4NeedsUpdate)
+        {
+            forcedUpdates.Add("llama");
         }
 
         SetBusy(true);
@@ -140,14 +176,17 @@ public sealed partial class EnvironmentPage : SettingsPage
                 milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
                 downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
                     BusyText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"),
-                forceLlamaUpdate: _qwen4NeedsUpdate);
-            if (statuses.All(s => s.Ok))
+                forceToolUpdates: forcedUpdates);
+            var allReady = statuses.All(s => s.Ok);
+            SetAvailableUpdates(_availableUpdates.Where(update =>
+                statuses.FirstOrDefault(s => s.Spec.Name == update.Spec.Name)?.Ok != true).ToList());
+            if (allReady)
             {
                 _service.RecordEnvironment(
                     _whisperBackend == _llamaBackend ? _whisperBackend : "mixed", statuses, ToolBackends());
             }
 
-            BusyText.Text = statuses.All(s => s.Ok)
+            BusyText.Text = allReady
                 ? "All tools are ready."
                 : "Some tools could not be set up; see the ERROR lines in the log.";
         }
@@ -159,7 +198,7 @@ public sealed partial class EnvironmentPage : SettingsPage
         await UpdateAsync();
     }
 
-        private async void OnSetupPyannote(object sender, RoutedEventArgs e)
+    private async void OnSetupPyannote(object sender, RoutedEventArgs e)
     {
         if (_busy)
         {

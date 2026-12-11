@@ -116,32 +116,71 @@ public sealed partial class MainWindow : Window
             _ = ShowWizardPage(0);
         }
 
-        _ = CheckToolUpdatesAsync();
+        ((FrameworkElement)Content).Loaded += OnContentLoaded;
+    }
+
+    private async void OnContentLoaded(object sender, RoutedEventArgs e)
+    {
+        ((FrameworkElement)Content).Loaded -= OnContentLoaded;
+        await CheckToolUpdatesAsync();
     }
 
     /// <summary>
-    /// Best-effort background release check: offline/API failures must never
-    /// hold up startup; the small gear badge appears only with a real update.
+    /// Best-effort background release check: offline/API failures never hold up
+    /// startup. Real updates are offered once the loaded window can host a dialog.
     /// </summary>
-    private async Task CheckToolUpdatesAsync()
+    private async Task CheckToolUpdatesAsync(bool offerUpdates = true)
     {
         try
         {
-            var updates = await new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync();
+            var updates = await Task.Run(() =>
+                new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync());
+            _environmentPage.SetAvailableUpdates(updates);
             if (updates.Count == 0)
             {
+                ToolUpdateIndicator.Visibility = Visibility.Collapsed;
+                ToolTipService.SetToolTip(CheckEnvironmentButton, "Check the environment");
                 return;
             }
 
             ToolUpdateIndicator.Visibility = Visibility.Visible;
-            var versions = string.Join(", ", updates.Select(u => $"{u.Spec.Name} {u.InstalledVersion} → {u.LatestVersion}"));
+            var versions = string.Join("\n", updates.Select(u => $"{u.Spec.Name}: {u.InstalledVersion} → {u.LatestVersion}"));
             ToolTipService.SetToolTip(
                 CheckEnvironmentButton,
-                $"Tool updates available: {versions}. Check the environment.");
+                $"Tool updates available: {versions.Replace("\n", ", ")}. Check the environment.");
+            var processing = (ProcessingPage)_workbenchPages[2];
+            if (!offerUpdates || processing.IsRunning)
+            {
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Content.XamlRoot,
+                Title = updates.Count == 1 ? "A tool update is available" : "Tool updates are available",
+                Content = new TextBlock
+                {
+                    Text = $"Update the installed tools to their newest releases?\n\n{versions}",
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                },
+                PrimaryButtonText = "Update now",
+                CloseButtonText = "Not now",
+                DefaultButton = ContentDialogButton.Primary,
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || processing.IsRunning)
+            {
+                return;
+            }
+
+            await OpenSettingsAsync(_environmentPage);
+            await _environmentPage.ApplyAvailableUpdatesAsync();
+            await CheckToolUpdatesAsync(offerUpdates: false);
         }
         catch (Exception)
         {
-            // A release check is advisory only; startup and processing stay unaffected.
+            // A release check and update confirmation are advisory. In particular,
+            // closing the window while the network request runs must stay harmless.
         }
     }
 

@@ -35,6 +35,9 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     public override string Title => "Processing";
 
+    /// <summary>Whether inference is running and its local tool files must remain untouched.</summary>
+    internal bool IsRunning => _running;
+
     public override bool CanGoForward(WorkbenchContext context) => false;
 
     public override Task LoadAsync(WorkbenchContext context)

@@ -211,8 +211,10 @@ public class SetupServiceTests
             "\"backend\": \"cuda\"", File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json")));
     }
 
-    [Fact]
-    public async Task EnsureToolsAsync_ForceLlamaUpdateLeavesWhisperUntouched()
+    [Theory]
+    [InlineData("whisper", "https://example.org/w-cpu.zip")]
+    [InlineData("llama", "https://example.org/l-cpu.zip")]
+    public async Task EnsureToolsAsync_ForcesOnlyRequestedUpdates(string tool, string expectedUrl)
     {
         using var dir = new TempDir();
         dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
@@ -228,6 +230,7 @@ public class SetupServiceTests
             {
                 urls.Add(uri);
                 using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("whisper-cli.exe").Open().Close();
                 zip.CreateEntry("llama-cli.exe").Open().Close();
                 return Task.FromResult("sha");
             });
@@ -235,12 +238,12 @@ public class SetupServiceTests
 
         var statuses = await service.EnsureToolsAsync(
             new Dictionary<string, string> { ["whisper"] = "cpu", ["llama"] = "cpu" },
-            Machine(), provisioner: provisioner, forceLlamaUpdate: true);
+            Machine(), provisioner: provisioner, forceToolUpdates: [tool]);
 
         Assert.All(statuses, s => Assert.True(s.Ok));
-        Assert.Equal("https://example.org/l-cpu.zip", Assert.Single(urls).ToString());
-        Assert.Equal("b1", statuses.Single(s => s.Spec.Name == "whisper").Version);
-        Assert.Equal("b520", statuses.Single(s => s.Spec.Name == "llama").Version);
+        Assert.Equal(expectedUrl, Assert.Single(urls).ToString());
+        Assert.Equal(tool == "whisper" ? "b520" : "b1", statuses.Single(s => s.Spec.Name == "whisper").Version);
+        Assert.Equal(tool == "llama" ? "b520" : "b1", statuses.Single(s => s.Spec.Name == "llama").Version);
     }
 
     // No injected Provisioner: the default wiring is created, and the already
