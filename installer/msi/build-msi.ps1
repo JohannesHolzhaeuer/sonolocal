@@ -64,6 +64,11 @@ New-Item -ItemType Directory -Path $scratch, (Split-Path $OutputPath -Parent) -F
 
 # ----- publish: framework-dependent, unpackaged -----
 if (-not $SkipPublish) {
+	# runtimeconfig.json is generated per publish mode. A previous self-contained
+	# build must never leak into a framework-dependent payload (or the apphost
+	# insists on a local hostpolicy.dll and asks for .NET that is already present).
+	Remove-Item -LiteralPath (Join-Path $env:TEMP 'transcribe-build\obj\Transcribe.App') -Recurse -Force -ErrorAction SilentlyContinue
+	Remove-Item -LiteralPath $publishDir -Recurse -Force -ErrorAction SilentlyContinue
 	Write-Host 'Publishing Transcribe.App (framework-dependent) ...'
 	& dotnet publish (Join-Path $repoRoot 'src\Transcribe.App\Transcribe.App.csproj') `
 		-c $Configuration -p:Platform=x64 -r win-x64 `

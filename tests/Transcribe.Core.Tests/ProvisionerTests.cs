@@ -284,6 +284,23 @@ public class ProvisionerTests
     }
 
     [Fact]
+    public async Task FindReleaseAndAsset_UsesLlamaRollingPrerelease()
+    {
+        using var dir = new TempDir();
+        const string json = """
+            [{"tag_name": "b13171", "draft": false, "prerelease": true, "assets": [
+                {"name": "llama-b13171-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.org/llama.zip", "size": 1}
+            ]}]
+            """;
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(json));
+
+        var (release, asset) = await provisioner.FindReleaseAndAssetAsync(Tools.Llama, "vulkan", "windows", "x86_64");
+
+        Assert.Equal("b13171", release.TagName);
+        Assert.Equal("llama-b13171-bin-win-vulkan-x64.zip", asset);
+    }
+
+    [Fact]
     public async Task FindReleaseAndAsset_UsesGenericSelectionWhenTheToolPrefixIsMissing()
     {
         using var dir = new TempDir();

@@ -16,6 +16,7 @@ public partial class App : Application
         // Unhandled exceptions otherwise terminate the process without a trace
         // (WinUI fail-fast on unhandled UI errors). Log them to the app's data
         // directory so a crash leaves behind what went wrong.
+        UnhandledException += (_, e) => LogCrash(e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => LogCrash(e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>
         {

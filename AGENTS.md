@@ -215,8 +215,20 @@ Test-suite conventions (keep them when adding tests):
 * The release MSI installer (`installer/msi/`) uses WiX **v7** for both the SDK
   and UI extension. `build-msi.ps1` passes `-p:AcceptEula=wix7` explicitly.
   Review the OSMF sponsorship terms for revenue-generating organizations (see
-  `installer/msi/README.md`). The release workflow uploads only this MSI; no
-  ZIP or MSIX assets are attached.
+  `installer/msi/README.md`). `Test-UpgradeMetadata.ps1` verifies stable update
+  identity, predecessor replacement, downgrade detection and afterInstallExecute.
+  `APPLICATIONFOLDER` reuses the saved `InstallLocation` (for example
+  `D:\app\transcribe`) rather than resetting updates to Program Files.
+  `AllowSameVersionUpgrades="yes"` ensures a package with the same semantic
+  version replaces the installed product (verified by `VersionMaxInclusive`)
+  instead of registering a second product. `REINSTALLMODE=emus` also replaces
+  equal-version payload files so a rebuilt assembly cannot stay stale.
+  Always clean the App obj directory and publish output before a framework-dependent
+  publish: a stale self-contained `includedFrameworks` runtime config must never
+  replace the required `frameworks` section (the apphost then asks for an already
+  installed .NET runtime). `Test-UpgradeMetadata.ps1 -RuntimeConfigPath ...`
+  enforces this.
+  The release workflow uploads only this MSI; no ZIP or MSIX assets are attached.
 * The slnx maps the App project to `x64` (built-in C# projects otherwise map
   to AnyCPU, which the MSIX tooling rejects); Core and the tests build as
   Any CPU. Build the solution without `-p:Platform`.

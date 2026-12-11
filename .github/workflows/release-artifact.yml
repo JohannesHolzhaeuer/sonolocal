@@ -57,6 +57,7 @@ jobs:
             throw "Expected a non-empty release MSI at $msi."
           }
           Write-Output "Release MSI OK: $msi ($([math]::Round((Get-Item $msi).Length / 1MB, 1)) MiB)"
+          & installer/msi/Test-UpgradeMetadata.ps1 -MsiPath $msi -RuntimeConfigPath (Join-Path $env:TEMP 'transcribe\msi\publish\Transcribe.App.runtimeconfig.json')
 
       # Git Bash is retained for the release-management steps.
       - name: Ensure draft release exists

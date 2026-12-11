@@ -13,6 +13,9 @@
   -->
   <PropertyGroup>
     <OutputPath>$([System.IO.Path]::GetTempPath())transcribe\msi\out\</OutputPath>
+    <!-- Same-version replacement intentionally matches the current version (ICE61)
+         and defines REINSTALLMODE to replace equal-version files (ICE40). -->
+    <SuppressIces>ICE61;ICE40</SuppressIces>
     <DefineConstants>Version=$(Version);PayloadDir=$(PayloadDir);AppIcon=$(AppIcon);LicenseRtf=$(LicenseRtf);SetupDialogImage=$(SetupDialogImage);SetupBannerImage=$(SetupBannerImage)</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
