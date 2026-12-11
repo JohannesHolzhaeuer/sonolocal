@@ -261,7 +261,9 @@ public sealed class Provisioner
         }
 
         var valid = (releases ?? [])
-            .Where(r => !r.Draft && !r.Prerelease && !string.IsNullOrEmpty(r.TagName))
+            .Where(r => !r.Draft
+                && (spec.IncludePrereleases || !r.Prerelease)
+                && !string.IsNullOrEmpty(r.TagName))
             .ToList();
         if (valid.Count == 0)
         {

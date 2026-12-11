@@ -26,9 +26,11 @@
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <!-- Never change UpgradeCode: it links all transcribe MSI versions so a
-       newer MSI removes the older one on install (major upgrade; WiX v7
-       auto-generates a fresh ProductCode per build for exactly that).
+  <!-- Never change UpgradeCode: it links all transcribe MSI versions. A newer
+       MSI recognizes and replaces an older installation, including reinstallation
+       of the same semantic version (major upgrade; WiX v7 generates a fresh
+       ProductCode per release). afterInstallExecute keeps
+       the previous installation when the upgrade transaction fails and rolls back.
        ProductVersion follows Directory.Build.props (release-please). -->
   <!-- Codepage 65001 (UTF-8): keeps non-ASCII strings like the manufacturer
        name ("Holzhäuer") intact; the WiX v7 default codepage is 1252. -->
@@ -40,12 +42,32 @@
            Language="1033"
            Scope="perMachine">
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- AllowSameVersionUpgrades intentionally makes maximum and current version
+         equal for same-version replacement, so ICE61 is suppressed explicitly. -->
+
+    <MajorUpgrade Schedule="afterInstallExecute"
+                  AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- Extend the default omus mode: e also replaces files whose FileVersion is
+         equal. Rebuilt assemblies can have the same release version but different
+         content, and a successful product upgrade must still update the payload. -->
+    <Property Id="REINSTALLMODE" Value="emus" />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon" SourceFile="$(var.AppIcon)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/JohannesHolzhaeuer/transcribe-local" />
+
+    <!-- Reuse a previous custom install location during updates. The default
+         ProgramFiles64Folder/transcribe remains the fallback for fresh installs
+         and for a saved directory that no longer exists. -->
+    <Property Id="APPLICATIONFOLDER" Secure="yes">
+      <RegistrySearch Id="TranscribeInstallLocationSearch"
+                      Root="HKLM"
+                      Key="SOFTWARE\Johannes Holzhäuer\transcribe"
+                      Name="InstallLocation"
+                      Type="directory" />
+    </Property>
 
     <ui:WixUI Id="TranscribeUI_InstallDir" InstallDirectory="APPLICATIONFOLDER" />
     <Property Id="INSTALLSTARTMENUSHORTCUT" Value="1" Secure="yes" />

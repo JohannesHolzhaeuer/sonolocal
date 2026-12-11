@@ -9,7 +9,13 @@ namespace Transcribe.Core;
 /// <param name="Repo">GitHub "owner/repo" providing the releases.</param>
 /// <param name="BinaryNames">Acceptable executable base names.</param>
 /// <param name="BuildDir">Directory for source checkouts inside the build (temp) area.</param>
-public sealed record ToolSpec(string Name, string Repo, IReadOnlyList<string> BinaryNames, string BuildDir)
+/// <param name="IncludePrereleases">Whether GitHub prereleases are usable builds (llama.cpp publishes its rolling builds this way).</param>
+public sealed record ToolSpec(
+    string Name,
+    string Repo,
+    IReadOnlyList<string> BinaryNames,
+    string BuildDir,
+    bool IncludePrereleases = false)
 {
     /// <summary>GitHub releases API endpoint for this tool (30 newest releases).</summary>
     public string ReleasesApiUrl => $"https://api.github.com/repos/{Repo}/releases?per_page=30";
@@ -22,7 +28,7 @@ public static class Tools
         new("whisper", "ggerganov/whisper.cpp", ["whisper-cli", "main"], "whisper.cpp");
 
     public static readonly ToolSpec Llama =
-        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp");
+        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp", IncludePrereleases: true);
 
         /// <summary>
     /// ffmpeg (converts locally imported audio files to FLAC). Not part of

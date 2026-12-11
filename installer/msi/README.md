@@ -56,7 +56,12 @@ How it works:
 3. `TranscribeMsi.wixproj` (`WixToolset.Sdk`) is built with
    `dotnet build -p:Platform=x64`, restoring the WiX SDK and the UI extension
    from NuGet on first use. bin/obj go to `%TEMP%\transcribe\msi` as well.
-4. The MSI lands in `dist/`.
+4. `remove-item` of the project obj directory and the publish output guarantees
+   that no self-contained `runtimeconfig.json` leaks into this framework-dependent
+   payload. The final config must contain `runtimeOptions.frameworks` for both
+   `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App`. The app's EXE then
+   uses the installed runtimes instead of looking for `hostpolicy.dll` locally.
+5. The MSI lands in `dist/`.
 
 ## WiX version: v7 with explicit EULA acceptance
 
@@ -72,11 +77,48 @@ and keep the SDK/extension versions consistent.
 
 * `UpgradeCode` is fixed (`D1C62901-…`) — **never change it**, it links all
   versions of this installer.
-* The `ProductCode` is generated fresh on every build; combined with
-  `MajorUpgrade`, installing a newer MSI **removes the previous version**
-  first (standard major upgrade). Downgrades are blocked with a message.
+* The `ProductCode` is generated fresh on every build. `MajorUpgrade` detects an
+  existing installation through the stable `UpgradeCode` and **replaces the
+  previous version instead of installing side-by-side**.
+* `AllowSameVersionUpgrades="yes"` also recognizes a package with the **same
+  semantic version but a different ProductCode** as a real update, not a second
+  side-by-side installation. `Test-UpgradeMetadata.ps1` verifies the associated
+  `VersionMaxInclusive` flag.
+* `REINSTALLMODE=emus` extends MSI's default file rules to replace equal-version
+  files (`e`). Rebuilt assemblies can have different content despite sharing a
+  release FileVersion such as `0.16.0.0`; the default `o` would leave the old
+  binaries in place during a same-version upgrade.
+* `Schedule="afterInstallExecute"` installs the new version before removing old
+  components. If the upgrade transaction fails, removal is rolled back and the
+  previous installation stays available. Installation state in `%APPDATA%` is
+  never migrated or deleted. Downgrades are detected and blocked with a message.
 * The MSI has **no automatic update channel**: install a newer MSI manually
   (or wrap it in your enterprise deployment / WinGet flow).
+
+`Test-UpgradeMetadata.ps1` verifies this contract directly in the generated MSI
+through the read-only Windows Installer COM API: stable UpgradeCode, predecessor
+replacement with migration of feature states, same-version product and file
+replacement, downgrade detection and the 6501/`afterInstallExecute` scheduling.
+`release-artifact.yml` runs it on every release MSI. Run locally with:
+
+```powershell
+pwsh installer/msi/Test-UpgradeMetadata.ps1 -MsiPath dist/transcribe-<version>-windows-x64.msi `
+  -RuntimeConfigPath "$env:TEMP\transcribe\msi\publish\Transcribe.App.runtimeconfig.json"
+```
+
+## Install location and updates
+
+The installer does **not** reset an existing custom install directory during an
+upgrade. `APPLICATIONFOLDER` first evaluates `InstallLocation` under
+`HKLM\SOFTWARE\Johannes Holzhäuer\transcribe` using a 64-bit
+`RegistrySearch Type="directory"`. If that directory still exists, the upgrade
+runs there (for example `D:\app\transcribe`). If no saved directory exists, it
+falls back to `ProgramFiles64Folder/transcribe`, normally
+`C:\Program Files\transcribe`. The registry value is already recorded by each
+installation and is reused on subsequent upgrades.
+
+The release metadata test also checks this location search and its presence in
+`SecureCustomProperties`, alongside the major-upgrade and downgrade behavior.
 
 ## Notes and known gaps
 
@@ -88,14 +130,13 @@ and keep the SDK/extension versions consistent.
 * Code signing is a separate CI step (`signtool sign ...`), just like the
   MSIX signing in `release-artifact.yml`; an unsigned MSI shows a SmartScreen
   prompt more readily than the signed MSIX.
-* Verified locally: `wix msi validate` (standard ICE suite) is clean, and an
-  administrative extraction (`msiexec /a`) contains exactly the publish
-  output; the payload itself was smoke-tested (window opens with both
-  runtimes present). A full `msiexec /i` install/uninstall/relaunch cycle is
-  **not** covered here (needs elevation) and should be exercised once on a
-  test machine before the MSI is advertised widely.
+* Verified locally: `wix msi validate` (standard ICE suite) is clean, an
+  administrative extraction (`msiexec /a`) contains exactly the publish output,
+  and an equal-version MSI upgrade replaced the payload in a preserved custom
+  installation directory. The installed application subsequently opened and
+  stayed responsive. The uninstall path is **not** covered by that smoke test.
 
-## Wiring into CI / releases (not done yet)
+## Wiring into CI / releases
 
 The release workflow already builds and validates this project with
 `build-msi.ps1`, creates a draft release and uploads exactly
