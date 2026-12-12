@@ -55,6 +55,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Transcribe.Core\Transcribe.Core.csproj" />
+    <!-- AppWindow.SetIcon reads this file at runtime. ApplicationIcon embeds a
+         separate Win32 resource, so the file must also be in publish output. -->
+    <Content Update="Assets\app.ico"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The MSIX Identity Version is kept in sync with the MSBuild version (the

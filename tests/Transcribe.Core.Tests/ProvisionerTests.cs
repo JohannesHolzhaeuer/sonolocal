@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using Transcribe.Core;
 
 namespace Transcribe.Core.Tests;
@@ -1268,6 +1270,160 @@ public class ProvisionerTests
     public void DecideResume_MapsStatusToDecision(HttpStatusCode status, Provisioner.ResumeDecision expected)
     {
         Assert.Equal(expected, Provisioner.DecideResume(status));
+    }
+
+    private static HttpResponseMessage PartialResponse(long from, long to, long length, params byte[] body)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+        {
+            Content = new ByteArrayContent(body),
+        };
+        response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, length);
+        return response;
+    }
+
+    [Fact]
+    public void ValidateResumeResponse_AllowsOtherStatusesAndAMatchingRange()
+    {
+        using var ok = new HttpResponseMessage(HttpStatusCode.OK);
+        Provisioner.ValidateResumeResponse(ok, resumed: false, existing: 0); // no partial response to validate
+
+        using var partial = PartialResponse(from: 2, to: 3, length: 4, 1, 2);
+        Provisioner.ValidateResumeResponse(partial, resumed: true, existing: 2);
+        partial.Content.Headers.ContentLength = null; // chunked response: no body-length consistency check
+        Assert.Null(Record.Exception(() => Provisioner.ValidateResumeResponse(partial, resumed: true, existing: 2)));
+    }
+
+    [Fact]
+    public void ValidateResumeResponse_RejectsAnUnsolicitedPartialResponse()
+    {
+        using var response = PartialResponse(from: 0, to: 1, length: 4, 1, 2);
+
+        var exc = Assert.Throws<HttpRequestException>(() =>
+            Provisioner.ValidateResumeResponse(response, resumed: false, existing: 0));
+
+        Assert.Contains("without requesting a range", exc.Message);
+    }
+
+    [Fact]
+    public void ValidateResumeResponse_RejectsMissingRangeMetadata()
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.PartialContent)
+        {
+            Content = new ByteArrayContent([1, 2]),
+        };
+
+        var exc = Assert.Throws<HttpRequestException>(() =>
+            Provisioner.ValidateResumeResponse(response, resumed: true, existing: 2));
+
+        Assert.Contains("invalid resume offset; expected 2", exc.Message);
+    }
+
+    [Fact]
+    public void ValidateResumeResponse_RejectsAWrongResumeOffset()
+    {
+        using var response = PartialResponse(from: 4, to: 5, length: 6, 1, 2);
+
+        var exc = Assert.Throws<HttpRequestException>(() =>
+            Provisioner.ValidateResumeResponse(response, resumed: true, existing: 2));
+
+        Assert.Contains("invalid resume offset; expected 2", exc.Message);
+    }
+
+    [Fact]
+    public void ValidateResumeResponse_RejectsInconsistentRangeAndBodyLengths()
+    {
+        using var response = PartialResponse(from: 2, to: 3, length: 6, 1);
+
+        var exc = Assert.Throws<HttpRequestException>(() =>
+            Provisioner.ValidateResumeResponse(response, resumed: true, existing: 2));
+
+        Assert.Contains("Content-Range and Content-Length disagree", exc.Message);
+    }
+
+    [Fact]
+    public async Task AppendAsync_WhenARangeIsIgnoredTruncatesInsteadOfAppending()
+    {
+        using var dir = new TempDir();
+        var dest = dir.CreateFile("model.part", "old partial bytes");
+        using var response = new HttpResponseMessage
+        {
+            Content = new ByteArrayContent([1, 2, 3]),
+        };
+        using var digest = SHA256.Create();
+        var updates = new List<(long Done, long? Total)>();
+
+        await Provisioner.AppendAsync(
+            response, dest, digest, existing: 0,
+            (done, total) => updates.Add((done, total)), TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(dest));
+        Assert.Equal([(0L, (long?)3), (3L, 3L)], updates);
+    }
+
+    [Fact]
+    public async Task AppendAsync_AppendsAResumedBodyWhenTheTotalIsUnknown()
+    {
+        using var dir = new TempDir();
+        var dest = dir.CreateFile("model.part");
+        File.WriteAllBytes(dest, [1, 2]);
+        using var response = new HttpResponseMessage
+        {
+            Content = new ByteArrayContent([3, 4]),
+        };
+        response.Content.Headers.ContentLength = null;
+        using var digest = SHA256.Create();
+        var updates = new List<(long Done, long? Total)>();
+
+        await Provisioner.AppendAsync(
+            response, dest, digest, existing: 2,
+            (done, total) => updates.Add((done, total)), TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 2, 3, 4], File.ReadAllBytes(dest));
+        Assert.Equal(2, updates.Count);
+        Assert.Equal((2L, (long?)null), updates[0]);
+        Assert.Equal((4L, (long?)null), updates[1]);
+    }
+
+    [Fact]
+    public async Task AppendAsync_UsesTheInclusiveRangeEndWhenNoBodyLengthIsKnown()
+    {
+        using var dir = new TempDir();
+        var dest = dir.CreateFile("model.part");
+        File.WriteAllBytes(dest, [1]);
+        using var response = new HttpResponseMessage
+        {
+            Content = new ByteArrayContent([2]),
+        };
+        response.Content.Headers.ContentLength = null;
+        response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from: 1, to: 1); // bytes 1-1/*
+        using var digest = SHA256.Create();
+
+        await Provisioner.AppendAsync(
+            response, dest, digest, existing: 1, progress: null, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1, 2], File.ReadAllBytes(dest));
+    }
+
+    [Fact]
+    public async Task AppendAsync_AShortBodyIsAnErrorAndKeepsThePartialFile()
+    {
+        using var dir = new TempDir();
+        var dest = dir.CreateFile("model.part");
+        File.WriteAllBytes(dest, [1]);
+        using var response = new HttpResponseMessage
+        {
+            Content = new ByteArrayContent([2]),
+        };
+        response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from: 1, to: 1, length: 3);
+        using var digest = SHA256.Create();
+
+        var exc = await Assert.ThrowsAsync<HttpRequestException>(() => Provisioner.AppendAsync(
+            response, dest, digest, existing: 1, progress: null, TestContext.Current.CancellationToken));
+
+        Assert.Contains("download ended after 2 bytes", exc.Message);
+        Assert.Contains("announced 3", exc.Message);
+        Assert.Equal([1, 2], File.ReadAllBytes(dest));
     }
 
     // -- percent --------------------------------------------------------------

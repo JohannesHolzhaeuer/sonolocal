@@ -212,6 +212,32 @@ public class TranscriptCorrectorTests
     }
 
     [Fact]
+    public void Correct_GpuMemoryFailureRetriesSpellingCorrectionOnCpu()
+    {
+        using var dir = new TempDir();
+        var commands = new List<string[]>();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("t.txt", "helo wrld"), null, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onLogLine: _ => { },
+            streaming: (command, _, _, _, _) =>
+            {
+                commands.Add(command);
+                return commands.Count == 1
+                    ? (1, "ggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer", "")
+                    : (0, RealisticStdout, "");
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(2, commands.Count);
+        Assert.Equal("0", commands[1][Array.IndexOf(commands[1], "-ngl") + 1]);
+        Assert.Equal("hello world\n", File.ReadAllText(path));
+    }
+
+    [Fact]
     public void Correct_EmptyTranscriptThrows()
     {
         using var dir = new TempDir();
@@ -259,5 +285,112 @@ public class TranscriptCorrectorTests
                 (_, _, _) => (3, "model error"), _ => { }, 1, promptDir: dir.Path, cancellationToken: CancellationToken.None));
         Assert.Contains("llama failed (exit code 3)", exc.Message);
         Assert.Contains("model error", exc.Message);
+    }
+
+    // -- progress ------------------------------------------------------------------
+
+    [Fact]
+    public void PromptTranscript_TrimsAndClips()
+    {
+        Assert.Equal("hello", TranscriptCorrector.PromptTranscript("  hello  "));
+        var longText = new string('a', TranscriptCorrector.MaxTranscriptChars + 100);
+        Assert.Equal(
+            longText[..TranscriptCorrector.MaxTranscriptChars] + "\n[... transcript truncated ...]",
+            TranscriptCorrector.PromptTranscript(longText));
+    }
+
+    [Fact]
+    public void Correct_ReportsTheProgressOfTheGeneratedCharacters()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var percents = new List<int>();
+        string[]? command = null;
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            streaming: (_, _, _, _, _) => (0, "", ""),
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                command = cmd;
+                onStdoutChunk!("Loading model...\n"); // before the marker: no callback yet
+                onStdoutChunk!("> prompt\n<<TRANSCRIPT\nhelo wrld\nCORRECTION>>>");
+                onStdoutChunk!("hello");
+                onStdoutChunk!(" world and much more corrected text to run past the end");
+                return (0, "Loading model...\n> prompt\n<<TRANSCRIPT\nhelo wrld\nCORRECTION>>>hello world and much more corrected text to run past the end\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]", "");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(outPath, path);
+        // "helo wrld" is 9 characters: the marker alone is 0 %, "hello" is
+        // 5/9, then the cap holds the estimate at 99 until the run is done
+        Assert.Equal([0, 55, 99, 100], percents);
+        Assert.Equal("hello world and much more corrected text to run past the end\n", File.ReadAllText(outPath));
+    }
+
+    [Fact]
+    public void Correct_DoesNotRepeatTheSamePercent()
+    {
+        using var dir = new TempDir();
+        var percents = new List<int>();
+        // 1000 characters of transcript: the first generated chunks stay at 0 %
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("t.txt", new string('a', 1000)), null,
+            Path.Combine(dir.Path, "o.txt"),
+            (_, _, _) => (0, ""), _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("> prompt\n<<TRANSCRIPT\n" + new string('a', 1000) + "\nCORRECTION>>>");
+                onStdoutChunk!("hello");
+                onStdoutChunk!(" wo"); // still 0 %: not reported again
+                return (0, "> prompt\n<<TRANSCRIPT\n" + new string('a', 1000) + "\nCORRECTION>>>hello wo\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]", "");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        // the repeated 0 % is suppressed; the successful run reports 100
+        Assert.Equal([0, 100], percents);
+    }
+
+    [Fact]
+    public void Correct_GpuRetryRestartsTheProgress()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var percents = new List<int>();
+        var attempts = 0;
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("t.txt", "helo wrld"), null, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                attempts++;
+                onStdoutChunk!("> prompt\n<<TRANSCRIPT\nhelo wrld\nCORRECTION>>>");
+                return attempts == 1
+                    ? (1, "> prompt\n<<TRANSCRIPT\nhelo wrld\nCORRECTION>>>\nggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer", "")
+                    : (0, "> prompt\n<<TRANSCRIPT\nhelo wrld\nCORRECTION>>>hello world\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]", "");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(outPath, path);
+        // the GPU attempt reports the generated characters; the CPU retry
+        // generates the text from scratch, so the bar restarts at zero
+        Assert.Equal(2, attempts);
+        Assert.Equal([0, 0, 0, 100], percents);
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+    }
+
+    [Fact]
+    public void Correct_WithProgressUsesTheDefaultChunkSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            TranscriptCorrector.Correct(
+                "definitely-not-a-real-binary", "m.gguf", dir.CreateFile("t.txt", "x"), null,
+                Path.Combine(dir.Path, "o.txt"),
+                (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
+                onProgress: _ => { }, cancellationToken: CancellationToken.None));
+        Assert.Contains("llama failed (exit code 1)", exc.Message);
     }
 }

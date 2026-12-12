@@ -196,7 +196,13 @@ public sealed partial class ModelsPage : WizardPage
 
         context.Language = language.Value;
         _recommendation = Models.Recommend(context.System, context.Backend, language.Value);
-        Select(LlamaBox, _recommendation.Llama.File);
+        var selectedFile = (LlamaBox.SelectedItem as ComboItem)?.Value
+            ?? context.LlamaModel
+            ?? _recommendation.Llama.File;
+        var selected = Models.Resolve("llama", selectedFile);
+        Select(
+            LlamaBox,
+            Models.LlamaForRecordingLanguage(selected, context.System, context.Backend, language.Value).File);
         ApplyToContext();
         RaiseStateChanged();
     }

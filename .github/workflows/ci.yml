@@ -79,6 +79,13 @@ jobs:
       - name: Test (xunit v3 + coverlet)
         run: dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -c Release -p:CollectCoverage=true
 
+      # MC/DC gate: every decision line of Transcribe.Core must show 100 %
+      # condition coverage in the cobertura report the test step just wrote.
+      # See scripts/Test-Mcdc.ps1 for why this is MC/DC for short-circuit C#.
+      - name: MC/DC gate (every decision fully covered)
+        shell: pwsh
+        run: pwsh scripts/Test-Mcdc.ps1
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v7
         with:

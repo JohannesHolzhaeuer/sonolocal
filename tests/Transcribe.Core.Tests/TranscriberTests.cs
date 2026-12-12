@@ -128,6 +128,20 @@ public class TranscriberTests
         Assert.Equal(shouldParse ? expected : 0, percent);
     }
 
+    [Theory]
+    [InlineData("[00:00:00.000 --> 00:00:02.000]  Hello world.", true, "Hello world.")]
+    [InlineData("  [00:00:02.000 --> 00:00:04.000]\t Zweite Zeile ", true, "Zweite Zeile")]
+    [InlineData("whisper_print_timings: total time = 42 ms", false, "")]
+    [InlineData("[00:00:00.000 --> 00:00:02.000]   ", false, "")]
+    [InlineData("[not a segment] ignored", false, "")]
+    [InlineData("[00:00:00.000 --> 00:00:02.000  missing bracket", false, "")]
+    public void TryParseTranscriptSegment_ReadsOnlyCompletedSegments(
+        string line, bool shouldParse, string expected)
+    {
+        Assert.Equal(shouldParse, Transcriber.TryParseTranscriptSegment(line, out var text));
+        Assert.Equal(expected, text);
+    }
+
     [Fact]
     public void Transcribe_WithProgressStreamsThePercentLines()
     {
@@ -197,6 +211,97 @@ public class TranscriberTests
         Assert.Equal(ExpectedLogLines, logLines);
         // no progress callback: the verbose lines are logged, no progress flag
         Assert.DoesNotContain("--print-progress", command!);
+    }
+
+    [Fact]
+    public void Transcribe_WithLiveOutputGrowsTheTranscriptAfterEverySegment()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var snapshots = new List<string>();
+
+        var transcript = Transcriber.Transcribe(
+            "whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName,
+            runner: (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4,
+            onOutput: snapshots.Add,
+            streaming: (_, _, stdout, stderr, _) =>
+            {
+                stdout!("not a transcript segment");
+                stdout!("[00:00:00.000 --> 00:00:02.000]  Hello.");
+                Assert.Equal("Hello.\n", File.ReadAllText(baseName + ".txt"));
+                stdout!("[00:00:02.000 --> 00:00:04.000]  World.");
+                stderr!("whisper_print_timings: total time = 42 ms");
+                return (0, "captured stdout", "captured stderr");
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(baseName + ".txt", transcript);
+        Assert.Equal(["Hello.\n", "Hello.\nWorld.\n"], snapshots);
+        Assert.Equal("Hello.\nWorld.\n", File.ReadAllText(transcript));
+    }
+
+    [Fact]
+    public void Transcribe_FailureDeletesThePartialLiveTranscript()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+
+        var exc = Assert.Throws<ProcessingException>(() => Transcriber.Transcribe(
+            "whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4,
+            onOutput: _ => { },
+            streaming: (_, _, stdout, _, _) =>
+            {
+                stdout!("[00:00:00.000 --> 00:00:02.000]  incomplete");
+                Assert.True(File.Exists(baseName + ".txt"));
+                return (3, "out of memory", "");
+            },
+            cancellationToken: CancellationToken.None));
+
+        Assert.Contains("whisper failed (exit code 3)", exc.Message);
+        Assert.False(File.Exists(baseName + ".txt"));
+    }
+
+    [Fact]
+    public void Transcribe_FailureRestoresThePreviousTranscriptAndLiveView()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        File.WriteAllText(baseName + ".txt", "previous complete transcript");
+        var snapshots = new List<string>();
+
+        Assert.Throws<ProcessingException>(() => Transcriber.Transcribe(
+            "whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4,
+            onOutput: snapshots.Add,
+            streaming: (_, _, stdout, _, _) =>
+            {
+                stdout!("[00:00:00.000 --> 00:00:02.000]  partial replacement");
+                return (3, "out of memory", "");
+            },
+            cancellationToken: CancellationToken.None));
+
+        Assert.Equal("previous complete transcript", File.ReadAllText(baseName + ".txt"));
+        Assert.Equal(["partial replacement\n", "previous complete transcript"], snapshots);
+    }
+
+    [Fact]
+    public void Transcribe_FailureWithoutLiveViewAlsoRestoresThePreviousTranscript()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        File.WriteAllText(baseName + ".txt", "previous complete transcript");
+
+        var exc = Assert.Throws<ProcessingException>(() => Transcriber.Transcribe(
+            "whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName,
+            (_, _, _) => (3, "out of memory"),
+            _ => { }, 4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("whisper failed (exit code 3)", exc.Message);
+        Assert.Equal("previous complete transcript", File.ReadAllText(baseName + ".txt"));
     }
 
     [Fact]

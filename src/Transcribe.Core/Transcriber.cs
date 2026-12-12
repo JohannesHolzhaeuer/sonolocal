@@ -110,6 +110,30 @@ public static class Transcriber
     }
 
     /// <summary>
+    /// Extracts the text from one completed whisper stdout segment
+    /// (<c>[00:00:00.000 --&gt; 00:00:02.000]  Hello</c>). Diagnostic lines and
+    /// blank segments are ignored.
+    /// </summary>
+    public static bool TryParseTranscriptSegment(string line, out string text)
+    {
+        text = "";
+        var trimmed = line.TrimStart();
+        if (trimmed.StartsWith('[') is false)
+        {
+            return false;
+        }
+
+        var close = trimmed.IndexOf(']');
+        if (close < 0 || trimmed[..close].Contains("-->", StringComparison.Ordinal) is false)
+        {
+            return false;
+        }
+
+        text = trimmed[(close + 1)..].Trim();
+        return text.Length > 0;
+    }
+
+    /// <summary>
     /// How many identical lines in a row count as whisper's repetition loop:
     /// on hard-to-decode audio (quiet or noisy stretches) the decoder can get
     /// stuck and emit the same line hundreds of times. A real conversation
@@ -164,11 +188,15 @@ public static class Transcriber
     /// resulting <c>&lt;transcriptBase&gt;.txt</c>. When <paramref name="onProgress"/>
     /// is given, whisper runs with <c>--print-progress</c> and the percentage
     /// from its stderr lines is reported through the callback. When
-    /// <paramref name="onProgress"/> or <paramref name="onLogLine"/> is given,
-    /// the process goes through the streaming seam (not <paramref name="runner"/>)
-    /// and every stderr line - whisper's verbose output - is delivered to
-    /// <paramref name="onLogLine"/> when it is set. Repetition loops in the
-    /// resulting transcript are collapsed (see
+    /// <paramref name="onProgress"/>, <paramref name="onLogLine"/> or
+    /// <paramref name="onOutput"/> is given, the process goes through the
+    /// streaming seam (not <paramref name="runner"/>) and every stderr line -
+    /// whisper's verbose output - is delivered to <paramref name="onLogLine"/>
+    /// when it is set. With <paramref name="onOutput"/>, every completed stdout
+    /// segment also updates the transcript file and reports its full clean text.
+    /// Failure or cancellation removes a new partial file, or restores the
+    /// previous non-empty transcript when this was a re-transcription.
+    /// Repetition loops in the resulting transcript are collapsed (see
     /// <see cref="DeduplicateRepeatedLines"/>). The recording's language goes
     /// to whisper's <c>-l</c> flag (<paramref name="language"/>, default
     /// <c>auto</c> = auto-detect); <paramref name="vad"/> (with the Silero
@@ -191,53 +219,88 @@ public static class Transcriber
         string language = "auto",
         VadSettings? vad = null,
         string? vadModel = null,
+        Action<string>? onOutput = null,
         CancellationToken cancellationToken = default)
     {
         milestone($"transcribing {Path.GetFileName(audio)} ...");
-        int rc;
-        string output;
-        // the plain runner has no cancellation token, so a cancellable run goes
-        // through the streaming seam (which forwards the token to the process)
-        if (onProgress is null && onLogLine is null && !cancellationToken.CanBeCanceled)
-        {
-            (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                language: language, vad: vad, vadModel: vadModel), null, timeoutMs);
-        }
-        else
-        {
-            var (streamRc, stdout, stderr) = (streaming ??= ProcessRunner.DefaultStreamingRunner("whisper"))(
-                BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
-                    progress: onProgress is not null, language: language, vad: vad, vadModel: vadModel),
-                timeoutMs,
-                onStdoutLine: null,
-                onStderrLine: line =>
-                {
-                    if (onProgress is not null && TryParseProgress(line, out var percent))
-                    {
-                        onProgress(percent);
-                    }
-
-                    onLogLine?.Invoke(line);
-                },
-                cancellationToken);
-            rc = streamRc;
-            output = stdout + "\n" + stderr;
-        }
-
-        if (rc != 0)
-        {
-            throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");
-        }
-
         var transcript = transcriptBase + ".txt";
-        if (!File.Exists(transcript) || new FileInfo(transcript).Length == 0)
+        var liveTranscript = onOutput is null ? null : new System.Text.StringBuilder();
+        var previousTranscript = File.Exists(transcript) && new FileInfo(transcript).Length > 0
+            ? File.ReadAllText(transcript)
+            : null;
+        try
         {
-            throw new ProcessingException("whisper finished, but produced no transcript");
-        }
+            int rc;
+            string output;
+            // the plain runner has no cancellation token, so a cancellable run goes
+            // through the streaming seam (which forwards the token to the process)
+            if (onProgress is null && onLogLine is null && onOutput is null && !cancellationToken.CanBeCanceled)
+            {
+                (rc, output) = runner(BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
+                    language: language, vad: vad, vadModel: vadModel), null, timeoutMs);
+            }
+            else
+            {
+                var (streamRc, stdout, stderr) = (streaming ??= ProcessRunner.DefaultStreamingRunner("whisper"))(
+                    BuildCommand(whisper, model, audio, transcriptBase, threads, initialPrompt,
+                        progress: onProgress is not null, language: language, vad: vad, vadModel: vadModel),
+                    timeoutMs,
+                    onStdoutLine: liveTranscript is null ? null : line =>
+                    {
+                        if (TryParseTranscriptSegment(line, out var text))
+                        {
+                            liveTranscript.Append(text).Append('\n');
+                            var preview = DeduplicateRepeatedLines(liveTranscript.ToString());
+                            // The real output file grows with every completed whisper segment.
+                            File.WriteAllText(transcript, preview);
+                            onOutput!(preview);
+                        }
+                    },
+                    onStderrLine: line =>
+                    {
+                        if (onProgress is not null && TryParseProgress(line, out var percent))
+                        {
+                            onProgress(percent);
+                        }
 
-        WriteTsvFromJson(transcriptBase);
-        CollapseRepetitionLoop(transcript);
-        return transcript;
+                        onLogLine?.Invoke(line);
+                    },
+                    cancellationToken);
+                rc = streamRc;
+                output = stdout + "\n" + stderr;
+            }
+
+            if (rc != 0)
+            {
+                throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");
+            }
+
+            if (!File.Exists(transcript) || new FileInfo(transcript).Length == 0)
+            {
+                throw new ProcessingException("whisper finished, but produced no transcript");
+            }
+
+            WriteTsvFromJson(transcriptBase);
+            CollapseRepetitionLoop(transcript);
+            return transcript;
+        }
+        catch
+        {
+            // Retranscribing an older transcript must not destroy the last good
+            // version; a newly started run must not leave an idempotent partial.
+            if (previousTranscript is null)
+            {
+                Provisioner.TryDelete(transcript);
+                onOutput?.Invoke("");
+            }
+            else
+            {
+                File.WriteAllText(transcript, previousTranscript);
+                onOutput?.Invoke(previousTranscript);
+            }
+
+            throw;
+        }
     }
 
     /// <summary>

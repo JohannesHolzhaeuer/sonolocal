@@ -8,16 +8,23 @@ public sealed record ModelDownloadProgress(ModelInfo Model, long BytesDownloaded
 /// <c>&lt;models&gt;/&lt;family&gt;/</c> (whisper <c>.bin</c>, llama <c>.gguf</c>).
 /// The default model root is <c>&lt;base&gt;/models</c>; a custom root can be
 /// supplied for machines where the application-data drive has too little space.
-/// Files are downloaded to a <c>.part</c> sibling and moved into place, so a
-/// cached model is always complete and a failed download leaves no half file
-/// behind. The download seam is injectable (no real network in tests).
+/// Files are downloaded to a <c>.part</c> sibling and moved into place only
+/// after the complete response arrives, so a cached model is always complete.
+/// Transient failures retry automatically and preserve the partial file; a
+/// later run resumes it with an HTTP range request. A checksum mismatch deletes
+/// the bad partial and starts afresh. The download seam is injectable (no real
+/// network in tests).
 /// </summary>
 public sealed class ModelStore
 {
+    /// <summary>Initial attempt plus two automatic resumes after a transient failure.</summary>
+    public const int MaxDownloadAttempts = 3;
+
     private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Action<string> _milestone;
     private readonly Action<double?>? _progress;
     private readonly Action<ModelDownloadProgress>? _downloadProgress;
+    private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
 
     /// <summary>Base directory (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
@@ -31,7 +38,8 @@ public sealed class ModelStore
         Action<string>? milestone = null,
         Action<double?>? progress = null,
         string? modelsDir = null,
-        Action<ModelDownloadProgress>? downloadProgress = null)
+        Action<ModelDownloadProgress>? downloadProgress = null,
+        Func<TimeSpan, CancellationToken, Task>? retryDelay = null)
     {
         BaseDir = baseDir;
         ModelsDir = modelsDir ?? ModelsRoot(baseDir);
@@ -39,6 +47,7 @@ public sealed class ModelStore
         _milestone = milestone ?? (_ => { });
         _progress = progress;
         _downloadProgress = downloadProgress;
+        _retryDelay = retryDelay ?? Task.Delay;
     }
 
     /// <summary>The default model root below an application base directory.</summary>
@@ -60,7 +69,7 @@ public sealed class ModelStore
         foreach (var file in model.Files)
         {
             var path = Path.Combine(ModelsDir, model.Family, file);
-            if (File.Exists(path))
+            if (File.Exists(path) && new FileInfo(path).Length > 0)
             {
                 continue;
             }
@@ -81,21 +90,47 @@ public sealed class ModelStore
             }
 
             string sha256;
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                sha256 = await _downloadFile(model.DownloadUrlFor(file), part, OnProgress(model), cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception exc)
-            {
-                throw new ProvisionException($"could not download model {model.Name} ({file}): {exc.Message}");
+                try
+                {
+                    sha256 = await _downloadFile(
+                        model.DownloadUrlFor(file), part, OnProgress(model), cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(cancellationToken);
+                }
+                catch (Exception exc) when (
+                    IsTransientDownloadError(exc) && attempt < MaxDownloadAttempts)
+                {
+                    var existing = File.Exists(part) ? new FileInfo(part).Length : 0;
+                    _milestone(
+                        $"model download {model.Name} interrupted ({exc.Message}); " +
+                        $"restarting at {Provisioner.HumanSize(existing)} " +
+                        $"(attempt {attempt + 1}/{MaxDownloadAttempts}) ...");
+                    await _retryDelay(TimeSpan.FromSeconds(attempt), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exc)
+                {
+                    throw new ProvisionException(
+                        $"could not download model {model.Name} ({file}): {exc.Message} " +
+                        $"(download attempt {attempt}/{MaxDownloadAttempts}); " +
+                        "retry to resume the partial file");
+                }
             }
 
             Provisioner.VerifySha256(part, sha256, file == model.File ? model.Sha256 : null, file);
-            File.Move(part, path);
+            File.Move(part, path, overwrite: true);
+            Provisioner.TryDelete(part + ".etag");
         }
 
         return ModelPath(model);
     }
+
+    private static bool IsTransientDownloadError(Exception exc) =>
+        exc is HttpRequestException or IOException or TimeoutException or OperationCanceledException;
 
     private Action<long, long?>? OnProgress(ModelInfo model)
     {

@@ -806,6 +806,37 @@ public sealed class Provisioner
     };
 
     /// <summary>
+    /// Rejects a partial response that cannot belong to the requested resumed
+    /// prefix. This prevents appending a different range or accepting a partial
+    /// representation when no range was requested at all.
+    /// </summary>
+    internal static void ValidateResumeResponse(HttpResponseMessage response, bool resumed, long existing)
+    {
+        if (response.StatusCode != HttpStatusCode.PartialContent)
+        {
+            return;
+        }
+
+        var range = response.Content.Headers.ContentRange;
+        if (!resumed)
+        {
+            throw new HttpRequestException("received a partial response without requesting a range");
+        }
+
+        if (range?.From != existing)
+        {
+            throw new HttpRequestException(
+                $"server returned an invalid resume offset; expected {existing}");
+        }
+
+        if (response.Content.Headers.ContentLength is { } body
+            && range.To.GetValueOrDefault() - existing + 1 != body)
+        {
+            throw new HttpRequestException("the partial response's Content-Range and Content-Length disagree");
+        }
+    }
+
+    /// <summary>
     /// Integer download percent (0–100), or <see langword="null"/> when the total is unknown.
     /// </summary>
     public static int? Percent(long done, long? total)
@@ -894,6 +925,7 @@ public sealed class Provisioner
         }
 
         var resume = existing > 0;
+        var representationTag = dest + ".etag";
         var retried = false;
         while (true)
         {
@@ -901,19 +933,38 @@ public sealed class Provisioner
             if (resume)
             {
                 request.Headers.Range = new RangeHeaderValue(existing, null);
+                if (File.Exists(representationTag)
+                    && EntityTagHeaderValue.TryParse(
+                        File.ReadAllText(representationTag).Trim(), out var tag)
+                    && tag.IsWeak is false)
+                {
+                    request.Headers.IfRange = new RangeConditionHeaderValue(tag);
+                }
             }
 
             using var response = await DownloadClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
                 .ConfigureAwait(false);
+            ValidateResumeResponse(response, resume, existing);
             switch (DecideResume(response.StatusCode))
             {
                 case ResumeDecision.Append:
+                    if (response.Headers.ETag is { } appendedTag)
+                    {
+                        File.WriteAllText(representationTag, appendedTag.ToString());
+                    }
+
                     await AppendAsync(response, dest, digest, existing, progress, cancellationToken)
                         .ConfigureAwait(false);
                     digest.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
                     return Convert.ToHexString(digest.Hash!).ToLowerInvariant();
                 case ResumeDecision.Restart:
+                    TryDelete(representationTag);
+                    if (response.Headers.ETag is { } restartedTag)
+                    {
+                        File.WriteAllText(representationTag, restartedTag.ToString());
+                    }
+
                     digest.Dispose();
                     digest = SHA256.Create();
                     existing = 0;
@@ -930,6 +981,7 @@ public sealed class Provisioner
 
                     retried = true;
                     TryDelete(dest);
+                    TryDelete(representationTag);
                     digest.Dispose();
                     digest = SHA256.Create();
                     existing = 0;
@@ -960,8 +1012,7 @@ public sealed class Provisioner
         }
     }
 
-    [ExcludeFromCodeCoverage]
-    private static async Task AppendAsync(
+    internal static async Task AppendAsync(
         HttpResponseMessage response,
         string dest,
         SHA256 digest,
@@ -969,11 +1020,13 @@ public sealed class Provisioner
         Action<long, long?>? progress,
         CancellationToken cancellationToken)
     {
-        long? total = response.Content.Headers.ContentLength is { } length ? existing + length : null;
+        long? total = response.Content.Headers.ContentRange is { } range
+            ? range.Length ?? (range.To.GetValueOrDefault() + 1)
+            : response.Content.Headers.ContentLength is { } length ? existing + length : null;
         var buffer = new byte[Chunk];
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await using var handle = new FileStream(
-            dest, FileMode.Append, FileAccess.Write, FileShare.None, Chunk, useAsync: true);
+            dest, existing > 0 ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, Chunk, useAsync: true);
         long done = existing;
         progress?.Invoke(done, total);
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -991,6 +1044,12 @@ public sealed class Provisioner
             done += read;
             progress?.Invoke(done, total);
             stall.CancelAfter(TimeSpan.FromSeconds(60));
+        }
+
+        if (total is { } expected && done != expected)
+        {
+            throw new HttpRequestException(
+                $"download ended after {done} bytes, but the server announced {expected}");
         }
     }
 

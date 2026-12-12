@@ -129,7 +129,10 @@ public class RecordingServiceTests : IDisposable
             Action<double?>? progress = null,
             ProcessRunner.StreamingRunner? streaming = null,
             Action<string>? logLine = null,
-            ProcessRunner.StreamingRunner? lineStreaming = null)
+            ProcessRunner.StreamingRunner? lineStreaming = null,
+            Action<LiveOutputUpdate>? liveOutput = null,
+            ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
+            Func<ToolSpec, ToolStatus>? checkTool = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -140,19 +143,23 @@ public class RecordingServiceTests : IDisposable
             RecordingsDir = _recordings.Path;
             WhisperModel = Models.WhisperModels[0].File;
             LlamaModel = Models.LlamaModels[0].File;
-            Service = CreateService(findTool, progress, streaming, logLine, lineStreaming);
+            Service = CreateService(
+                findTool, progress, streaming, logLine, lineStreaming, liveOutput, chunkStreaming, checkTool);
         }
 
         private RecordingService CreateService(
             Func<ToolSpec, string>? findTool,
             Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
-            Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming) =>
+            Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
+            Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
+            Func<ToolSpec, ToolStatus>? checkTool) =>
             new(
                 BaseDir,
                 RecordingsDir,
                 milestone: Milestones.Add,
                 progress: progress,
                 logLine: logLine,
+                liveOutput: liveOutput,
                 seams: new RecordingService.RecordingServiceSeams
                 {
                     Runner = ModelRunner.Run,
@@ -176,6 +183,8 @@ public class RecordingServiceTests : IDisposable
                     },
                     WhisperStreaming = streaming,
                     LineStreaming = lineStreaming,
+                    ChunkStreaming = chunkStreaming,
+                    CheckTool = checkTool,
                 });
 
         public RecordingService Service { get; set; }
@@ -348,15 +357,25 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task EnhanceAudioAsync_ReportsAnIndeterminateProgress()
+    public async Task EnhanceAudioAsync_ReportsTheConversionProgress()
     {
-        var progress = new List<double?>();
-        using var s = new Setup(null, progress: progress.Add);
+        var seen = new List<double?>();
+        using var s = new Setup(
+            null,
+            progress: seen.Add,
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                onStderrLine!("  Duration: 00:00:10.00, start: 0.000000, bitrate: 705 kb/s");
+                onStdoutLine!("out_time_us=2500000");
+                onStdoutLine!("out_time_us=20000000"); // beyond the duration: the cap holds it at 99
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=2500000\nout_time_us=20000000", "  Duration: 00:00:10.00");
+            });
         WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
 
         await s.Service.EnhanceAudioAsync("1730000000", cancellationToken: CancellationToken.None);
 
-        Assert.Contains(null, progress);
+        Assert.Equal(new List<double?> { null, 25, 99, 100 }, seen);
     }
 
     [Fact]
@@ -504,7 +523,7 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task CorrectTranscriptAsync_LogsLlamaLinesAndReportsProgress()
+    public async Task CorrectTranscriptAsync_ReportsTheCorrectionProgress()
     {
         var logLines = new List<string>();
         var progress = new List<double?>();
@@ -517,18 +536,54 @@ public class RecordingServiceTests : IDisposable
                 onStdoutLine!("generated text line");
                 onStderrLine!("llama banner line");
                 return (0, CorrectionStdout, "llama banner line");
+            },
+            chunkStreaming: (cmd, _, onStdoutChunk, onStderrLine, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("\nCORRECTED TEXT");
+                onStderrLine!("llama banner line");
+                return (0, CorrectionStdout, "llama banner line");
             });
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
 
         await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
 
-        Assert.Contains(null, progress);
+        // indeterminate while the model loads, then the corrected characters
+        // over the transcript's length ("helo wrld", 9 chars): empty preview,
+        // 14 generated chars are already past the end (capped), done
+        Assert.Equal(new List<double?> { null, 0, 99, 100 }, progress);
+        // the streaming generation goes out as chunks, so only stderr is logged line by line
         Assert.Collection(
             logLines,
-            line => Assert.Equal("[llama] generated text line", line),
             line => Assert.Equal("[llama] llama banner line", line));
         Assert.Equal("CORRECTED TEXT\n",
             File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_GpuRetryRestartsTheProgress()
+    {
+        var seen = new List<double?>();
+        var attempts = 0;
+        using var s = new Setup(
+            null,
+            progress: seen.Add,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                attempts++;
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                return attempts == 1
+                    ? (1, "banner\n> prompt with CORRECTION>>>\nggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer", "")
+                    : (0, CorrectionStdout, "");
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "helo wrld");
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        // the GPU attempt reports the generated characters; the CPU retry
+        // generates the text from scratch, so the bar restarts at zero
+        Assert.Equal(new List<double?> { null, 0, 0, 0, 100 }, seen);
+        Assert.Equal(2, attempts);
     }
 
     [Fact]
@@ -655,13 +710,19 @@ public class RecordingServiceTests : IDisposable
         Assert.Contains($"{id}: done", string.Join('\n', s.Milestones));
     }
 
-    [Fact]
-    public async Task ProcessItemsAsync_LocalSourceFileReusesAnExistingImport()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // conversion already removed the source; this is the Retry path
+    public async Task ProcessItemsAsync_LocalSourceFileReusesAnExistingImport(bool sourceExists)
     {
         using var s = new Setup(null);
         WriteRecordingFile(Path.Combine(s.RecordingsDir, "talk", "talk.flac"), "flac");
         var source = Path.Combine(s.BaseDir, "talk.mp3");
-        File.WriteAllText(source, "MP3");
+        if (sourceExists)
+        {
+            File.WriteAllText(source, "MP3");
+        }
+
         var item = new RecordingService.WorkItem(RecordingService.SanitizeId("talk"), "local", SourceFile: source);
 
         var done = await s.Service.ProcessItemsAsync([item], s.Whisper, s.Llama, cancellationToken: CancellationToken.None);
@@ -710,6 +771,88 @@ public class RecordingServiceTests : IDisposable
         Assert.Contains("processing local-1 ...", log);
         Assert.Contains("local-1: done", log);
         Assert.Contains("local-2: done", log);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_PublishesIncrementalAndFinalLiveOutput()
+    {
+        var updates = new List<LiveOutputUpdate>();
+        const string summaryPrefix = "banner\n> prompt TRANSCRIPT>>>";
+        const string summaryTiming = "[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]";
+        using var s = new Setup(
+            null,
+            streaming: (_, _, stdout, _, _) =>
+            {
+                stdout!("[00:00:00.000 --> 00:00:01.000]  Hello.");
+                stdout!("[00:00:01.000 --> 00:00:02.000]  World.");
+                return (0, "whisper stdout", "");
+            },
+            liveOutput: updates.Add,
+            chunkStreaming: (_, _, chunk, _, _) =>
+            {
+                chunk!(summaryPrefix + "\nSUM");
+                chunk("MARY");
+                chunk(" TEXT\n" + summaryTiming);
+                return (0, summaryPrefix + "\nSUMMARY TEXT\n" + summaryTiming, "");
+            });
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000")], s.Whisper, s.Llama,
+            cancellationToken: CancellationToken.None);
+
+        Assert.Contains(updates, u => u.Kind == LiveOutputKind.Transcript && u.Text == "Hello.\n");
+        Assert.Contains(updates, u => u.Kind == LiveOutputKind.Summary && u.Text == "SUM");
+        Assert.Contains(updates, u => u.Kind == LiveOutputKind.Summary && u.Text == "SUMMARY");
+        Assert.All(updates, u => Assert.Equal("1730000000", u.RecordingId));
+        Assert.Equal("Hello.\nWorld.\n", updates.Last(u => u.Kind == LiveOutputKind.Transcript).Text);
+        Assert.Equal("SUMMARY TEXT\n", updates.Last(u => u.Kind == LiveOutputKind.Summary).Text);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_CancellationDeletesThePartialLiveTranscript()
+    {
+        using var cts = new CancellationTokenSource();
+        var updates = new List<LiveOutputUpdate>();
+        using var s = new Setup(
+            null,
+            liveOutput: updates.Add,
+            streaming: (_, _, stdout, _, _) =>
+            {
+                stdout!("[00:00:00.000 --> 00:00:01.000]  incomplete");
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.TranscribeAsync(
+            "1730000000", s.Whisper, cancellationToken: cts.Token));
+
+        Assert.False(File.Exists(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Equal("", updates.Last(u => u.Kind == LiveOutputKind.Transcript).Text);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_CancellationDeletesThePartialLiveSummary()
+    {
+        using var cts = new CancellationTokenSource();
+        var updates = new List<LiveOutputUpdate>();
+        using var s = new Setup(
+            null,
+            liveOutput: updates.Add,
+            chunkStreaming: (_, _, chunk, _, _) =>
+            {
+                chunk!("banner\nTRANSCRIPT>>>\nincomplete");
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.SummarizeAsync(
+            "1730000000", s.Llama, cancellationToken: cts.Token));
+
+        Assert.False(File.Exists(Recordings.SummaryPath(s.RecordingsDir, "1730000000")));
+        Assert.Equal("", updates.Last(u => u.Kind == LiveOutputKind.Summary).Text);
     }
 
     [Fact]
@@ -1028,16 +1171,25 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ImportAsync_ReportsAnIndeterminateProgress()
+    public async Task ImportAsync_ReportsTheConversionProgress()
     {
         var seen = new List<double?>();
-        using var s = new Setup(null, progress: seen.Add);
+        using var s = new Setup(
+            null,
+            progress: seen.Add,
+            lineStreaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                onStderrLine!("  Duration: 00:00:04.00, start: 0.000000, bitrate: 96 kb/s");
+                onStdoutLine!("out_time_us=1000000");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=1000000", "  Duration: 00:00:04.00");
+            });
         var source = Path.Combine(s.BaseDir, "talk.mp3");
         File.WriteAllText(source, "MP3");
 
         await s.Service.ImportAsync(source, cancellationToken: CancellationToken.None);
 
-        Assert.Equal(new List<double?> { null }, seen);
+        Assert.Equal(new List<double?> { null, 25, 100 }, seen);
     }
 
     [Fact]
@@ -1250,6 +1402,33 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task AttributeSpeakersAsync_CancelledLiveRetranscriptionRestoresTheOriginalTranscript()
+    {
+        using var cts = new CancellationTokenSource();
+        var updates = new List<LiveOutputUpdate>();
+        using var s = new Setup(
+            null,
+            liveOutput: updates.Add,
+            streaming: (_, _, stdout, _, _) =>
+            {
+                stdout!("[00:00:00.000 --> 00:00:01.000]  incomplete replacement");
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            });
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "ORIGINAL TRANSCRIPT");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.AttributeSpeakersAsync(
+            "1730000000", s.Whisper, hfToken: "hf_1", cancellationToken: cts.Token));
+
+        Assert.Equal(
+            "ORIGINAL TRANSCRIPT",
+            File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Equal("ORIGINAL TRANSCRIPT", updates.Last(u => u.Kind == LiveOutputKind.Transcript).Text);
+    }
+
+    [Fact]
     public async Task AttributeSpeakersAsync_RerunsWhisperWhenTheTsvHasNoLines()
     {
         using var s = new Setup(null);
@@ -1395,6 +1574,38 @@ public class RecordingServiceTests : IDisposable
             Speakers = new Dictionary<string, string> { ["SPEAKER_00"] = "Anna" },
         }, s.BaseDir);
         Assert.Equal("Anna", s.Service.SpeakerNames("1730000000")!["SPEAKER_00"]);
+    }
+
+    [Fact]
+    public void SpeakersNeedNames_OnlyWhenASpeakerHasNoSavedName()
+    {
+        using var s = new Setup(null);
+        // no attribution sidecars: nothing to name
+        Assert.False(s.Service.SpeakersNeedNames("1730000000"));
+
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+
+        // attributed, but nothing saved yet
+        Assert.True(s.Service.SpeakersNeedNames("1730000000"));
+
+        // only one of the two speakers named
+        AppState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string> { ["SPEAKER_00"] = "Anna" },
+        }, s.BaseDir);
+        Assert.True(s.Service.SpeakersNeedNames("1730000000"));
+
+        // every speaker named
+        AppState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string>
+            {
+                ["SPEAKER_00"] = "Anna",
+                ["SPEAKER_01"] = "Ben",
+            },
+        }, s.BaseDir);
+        Assert.False(s.Service.SpeakersNeedNames("1730000000"));
     }
 
     [Fact]
@@ -1582,6 +1793,66 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_DoesNotAskAgainWhenEverySpeakerIsNamed()
+    {
+        using var s = new Setup(null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        AppState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string>
+            {
+                ["SPEAKER_00"] = "Anna",
+                ["SPEAKER_01"] = "Ben",
+            },
+        }, s.BaseDir);
+        var asked = false;
+
+        var done = await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama,
+            attributeSpeakers: true, hfToken: "hf_1",
+            nameSpeakers: (_, _) =>
+            {
+                asked = true;
+                return Task.CompletedTask;
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(1, done);
+        Assert.False(asked); // the attribution step relabeled with the saved names
+        Assert.Equal("Anna: Hallo\nBen: Welt\n", File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Contains("1730000000: speakers already named - keeping the saved names", s.Milestones);
+        Assert.DoesNotContain("1730000000: assign speaker names", s.Milestones);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_AsksAgainWhileASpeakerIsStillUnnamed()
+    {
+        using var s = new Setup(null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        AppState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string> { ["SPEAKER_00"] = "Anna" },
+        }, s.BaseDir);
+        var named = new List<string>();
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local")], s.Whisper, s.Llama,
+            attributeSpeakers: true, hfToken: "hf_1",
+            nameSpeakers: (id, _) =>
+            {
+                named.Add(id);
+                return Task.CompletedTask;
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal("1730000000", Assert.Single(named));
+        Assert.Contains("1730000000: assign speaker names", s.Milestones);
+        Assert.Equal("Anna: Hallo\nSpeaker 2: Welt\n", File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
     public async Task ProcessItemsAsync_DoesNotAttributeByDefault()
     {
         using var s = new Setup(null);
@@ -1672,6 +1943,27 @@ public class RecordingServiceTests : IDisposable
         // 16 GiB RAM -> the biggest Qwen3 that fits (8B); s.Llama is the English-centric default
         var llamaCommand = s.ModelRunner.Commands.First(c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
         Assert.Contains("Qwen3-8B-Q4_K_M.gguf", llamaCommand);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_NonEnglishItemKeepsTheSelectedQwenQuantization()
+    {
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b12969"));
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var system = new SystemInfo("windows", "x86_64", 8, 32L * 1024 * 1024 * 1024, []);
+        var selected = Models.LlamaModels.Single(m => m.Name.EndsWith("IQ3_XXS", StringComparison.Ordinal));
+        var recommendedInstead = Models.LlamaForLanguage(system, "cpu", "de");
+        Assert.NotNull(recommendedInstead);
+        Assert.NotEqual(selected.File, recommendedInstead.File);
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Language: "de")],
+            s.Whisper, selected, system: system, cancellationToken: CancellationToken.None);
+
+        var llamaCommand = s.ModelRunner.Commands.Single(c => Path.GetFileNameWithoutExtension(c[0]) == "llama");
+        Assert.Contains(selected.File, llamaCommand);
+        Assert.DoesNotContain(recommendedInstead.File, llamaCommand);
     }
 
     [Fact]

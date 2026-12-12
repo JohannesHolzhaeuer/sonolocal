@@ -26,9 +26,26 @@ public static class ProcessRunner
         string toolName, IDictionary<string, string>? environment = null) =>
         (command, timeoutMs, onStdoutLine, onStderrLine, cancellationToken) =>
     {
-        var (returnCode, stdout, stderr) = Run(command, timeoutMs, environment, toolName, onStderrLine, onStdoutLine, cancellationToken);
+        var (returnCode, stdout, stderr) = Run(command, timeoutMs, environment, toolName, onStderrLine, onStdoutLine, cancellationToken: cancellationToken);
         return (returnCode, stdout, stderr);
     };
+
+    /// <summary>
+    /// A process seam that delivers stdout as soon as text arrives, without
+    /// waiting for a newline. Needed for llama's token-by-token generation;
+    /// stderr remains line-based because it carries diagnostics.
+    /// </summary>
+    public delegate (int ReturnCode, string Stdout, string Stderr) ChunkStreamingRunner(
+        string[] command, int timeoutMs, Action<string>? onStdoutChunk, Action<string>? onStderrLine,
+        CancellationToken cancellationToken);
+
+    /// <summary>The default chunk seam: stdout arrives in the chunks the tool flushes.</summary>
+    [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
+    public static ChunkStreamingRunner DefaultChunkStreamingRunner(
+        string toolName, IDictionary<string, string>? environment = null) =>
+        (command, timeoutMs, onStdoutChunk, onStderrLine, cancellationToken) =>
+            Run(command, timeoutMs, environment, toolName, onStderrLine,
+                onStdoutChunk: onStdoutChunk, cancellationToken: cancellationToken);
 
     /// <summary>
     /// A process seam that runs one command with a timeout and an optional
@@ -59,8 +76,9 @@ public static class ProcessRunner
     /// <summary>
     /// Runs one <paramref name="command"/> with a timeout, capturing both streams.
     /// When <paramref name="onStderrLine"/> or <paramref name="onStdoutLine"/> is
-    /// given, that stream is delivered line by line while the process runs
-    /// (whisper's progress lines and the model's generated text arrive this way).
+    /// given, that stream is delivered line by line while the process runs.
+    /// <paramref name="onStdoutChunk"/> instead delivers every stdout chunk as
+    /// soon as it is read, including chunks that do not end in a newline.
     /// </summary>
     [ExcludeFromCodeCoverage] // process I/O seam; the logic is tested via injected runners
     public static (int ReturnCode, string Stdout, string Stderr) Run(
@@ -70,6 +88,7 @@ public static class ProcessRunner
         string toolName = "the process",
         Action<string>? onStderrLine = null,
         Action<string>? onStdoutLine = null,
+        Action<string>? onStdoutChunk = null,
         CancellationToken cancellationToken = default)
     {
         try
@@ -119,13 +138,55 @@ public static class ProcessRunner
             });
             // read the streams on side threads: reading them sequentially can
             // deadlock once a pipe buffer fills up. A stream is captured whole
-            // (byte for byte) or line by line (with the line callback), never
-            // both.
+            // (byte for byte), line by line, or chunk by chunk. Chunked stdout
+            // is still captured whole so the final llama output parser is unchanged.
+            Exception? outputHandlerError = null;
+            bool Deliver(Action<string> handler, string value)
+            {
+                try
+                {
+                    handler(value);
+                    return true;
+                }
+                catch (Exception exc)
+                {
+                    // Both reader threads can fail; the first error is the useful one.
+                    Interlocked.CompareExchange(ref outputHandlerError, exc, null);
+                    try
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // the process already exited
+                    }
+
+                    return false;
+                }
+            }
+
             Thread Stream(
-                System.IO.StreamReader text, Action<string>? onLine,
+                System.IO.StreamReader text, Action<string>? onLine, Action<string>? onChunk,
                 System.Text.StringBuilder sinkWhole, System.Text.StringBuilder sinkLined) =>
                 new(() =>
                 {
+                    if (onChunk is not null)
+                    {
+                        var buffer = new char[256];
+                        int count;
+                        while ((count = text.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            var chunk = new string(buffer, 0, count);
+                            sinkWhole.Append(chunk);
+                            if (!Deliver(onChunk, chunk))
+                            {
+                                return;
+                            }
+                        }
+
+                        return;
+                    }
+
                     if (onLine is null)
                     {
                         sinkWhole.Append(text.ReadToEnd());
@@ -134,7 +195,11 @@ public static class ProcessRunner
 
                     while (text.ReadLine() is { } line)
                     {
-                        onLine(line);
+                        if (!Deliver(onLine, line))
+                        {
+                            return;
+                        }
+
                         sinkLined.AppendLine(line);
                     }
                 })
@@ -146,8 +211,8 @@ public static class ProcessRunner
             var stdoutLined = new System.Text.StringBuilder();
             var stderrWhole = new System.Text.StringBuilder();
             var stderrLined = new System.Text.StringBuilder();
-            var stdoutReader = Stream(process.StandardOutput, onStdoutLine, stdoutWhole, stdoutLined);
-            var stderrReader = Stream(process.StandardError, onStderrLine, stderrWhole, stderrLined);
+            var stdoutReader = Stream(process.StandardOutput, onStdoutLine, onStdoutChunk, stdoutWhole, stdoutLined);
+            var stderrReader = Stream(process.StandardError, onStderrLine, null, stderrWhole, stderrLined);
             stdoutReader.Start();
             stderrReader.Start();
 
@@ -177,6 +242,15 @@ public static class ProcessRunner
             stdoutReader.Join(TimeSpan.FromSeconds(5));
             stderrReader.Join(TimeSpan.FromSeconds(5));
             cancellationToken.ThrowIfCancellationRequested();
+            if (outputHandlerError is not null)
+            {
+                var capturedStderr = onStderrLine is null ? stderrWhole.ToString() : stderrLined.ToString();
+                return (
+                    1,
+                    onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),
+                    capturedStderr + $"\n{toolName} output handler failed: {outputHandlerError.Message}");
+            }
+
             return (
                 process.ExitCode,
                 onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),

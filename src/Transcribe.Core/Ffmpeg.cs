@@ -82,15 +82,24 @@ public static class Ffmpeg
     }
 
     /// <summary>The ffmpeg command line for one source &rarr; FLAC conversion.</summary>
-    public static string[] BuildConvertCommand(string ffmpeg, string source, string dest) =>
-    [
-        ffmpeg,
-        "-hide_banner", "-loglevel", "info", "-nostdin", "-y", // info: the stream info and the time= progress lines
-        "-i", source,
-        "-vn", // audio only (a video file yields its audio track)
-        "-c:a", "flac",
-        dest,
-    ];
+    public static string[] BuildConvertCommand(string ffmpeg, string source, string dest, bool withProgress = false)
+    {
+        var command = new List<string>
+        {
+            ffmpeg,
+            "-hide_banner", "-loglevel", "info", "-nostdin", "-y", // info: the stream info and the time= progress lines
+        };
+        if (withProgress)
+        {
+            // the machine-readable progress report on stdout (the banner's
+            // Duration on stderr gives the denominator); -nostats keeps the
+            // human stats line (which uses carriage returns) out of the log
+            command.AddRange(["-progress", "pipe:1", "-nostats"]);
+        }
+
+        command.AddRange(["-i", source, "-vn", "-c:a", "flac", dest]); // audio only (a video file yields its audio track)
+        return [.. command];
+    }
 
     /// <summary>
     /// The ffmpeg command line for one enhancement run: the source audio with
@@ -102,7 +111,7 @@ public static class Ffmpeg
     /// file for the same transcription).
     /// </summary>
     public static string[] BuildEnhanceCommand(
-        string ffmpeg, string source, string dest, AudioEnhanceSettings settings)
+        string ffmpeg, string source, string dest, AudioEnhanceSettings settings, bool withProgress = false)
     {
         var filters = new List<string>();
         if (settings.HighPass && settings.HighPassHz > 0)
@@ -128,12 +137,16 @@ public static class Ffmpeg
         {
             ffmpeg,
             "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
-            "-i", source,
-            "-vn",
-            "-af", string.Join(",", filters),
-            "-c:a", "flac",
-            dest,
         };
+        if (withProgress)
+        {
+            // the machine-readable progress report on stdout (the banner's
+            // Duration on stderr gives the denominator); -nostats keeps the
+            // human stats line (which uses carriage returns) out of the log
+            command.AddRange(["-progress", "pipe:1", "-nostats"]);
+        }
+
+        command.AddRange(["-i", source, "-vn", "-af", string.Join(",", filters), "-c:a", "flac", dest]);
         return [.. command];
     }
 
@@ -141,7 +154,12 @@ public static class Ffmpeg
     /// Converts <paramref name="source"/> to <paramref name="dest"/> (a <c>.flac</c> file).
     /// When <paramref name="onLogLine"/> is given, the process goes through the
     /// streaming seam and every line of ffmpeg's output (stream info, progress,
-    /// errors) is delivered to it.
+    /// errors) is delivered to it. When <paramref name="onProgress"/> is given,
+    /// ffmpeg also runs with <c>-progress pipe:1</c> and the conversion's
+    /// percentage is derived from the encoded position over the source's
+    /// duration - an exact measure, not an estimate. It stays below 100 while
+    /// converting and reports 100 only after a successful conversion; without
+    /// a parsable duration the caller keeps an indeterminate bar.
     /// </summary>
     public static string Convert(
         string ffmpeg,
@@ -152,13 +170,13 @@ public static class Ffmpeg
         int timeoutMs = DefaultTimeoutMs,
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
+        Action<int>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
         milestone($"converting {Path.GetFileName(source)} to FLAC ...");
-        var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
-            ? runner(BuildConvertCommand(ffmpeg, source, dest), null, timeoutMs)
-            : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
-                BuildConvertCommand(ffmpeg, source, dest), timeoutMs, onLogLine, cancellationToken);
+        var (rc, output) = RunFfmpeg(
+            BuildConvertCommand(ffmpeg, source, dest, withProgress: onProgress is not null),
+            timeoutMs, runner, onLogLine, streaming, onProgress, cancellationToken);
         if (rc != 0)
         {
             throw new ProcessingException($"ffmpeg failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -169,6 +187,7 @@ public static class Ffmpeg
             throw new ProcessingException("ffmpeg finished, but produced no audio file");
         }
 
+        onProgress?.Invoke(100);
         return dest;
     }
 
@@ -177,7 +196,12 @@ public static class Ffmpeg
     /// <c>.flac</c> file) with the <paramref name="settings"/> filter chain.
     /// When <paramref name="onLogLine"/> is given, the process goes through
     /// the streaming seam and every line of ffmpeg's output (stream info,
-    /// progress, errors) is delivered to it.
+    /// progress, errors) is delivered to it. When <paramref name="onProgress"/>
+    /// is given, ffmpeg also runs with <c>-progress pipe:1</c> and the run's
+    /// percentage is derived from the encoded position over the source's
+    /// duration - an exact measure, not an estimate. It stays below 100 while
+    /// converting and reports 100 only after a successful run; without a
+    /// parsable duration the caller keeps an indeterminate bar.
     /// </summary>
     public static string Enhance(
         string ffmpeg,
@@ -189,14 +213,12 @@ public static class Ffmpeg
         int timeoutMs = DefaultTimeoutMs,
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
+        Action<int>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
         milestone($"improving {Path.GetFileName(source)} (high-pass + loudness normalization) ...");
-        var command = BuildEnhanceCommand(ffmpeg, source, dest, settings);
-        var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
-            ? runner(command, null, timeoutMs)
-            : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
-                command, timeoutMs, onLogLine, cancellationToken);
+        var command = BuildEnhanceCommand(ffmpeg, source, dest, settings, withProgress: onProgress is not null);
+        var (rc, output) = RunFfmpeg(command, timeoutMs, runner, onLogLine, streaming, onProgress, cancellationToken);
         if (rc != 0)
         {
             throw new ProcessingException($"ffmpeg failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -207,6 +229,116 @@ public static class Ffmpeg
             throw new ProcessingException("ffmpeg finished, but produced no audio file");
         }
 
+        onProgress?.Invoke(100);
         return dest;
+    }
+
+    /// <summary>
+    /// Runs one ffmpeg command: through the plain runner when no live reporting
+    /// is needed, otherwise through the streaming seam. With
+    /// <paramref name="onProgress"/>, the <c>-progress</c> lines on stdout give
+    /// the encoded position while the banner's <c>Duration:</c> line on stderr
+    /// gives the total, so the percentage is exact.
+    /// </summary>
+    private static (int ReturnCode, string Output) RunFfmpeg(
+        string[] command, int timeoutMs, SystemDetector.Runner runner, Action<string>? onLogLine,
+        ProcessRunner.StreamingRunner? streaming, Action<int>? onProgress, CancellationToken cancellationToken)
+    {
+        if (onProgress is null)
+        {
+            return onLogLine is null && !cancellationToken.CanBeCanceled
+                ? runner(command, null, timeoutMs)
+                : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"),
+                    command, timeoutMs, onLogLine, cancellationToken);
+        }
+
+        long totalUs = 0;
+        var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("ffmpeg"))(
+            command, timeoutMs,
+            line =>
+            {
+                if (TryParseOutTimeUs(line, out var current) && totalUs > 0)
+                {
+                    onProgress((int)Math.Clamp(current * 100 / totalUs, 0, 99));
+                }
+
+                onLogLine?.Invoke(line);
+            },
+            line =>
+            {
+                if (TryParseDurationUs(line, out var total))
+                {
+                    totalUs = total;
+                }
+
+                onLogLine?.Invoke(line);
+            },
+            cancellationToken);
+        return (rc, stdout + "\n" + stderr);
+    }
+
+    /// <summary>
+    /// The total duration in microseconds from one ffmpeg banner line
+    /// (<c>  Duration: 00:05:23.00, start: ...</c>), or <see langword="false"/>
+    /// when the line carries no numeric duration.
+    /// </summary>
+    public static bool TryParseDurationUs(string line, out long totalUs)
+    {
+        totalUs = 0;
+        const string Marker = "Duration:";
+        var start = line.IndexOf(Marker, StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return false;
+        }
+
+        var text = line[(start + Marker.Length)..];
+        var end = text.IndexOf(',');
+        if (end >= 0)
+        {
+            text = text[..end];
+        }
+
+        if (!TimeSpan.TryParse(text.Trim(), CultureInfo.InvariantCulture, out var duration))
+        {
+            return false;
+        }
+
+        totalUs = duration.Ticks / 10; // 100 ns ticks to microseconds
+        return true;
+    }
+
+    /// <summary>
+    /// The encoded position in microseconds of one ffmpeg <c>-progress</c>
+    /// stdout line (<c>out_time_us=123456789</c>, or the clock format
+    /// <c>out_time=00:00:02.123456</c>), or <see langword="false"/> when the
+    /// line carries neither.
+    /// </summary>
+    public static bool TryParseOutTimeUs(string line, out long us)
+    {
+        us = 0;
+        const string Microseconds = "out_time_us=";
+        var index = line.IndexOf(Microseconds, StringComparison.Ordinal);
+        if (index >= 0)
+        {
+            return long.TryParse(
+                line[(index + Microseconds.Length)..].TrimEnd(), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out us);
+        }
+
+        const string Clock = "out_time=";
+        index = line.IndexOf(Clock, StringComparison.Ordinal);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        if (!TimeSpan.TryParse(line[(index + Clock.Length)..].TrimEnd(), CultureInfo.InvariantCulture, out var time))
+        {
+            return false;
+        }
+
+        us = time.Ticks / 10;
+        return true;
     }
 }

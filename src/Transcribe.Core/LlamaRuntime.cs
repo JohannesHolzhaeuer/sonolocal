@@ -44,6 +44,28 @@ public static class LlamaRuntime
     }
 
     /// <summary>
+    /// Whether a failed llama process reported that its GPU could not allocate
+    /// memory. Such a run can be retried safely with zero GPU layers; unrelated
+    /// model or prompt errors must not trigger a second inference attempt.
+    /// </summary>
+    public static bool IsGpuMemoryFailure(string output)
+    {
+        if (output.Contains("outofdevicememory", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("cuda_error_out_of_memory", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var reportsAllocationFailure = output.Contains("failed to allocate", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("unable to allocate", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("out of memory", StringComparison.OrdinalIgnoreCase);
+        var reportsGpuOutput = output.Contains("vulkan", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("cuda", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("ggml_backend", StringComparison.OrdinalIgnoreCase);
+        return reportsAllocationFailure && reportsGpuOutput;
+    }
+
+    /// <summary>
     /// Adds the Qwen4 inference contract: its large n-gram table stays on SSD,
     /// and reasoning is off so short summarization/correction budgets produce
     /// the requested output instead of an internal chain of thought.
