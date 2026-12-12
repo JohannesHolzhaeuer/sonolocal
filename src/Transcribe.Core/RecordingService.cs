@@ -1,5 +1,15 @@
 namespace Transcribe.Core;
 
+/// <summary>The output file shown by the processing page's live view.</summary>
+public enum LiveOutputKind
+{
+    Transcript,
+    Summary,
+}
+
+/// <summary>A full snapshot of one growing output file, safe to replace in the live view.</summary>
+public sealed record LiveOutputUpdate(string RecordingId, LiveOutputKind Kind, string Text);
+
 /// <summary>
 /// Drives the recordings workbench. Recordings are local audio: either already
 /// present in the recordings directory or still on the machine, where an
@@ -24,6 +34,7 @@ public sealed class RecordingService
     private readonly Func<string, (string Python, string Script)?> _findPyannote;
     private readonly Func<string, Task<ToolStatus>> _ensurePyannote;
     private readonly ProcessRunner.StreamingRunner? _lineStreaming;
+    private readonly ProcessRunner.ChunkStreamingRunner _chunkStreaming;
     private readonly OpenAiApi _openAi;
     private readonly Func<ToolSpec, ToolStatus> _checkTool;
 
@@ -68,11 +79,32 @@ public sealed class RecordingService
     /// </summary>
     public Action<string>? LogLine { get; }
 
+    /// <summary>
+    /// Full snapshots of the current recording's transcript and summary. Local
+    /// whisper updates after every segment; local llama updates while it emits
+    /// tokens. <see langword="null"/> when no live view listens.
+    /// </summary>
+    public Action<LiveOutputUpdate>? LiveOutput { get; }
+
     private readonly ProcessRunner.StreamingRunner _streaming;
 
     // Only the callers that created their log line callback (a non-null
     // LogLine) ever invoke this, so the invocation itself cannot miss.
     private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
+
+    private void PublishLiveOutput(string id, LiveOutputKind kind, string text) =>
+        LiveOutput?.Invoke(new LiveOutputUpdate(id, kind, text));
+
+    private void PublishLiveFile(string id, LiveOutputKind kind, string path)
+    {
+        if (LiveOutput is not null)
+        {
+            PublishLiveOutput(id, kind, File.ReadAllText(path));
+        }
+    }
+
+    private Action<string>? LiveOutputFor(string id, LiveOutputKind kind) =>
+        LiveOutput is null ? null : text => PublishLiveOutput(id, kind, text);
 
     /// <summary>
     /// The injectable seams of a <see cref="RecordingService"/>. Every property
@@ -91,6 +123,7 @@ public sealed class RecordingService
         public Func<string, Task<ToolStatus>>? EnsurePyannote { get; init; }
         public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
         public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
+        public ProcessRunner.ChunkStreamingRunner? ChunkStreaming { get; init; }
         public OpenAiApi? OpenAi { get; init; }
         public Func<ToolSpec, ToolStatus>? CheckTool { get; init; }
     }
@@ -102,7 +135,8 @@ public sealed class RecordingService
         Action<double?>? progress = null,
         Action<string>? logLine = null,
         RecordingServiceSeams? seams = null,
-        Action<ModelDownloadProgress>? modelDownloadProgress = null)
+        Action<ModelDownloadProgress>? modelDownloadProgress = null,
+        Action<LiveOutputUpdate>? liveOutput = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
@@ -111,8 +145,10 @@ public sealed class RecordingService
         Milestone = milestone ?? (_ => { });
         Progress = progress;
         LogLine = logLine;
+        LiveOutput = liveOutput;
         _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
         _lineStreaming = seams?.LineStreaming;
+        _chunkStreaming = seams?.ChunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama");
         _openAi = seams?.OpenAi ?? new OpenAiApi();
         _checkTool = seams?.CheckTool ?? (spec => new Provisioner(BaseDir).Check(spec));
         _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
@@ -153,6 +189,8 @@ public sealed class RecordingService
         }
 
         var transcript = Recordings.TranscriptPath(RecordingsDir, id);
+        PublishLiveOutput(id, LiveOutputKind.Transcript,
+            File.Exists(transcript) ? File.ReadAllText(transcript) : "");
         if (File.Exists(transcript) && new FileInfo(transcript).Length > 0)
         {
             Milestone($"{id}: transcript already exists");
@@ -162,7 +200,10 @@ public sealed class RecordingService
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
         if (WhisperApi.Enabled)
         {
-            return await TranscribeApiAsync(id, audio, transcript, initialPrompt, language, cancellationToken).ConfigureAwait(false);
+            var apiTranscript = await TranscribeApiAsync(
+                id, audio, transcript, initialPrompt, language, cancellationToken).ConfigureAwait(false);
+            PublishLiveFile(id, LiveOutputKind.Transcript, apiTranscript);
+            return apiTranscript;
         }
 
         var whisper = _findTool(Tools.Whisper);
@@ -180,13 +221,15 @@ public sealed class RecordingService
             : null;
         try
         {
-            return await Task.Run(
+            var localTranscript = await Task.Run(
                 () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
                     initialPrompt: initialPrompt, onProgress: onProgress,
                     onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
                     streaming: _streaming, language: language, vad: vad, vadModel: vadModel,
-                    cancellationToken: cancellationToken),
+                    onOutput: LiveOutputFor(id, LiveOutputKind.Transcript), cancellationToken: cancellationToken),
                 cancellationToken).ConfigureAwait(false);
+            PublishLiveFile(id, LiveOutputKind.Transcript, localTranscript);
+            return localTranscript;
         }
         catch (OperationCanceledException)
         {
@@ -251,7 +294,7 @@ public sealed class RecordingService
             return dest;
         }
 
-        Progress?.Invoke(null); // the enhancement re-encodes the whole file
+        Progress?.Invoke(null); // indeterminate while ffmpeg starts, then the converted position over the duration
         var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
         try
         {
@@ -259,7 +302,9 @@ public sealed class RecordingService
                 () => Ffmpeg.Enhance(
                     ffmpeg, source, dest, _runner, Milestone, settings ?? new AudioEnhanceSettings(),
                     onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
-                    streaming: _lineStreaming, cancellationToken: cancellationToken),
+                    streaming: _lineStreaming,
+                    onProgress: Progress is not null ? percent => Progress(percent) : null,
+                    cancellationToken: cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
@@ -305,6 +350,8 @@ public sealed class RecordingService
         }
 
         var outPath = Recordings.SummaryPath(RecordingsDir, id);
+        PublishLiveOutput(id, LiveOutputKind.Summary,
+            File.Exists(outPath) ? File.ReadAllText(outPath) : "");
         if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
         {
             Milestone($"{id}: summary already exists");
@@ -314,18 +361,25 @@ public sealed class RecordingService
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         if (LlamaApi.Enabled)
         {
-            return await SummarizeApiAsync(id, transcript, outPath, summaryPrompt, cancellationToken).ConfigureAwait(false);
+            var apiSummary = await SummarizeApiAsync(
+                id, transcript, outPath, summaryPrompt, cancellationToken).ConfigureAwait(false);
+            PublishLiveFile(id, LiveOutputKind.Summary, apiSummary);
+            return apiSummary;
         }
 
         var llama = FindLlama(model);
         var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         try
         {
-            return await Task.Run(
+            var localSummary = await Task.Run(
                 () => Summarizer.Summarize(llama, modelPath, transcript, outPath, _runner, Milestone, Threads,
                     onLogLine: LogLine is not null ? line => LogTool("llama", line) : null, modelInfo: model,
-                    streaming: _lineStreaming, cancellationToken: cancellationToken, instructions: summaryPrompt),
+                    streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
+                    onOutput: LiveOutputFor(id, LiveOutputKind.Summary),
+                    cancellationToken: cancellationToken, instructions: summaryPrompt),
                 cancellationToken).ConfigureAwait(false);
+            PublishLiveFile(id, LiveOutputKind.Summary, localSummary);
+            return localSummary;
         }
         catch (OperationCanceledException)
         {
@@ -407,6 +461,7 @@ public sealed class RecordingService
         if (string.IsNullOrWhiteSpace(File.ReadAllText(transcript)))
         {
             Milestone($"{id}: the transcript is empty - nothing to correct");
+            PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
             return transcript;
         }
 
@@ -415,13 +470,14 @@ public sealed class RecordingService
             && new FileInfo(transcript).LastWriteTimeUtc <= new FileInfo(raw).LastWriteTimeUtc)
         {
             Milestone($"{id}: transcript already corrected");
+            PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
             return transcript;
         }
 
         // first correction, or the transcript changed since the raw copy
         // (re-transcription, or a speaker re-label - see RelabelSpeakers)
         File.Copy(transcript, raw, overwrite: true);
-        Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
+        Progress?.Invoke(null); // indeterminate while the model loads, then the corrected characters are counted
         try
         {
             if (LlamaApi.Enabled)
@@ -441,7 +497,9 @@ public sealed class RecordingService
                     () => TranscriptCorrector.Correct(
                         llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
                         onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                        streaming: _lineStreaming, cancellationToken: cancellationToken, modelInfo: model),
+                        streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
+                        onProgress: Progress is not null ? percent => Progress(percent) : null,
+                        cancellationToken: cancellationToken, modelInfo: model),
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -457,6 +515,7 @@ public sealed class RecordingService
         // transcript newer than the raw copy, triggering the re-correction)
         File.SetLastWriteTimeUtc(raw, new FileInfo(transcript).LastWriteTimeUtc);
         Milestone($"{id}: transcript corrected");
+        PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         return transcript;
     }
 
@@ -513,7 +572,8 @@ public sealed class RecordingService
                 () => Transcriber.Transcribe(
                     whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
                     initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming,
-                    language: language, vad: vad, vadModel: vadModel, cancellationToken: cancellationToken),
+                    language: language, vad: vad, vadModel: vadModel,
+                    onOutput: LiveOutputFor(id, LiveOutputKind.Transcript), cancellationToken: cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -553,6 +613,7 @@ public sealed class RecordingService
         var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
         File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
         Milestone($"{id}: speakers attributed");
+        PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         return transcript;
     }
 
@@ -562,6 +623,26 @@ public sealed class RecordingService
     /// </summary>
     public IReadOnlyDictionary<string, string>? SpeakerNames(string id) =>
         AppState.LoadFileSettings(id, BaseDir)?.Speakers;
+
+    /// <summary>
+    /// True when the naming dialog still has something to offer for one
+    /// recording: at least one attributed speaker has no saved name yet.
+    /// False when the recording has no attribution sidecars or every speaker
+    /// profile has a saved name - a resumed run then keeps the names instead
+    /// of asking again.
+    /// </summary>
+    public bool SpeakersNeedNames(string id)
+    {
+        var profiles = SpeakerProfiles(id);
+        if (profiles.Count == 0)
+        {
+            return false;
+        }
+
+        var saved = SpeakerNames(id);
+        return saved is null
+            || profiles.Any(profile => saved.TryGetValue(profile.SpeakerId, out _) is false);
+    }
 
     /// <summary>
     /// The speaker profiles of one attributed recording (the display label,
@@ -607,6 +688,7 @@ public sealed class RecordingService
         var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
         var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
         File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
+        PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         return transcript;
     }
 
@@ -685,16 +767,19 @@ public sealed class RecordingService
     /// audio enhancement, spelling correction); the run-wide values are the
     /// fallback. The workbench supplies the environment's models and does
     /// not set model overrides from profiles. For an item in a concrete
-    /// non-English language without an item llama model, the summary model
-    /// follows the language (the
-    /// multilingual Qwen recommendation for <paramref name="system"/>)
-    /// instead of the run-wide <paramref name="llama"/>. Sequential, one
+    /// non-English language without an item llama model, an English-centric
+    /// run-wide Llama 3.2 is replaced with the multilingual Qwen recommendation
+    /// for <paramref name="system"/>. A selected Qwen model and its exact
+    /// quantization are preserved. Sequential, one
     /// recording at a time; steps are idempotent, a
     /// failure stops the run and the remaining items can be selected again.
     /// <paramref name="nameSpeakers"/> is awaited after attribution and before
     /// correction/summarization, so the UI can save names and relabel the
     /// transcript before the next model reads it. It is not called when
-    /// attribution is disabled. Returns the number of recordings processed.
+    /// attribution is disabled, nor when every speaker of the recording
+    /// already has a saved name (a resumed run keeps the names instead of
+    /// asking again - see <see cref="SpeakersNeedNames"/>). Returns the number
+    /// of recordings processed.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
@@ -751,8 +836,17 @@ public sealed class RecordingService
                     .ConfigureAwait(false);
                 if (nameSpeakers is not null)
                 {
-                    Milestone($"{id}: assign speaker names");
-                    await nameSpeakers(id, cancellationToken).ConfigureAwait(false);
+                    if (SpeakersNeedNames(id))
+                    {
+                        Milestone($"{id}: assign speaker names");
+                        await nameSpeakers(id, cancellationToken).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        // a resumed run whose speakers are all named keeps the
+                        // saved names (the attribution step relabeled already)
+                        Milestone($"{id}: speakers already named - keeping the saved names");
+                    }
                 }
             }
 
@@ -773,14 +867,14 @@ public sealed class RecordingService
     }
 
     /// <summary>
-    /// The summarization model for one item: for a concrete non-English
-    /// language the multilingual Qwen recommendation (the English-centric
-    /// Llama 3.2 models are weak there), otherwise the run-wide choice.
+    /// The summarization model for one item: replace an English-centric run-wide
+    /// Llama 3.2 with the multilingual Qwen recommendation for a concrete
+    /// non-English language. An explicitly selected Qwen model is already
+    /// multilingual, so keep its exact size and quantization instead of
+    /// replacing it with another recommendation.
     /// </summary>
     private static ModelInfo LlamaForItem(WorkItem item, ModelInfo fallback, SystemInfo? system, string backend) =>
-        system is not null && Models.LlamaForLanguage(system, backend, item.Language) is { } forLanguage
-            ? forLanguage
-            : fallback;
+        Models.LlamaForRecordingLanguage(fallback, system, backend, item.Language);
 
     // -- local file import -----------------------------------------------------------
 
@@ -793,18 +887,19 @@ public sealed class RecordingService
     /// </summary>
     public async Task<string> ImportAsync(string sourceFile, CancellationToken cancellationToken = default)
     {
-        if (!File.Exists(sourceFile))
-        {
-            throw new ProcessingException($"no such file: {sourceFile}");
-        }
-
-        Progress?.Invoke(null); // the ffmpeg conversion can take a while
+        Progress?.Invoke(null); // indeterminate while ffmpeg starts, then the converted position over the duration
         var id = SanitizeId(Path.GetFileNameWithoutExtension(sourceFile));
         var existing = Recordings.FindAudio(RecordingsDir, id);
         if (existing is not null)
         {
+            // A retry after a successful move/convert no longer has the source.
             Milestone($"{id}: already imported");
             return existing;
+        }
+
+        if (!File.Exists(sourceFile))
+        {
+            throw new ProcessingException($"no such file: {sourceFile}");
         }
 
         var dest = Path.Combine(Recordings.RecordingDir(RecordingsDir, id), id + ".flac");
@@ -823,7 +918,9 @@ public sealed class RecordingService
                 await Task.Run(
                     () => Ffmpeg.Convert(ffmpeg, sourceFile, dest, _runner, Milestone,
                         onLogLine: LogLine is not null ? line => LogTool("ffmpeg", line) : null,
-                        streaming: _lineStreaming, cancellationToken: cancellationToken),
+                        streaming: _lineStreaming,
+                        onProgress: Progress is not null ? percent => Progress(percent) : null,
+                        cancellationToken: cancellationToken),
                     cancellationToken).ConfigureAwait(false);
             }
         }

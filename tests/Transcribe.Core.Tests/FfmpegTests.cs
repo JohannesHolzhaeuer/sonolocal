@@ -366,4 +366,243 @@ public class FfmpegTests
         }, _ => { }, new AudioEnhanceSettings(), timeoutMs: 4321, cancellationToken: CancellationToken.None);
         Assert.Equal(4321, timeout);
     }
+
+    // -- progress ------------------------------------------------------------------
+
+    [Fact]
+    public void BuildConvertCommand_WithProgressAddsTheMachineReadableReport()
+    {
+        Assert.Equal(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "info", "-nostdin", "-y",
+            "-progress", "pipe:1", "-nostats",
+            "-i", "in.mp3", "-vn", "-c:a", "flac", "out.flac",
+        ], Ffmpeg.BuildConvertCommand("ffmpeg", "in.mp3", "out.flac", withProgress: true));
+    }
+
+    [Fact]
+    public void BuildEnhanceCommand_WithProgressAddsTheMachineReadableReport()
+    {
+        var command = Ffmpeg.BuildEnhanceCommand(
+            "ffmpeg", "in.wav", "out.flac", new AudioEnhanceSettings(), withProgress: true);
+        Assert.Contains("-progress", command);
+        Assert.Equal("pipe:1", command[Array.IndexOf(command, "-progress") + 1]);
+        Assert.Contains("-nostats", command);
+        // the options go before the input
+        Assert.True(Array.IndexOf(command, "-progress") < Array.IndexOf(command, "-i"));
+    }
+
+    [Theory]
+    [InlineData("  Duration: 00:00:10.00, start: 0.000000, bitrate: 705 kb/s", 10_000_000L)]
+    [InlineData("  Duration: 01:02:03.50, start: -0.023022", 3_723_500_000L)]
+    public void TryParseDurationUs_ParsesTheBannerDuration(string line, long expected)
+    {
+        Assert.True(Ffmpeg.TryParseDurationUs(line, out var totalUs));
+        Assert.Equal(expected, totalUs);
+    }
+
+    [Theory]
+    [InlineData("  Duration: N/A, start: 0.000000")]
+    [InlineData("Input #0, flac, from 'x.flac':")]
+    public void TryParseDurationUs_RejectsLinesWithoutADuration(string line)
+    {
+        Assert.False(Ffmpeg.TryParseDurationUs(line, out _));
+    }
+
+    [Theory]
+    [InlineData("out_time_us=1250000", 1_250_000L)]
+    [InlineData("out_time=00:00:02.123456", 2_123_456L)]
+    public void TryParseOutTimeUs_ParsesTheProgressLines(string line, long expected)
+    {
+        Assert.True(Ffmpeg.TryParseOutTimeUs(line, out var us));
+        Assert.Equal(expected, us);
+    }
+
+    [Theory]
+    [InlineData("frame= 1 fps=0.0 q=-0.0 size= 11KiB")]
+    [InlineData("out_time=N/A")]
+    [InlineData("progress=continue")]
+    public void TryParseOutTimeUs_RejectsOtherLines(string line)
+    {
+        Assert.False(Ffmpeg.TryParseOutTimeUs(line, out _));
+    }
+
+    [Fact]
+    public void Convert_WithProgressReportsTheExactPercent()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.mp3", "mp3");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var percents = new List<int>();
+        string[]? command = null;
+        var result = Ffmpeg.Convert(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { },
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                command = cmd;
+                onStderrLine!("  Duration: 00:00:10.00, start: 0.000000, bitrate: 705 kb/s");
+                onStdoutLine!("out_time_us=-500000"); // the input's start offset: clamped to zero
+                onStdoutLine!("out_time_us=2500000");
+                onStdoutLine!("out_time=00:00:05.000000"); // the clock format is accepted too
+                onStdoutLine!("out_time_us=999999999"); // beyond the duration: the cap holds it at 99
+                onStdoutLine!("frame= 1 fps=0.0"); // not a progress line
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=2500000\nout_time_us=999999999", "  Duration: 00:00:10.00");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(dest, result);
+        Assert.Contains("-progress", command!);
+        Assert.Contains("-nostats", command!);
+        Assert.Equal([0, 25, 50, 99, 100], percents);
+    }
+
+    [Fact]
+    public void Convert_WithProgressWaitsForTheDuration()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.mp3", "mp3");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var percents = new List<int>();
+        Ffmpeg.Convert(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { },
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                onStdoutLine!("out_time_us=2500000"); // the banner has not been read yet: skipped
+                onStderrLine!("  Duration: 00:00:10.00, start: 0.000000");
+                onStdoutLine!("out_time_us=5000000");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=2500000\nout_time_us=5000000", "  Duration: 00:00:10.00");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal([50, 100], percents);
+    }
+
+    [Fact]
+    public void Convert_WithProgressWithoutADurationStaysIndeterminate()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.mp3", "mp3");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var percents = new List<int>();
+        Ffmpeg.Convert(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { },
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                onStderrLine!("  Duration: N/A, start: 0.000000");
+                onStdoutLine!("out_time_us=2500000");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=2500000", "  Duration: N/A");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal([100], percents);
+    }
+
+    [Fact]
+    public void Convert_WithProgressAndLogLineLogsBothStreams()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.mp3", "mp3");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var logLines = new List<string>();
+        Ffmpeg.Convert(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { },
+            onLogLine: logLines.Add,
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                onStderrLine!("  Duration: 00:00:10.00, start: 0.000000");
+                onStdoutLine!("out_time_us=2500000");
+                onStderrLine!("Stream mapping:");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=2500000", "  Duration: 00:00:10.00\nStream mapping:");
+            },
+            onProgress: _ => { }, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(
+        [
+            "  Duration: 00:00:10.00, start: 0.000000",
+            "out_time_us=2500000",
+            "Stream mapping:",
+        ], logLines);
+    }
+
+    [Fact]
+    public void Convert_WithProgressStillSurfacesFailures()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.mp3", "mp3");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var percents = new List<int>();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Convert(
+                "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+                _ => { },
+                streaming: (_, _, onStdoutLine, onStderrLine, _) =>
+                {
+                    onStderrLine!("  Duration: 00:00:10.00, start: 0.000000");
+                    onStdoutLine!("out_time_us=2500000");
+                    return (1, "out_time_us=2500000", "bad input");
+                },
+                onProgress: percents.Add, cancellationToken: CancellationToken.None));
+        Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
+        Assert.Contains("bad input", exc.Message);
+        // the run reported its progress before failing, but never 100
+        Assert.Equal([25], percents);
+    }
+
+    [Fact]
+    public void Convert_WithProgressUsesTheDefaultStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Convert(
+                "definitely-not-a-real-binary", dir.CreateFile("in.mp3"), dir.CreateFile("out.flac"),
+                (_, _, _) => (0, ""), _ => { },
+                onProgress: _ => { }, cancellationToken: CancellationToken.None));
+        Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Convert_WithACancellationTokenUsesTheStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Ffmpeg.Convert(
+                "definitely-not-a-real-binary", dir.CreateFile("in.mp3"), dir.CreateFile("out.flac"),
+                (_, _, _) => (0, ""), _ => { },
+                cancellationToken: new CancellationToken(true)));
+        Assert.Contains("ffmpeg failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Enhance_WithProgressReportsTheExactPercent()
+    {
+        using var dir = new TempDir();
+        var source = dir.CreateFile("in.wav", "wav");
+        var dest = Path.Combine(dir.Path, "out.flac");
+        var percents = new List<int>();
+        string[]? command = null;
+        var result = Ffmpeg.Enhance(
+            "ffmpeg", source, dest, (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, new AudioEnhanceSettings(),
+            streaming: (cmd, _, onStdoutLine, onStderrLine, _) =>
+            {
+                command = cmd;
+                onStderrLine!("  Duration: 00:00:04.00, start: 0.000000");
+                onStdoutLine!("out_time_us=1000000");
+                File.WriteAllText(cmd[^1], "flac");
+                return (0, "out_time_us=1000000", "  Duration: 00:00:04.00");
+            },
+            onProgress: percents.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(dest, result);
+        Assert.Contains("-progress", command!);
+        Assert.Equal([25, 100], percents);
+    }
 }

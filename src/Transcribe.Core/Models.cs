@@ -231,6 +231,19 @@ public static class Models
     public static ModelInfo? LlamaForLanguage(SystemInfo system, string backend, string? language) =>
         IsNonEnglish(language) ? PickLlama(system, backend, language).Model : null;
 
+    /// <summary>
+    /// The model to process a recording when <paramref name="selected"/> is the
+    /// current environment-wide choice. An English-centric Llama 3.2 fallback
+    /// gets a multilingual recommendation for concrete non-English recordings;
+    /// an already multilingual Qwen choice is preserved exactly (including the
+    /// quantization). The wizard and processing service share this contract.
+    /// </summary>
+    public static ModelInfo LlamaForRecordingLanguage(
+        ModelInfo selected, SystemInfo? system, string backend, string? language) =>
+        system is null || selected.Name.StartsWith("Qwen", StringComparison.Ordinal)
+            ? selected
+            : LlamaForLanguage(system, backend, language) ?? selected;
+
     private static (ModelInfo Model, bool Fits) PickLlama(SystemInfo system, string backend, string? language)
     {
         const double headroomGb = 8; // OS + app + audio buffers

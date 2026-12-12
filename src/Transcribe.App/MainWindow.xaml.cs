@@ -47,6 +47,9 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // ApplicationIcon embeds the Win32 executable icon, but WinUI does not
+        // automatically use it for the title bar/Alt-Tab. Set both via AppWindow.
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"));
         StartMaximized();
         StartMinSizeHook();
         _service = new SetupService();
@@ -59,7 +62,9 @@ public sealed partial class MainWindow : Window
             progress: percent => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowProgress(percent)),
             logLine: line => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowLogLine(line)),
             modelDownloadProgress: progress => DispatcherQueue.TryEnqueue(
-                () => _workbenchCurrent?.ShowModelDownloadProgress(progress)));
+                () => _workbenchCurrent?.ShowModelDownloadProgress(progress)),
+            // ProcessingPage coalesces these full snapshots before marshalling to the UI thread.
+            liveOutput: update => _workbenchCurrent?.ShowLiveOutput(update));
 
         _wizardPages =
         [
@@ -78,6 +83,7 @@ public sealed partial class MainWindow : Window
             new ProcessingPage(_recordings),
         ];
         ((ProcessingPage)_workbenchPages[2]).RestartRequested += OnRestartRequested;
+        ((ProcessingPage)_workbenchPages[2]).HomeRequested += OnRestartRequested;
         var library = (SourcePage)_workbenchPages[0];
         library.ImportRequested += (_, _) =>
         {
@@ -86,11 +92,15 @@ public sealed partial class MainWindow : Window
         };
         library.ResumeRequested += (_, item) =>
         {
+            // the recording's saved settings stay: its profile decides the
+            // leftover steps (the processing page's "Change profile ..."
+            // button adjusts it before the next run)
+            var settings = AppState.LoadFileSettings(item.Id, _workbenchContext.BaseDir) ?? new FileSettings();
             _workbenchContext.Items =
             [
                 new WorkbenchItem(item, item.Id, "resume", true, null)
                 {
-                    Settings = FileList.Settings(_workbenchContext, item.Id, null),
+                    Settings = settings,
                 },
             ];
             ((ProcessingPage)_workbenchPages[2]).Reset();

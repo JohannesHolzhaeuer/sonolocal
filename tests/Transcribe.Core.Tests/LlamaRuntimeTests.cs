@@ -32,6 +32,20 @@ public class LlamaRuntimeTests
         Assert.True(LlamaRuntime.SupportsQwen4(version));
     }
 
+    [Theory]
+    [InlineData("ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory", true)]
+    [InlineData("ggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer", true)]
+    [InlineData("llama_model_load: unable to allocate CUDA0 buffer", true)]
+    [InlineData("CUDA error: out of memory", true)]
+    [InlineData("CUDA_ERROR_OUT_OF_MEMORY", true)]
+    [InlineData("out of memory", false)]
+    [InlineData("model file not found", false)]
+    [InlineData("Vulkan device enumeration failed", false)]
+    public void IsGpuMemoryFailure_OnlyMatchesGpuAllocationErrors(string output, bool expected)
+    {
+        Assert.Equal(expected, LlamaRuntime.IsGpuMemoryFailure(output));
+    }
+
     [Fact]
     public void AddModelArguments_OrdinaryModelsKeepTheirCommandLine()
     {

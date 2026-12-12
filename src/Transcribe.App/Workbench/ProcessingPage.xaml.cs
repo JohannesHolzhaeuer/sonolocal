@@ -8,9 +8,10 @@ using Transcribe.Core;
 namespace Transcribe.App.Workbench;
 
 /// <summary>
-/// Step 4: the run itself. Shows the per-model estimates, the live progress
-/// and the milestone log (selectable, so the tool output can be copied); when
-/// everything is done, "Start again" goes back to the source selection.
+/// Step 4: the run itself. Shows the per-model estimates, live progress,
+/// selectable live copies of the growing transcript/summary files and the
+/// diagnostic log; when everything is done, "Start again" goes back to the
+/// source selection.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
@@ -18,14 +19,24 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private readonly object _logLock = new();
     private readonly StringBuilder _logPending = new();
     private int _logFlushScheduled;
+    private readonly object _liveLock = new();
+    private readonly Dictionary<LiveOutputKind, LiveOutputUpdate> _livePending = new();
+    private int _liveFlushScheduled;
+    private string? _liveRecordingId;
+    private string? _pendingLiveRecordingId;
 
     private WorkbenchContext? _context;
     private bool _started;
     private bool _running;
+    private bool _retryAvailable;
     private CancellationTokenSource? _cts;
+    private Task? _runTask;
 
     /// <summary>Raised when the user clicks "Start again".</summary>
     public event EventHandler? RestartRequested;
+
+    /// <summary>Raised when the user asks to return to the recordings library.</summary>
+    public event EventHandler? HomeRequested;
 
     public ProcessingPage(RecordingService recordings)
     {
@@ -46,7 +57,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         if (!_started && context.Items.Count > 0)
         {
             _started = true;
-            _ = RunAsync();
+            _runTask = RunAsync();
         }
 
         return Task.CompletedTask;
@@ -68,18 +79,36 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _cts = null;
         _started = false;
         _running = false;
+        _retryAvailable = false;
+        _runTask = null;
         StatusText.Text = "";
         ModelDownloadText.Text = "";
         LogText.Text = "";
+        TranscriptTitle.Text = "Transcript";
+        SummaryTitle.Text = "Summary";
+        TranscriptText.Text = "";
+        SummaryText.Text = "";
+        _liveRecordingId = null;
         lock (_logLock)
         {
             _logPending.Clear();
         }
 
+        lock (_liveLock)
+        {
+            _livePending.Clear();
+            _pendingLiveRecordingId = null;
+        }
+
         Interlocked.Exchange(ref _logFlushScheduled, 0);
+        Interlocked.Exchange(ref _liveFlushScheduled, 0);
+        StartAgainText.Text = "Start again";
         StartAgainButton.IsEnabled = false;
+        ProfileButton.IsEnabled = false;
         NameSpeakersButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
+        // the home button must never carry a dead state into the next run
+        HomeButton.IsEnabled = true;
     }
 
     // -- the run -----------------------------------------------------------------
@@ -100,10 +129,13 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
             : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
 
+        _retryAvailable = false;
         _running = true;
-        _cts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _cts = cts;
         SetButtons();
         LogText.Text = "";
+        ModelDownloadText.Text = "";
         StatusText.Text = PrivacyStatus(context);
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
@@ -140,7 +172,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 runPrompt,
                 context.SpeakerAttribution, context.HfToken,
                 system: context.System, backend: context.LlamaBackend,
-                cancellationToken: _cts.Token, nameSpeakers: NameSpeakersDuringRunAsync);
+                cancellationToken: cts.Token, nameSpeakers: NameSpeakersDuringRunAsync);
+            if (!ReferenceEquals(_cts, cts))
+            {
+                return; // Home already cancelled/reset this run
+            }
+
             StatusText.Text = $"All done — {done} recording(s) processed. "
                 + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
@@ -149,10 +186,22 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
         catch (OperationCanceledException)
         {
-            StatusText.Text = "cancelled - finished recordings are kept; run again to continue the rest.";
+            if (!ReferenceEquals(_cts, cts))
+            {
+                return;
+            }
+
+            _retryAvailable = true;
+            StatusText.Text = "cancelled - finished recordings are kept; Retry resumes the rest.";
         }
         catch (Exception exc)
         {
+            if (!ReferenceEquals(_cts, cts))
+            {
+                return;
+            }
+
+            _retryAvailable = true;
             StatusText.Text = "Stopped: " + exc.Message;
             var hint = exc switch
             {
@@ -166,10 +215,13 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
         finally
         {
-            _running = false;
-            _cts.Dispose();
-            _cts = null;
-            SetButtons();
+            cts.Dispose();
+            if (ReferenceEquals(_cts, cts))
+            {
+                _cts = null;
+                _running = false;
+                SetButtons();
+            }
         }
     }
 
@@ -203,7 +255,11 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     private void SetButtons()
     {
+        StartAgainText.Text = _retryAvailable ? "Retry" : "Start again";
         StartAgainButton.IsEnabled = !_running;
+        // the profile can be changed between runs (Retry applies the new
+        // settings to the steps that still run)
+        ProfileButton.IsEnabled = !_running && _context is { Items.Count: > 0 };
         // naming is only possible once a run has produced speaker attributions
         NameSpeakersButton.IsEnabled = !_running && HasAttributedRecordings();
         CancelButton.IsEnabled = _running;
@@ -233,6 +289,80 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             : "";
         ModelDownloadText.Text = $"Downloading {progress.Model.Name}: "
             + $"{Provisioner.HumanSize(progress.BytesDownloaded)}{total}{percent}";
+    }
+
+    /// <summary>
+    /// Queues only the newest snapshot per output file. Tool chunks arrive on
+    /// worker threads; the DispatcherQueue drains them as one UI update.
+    /// </summary>
+    public override void ShowLiveOutput(LiveOutputUpdate update)
+    {
+        lock (_liveLock)
+        {
+            var pendingId = _pendingLiveRecordingId ?? _liveRecordingId;
+            if (pendingId is not null && pendingId != update.RecordingId)
+            {
+                _livePending.Clear(); // do not mix two recordings in one batch
+            }
+
+            _pendingLiveRecordingId = update.RecordingId;
+            _livePending[update.Kind] = update;
+        }
+
+        if (Interlocked.CompareExchange(ref _liveFlushScheduled, 1, 0) == 0)
+        {
+            DispatcherQueue.TryEnqueue(FlushLiveOutput);
+        }
+    }
+
+    private void FlushLiveOutput()
+    {
+        List<LiveOutputUpdate> batch;
+        lock (_liveLock)
+        {
+            batch = [.. _livePending.Values];
+            _livePending.Clear();
+            _pendingLiveRecordingId = null;
+        }
+
+        if (batch.Count > 0)
+        {
+            var id = batch[0].RecordingId;
+            if (_liveRecordingId != id)
+            {
+                _liveRecordingId = id;
+                TranscriptTitle.Text = $"Transcript — {id}";
+                SummaryTitle.Text = $"Summary — {id}";
+                TranscriptText.Text = "";
+                SummaryText.Text = "";
+            }
+
+            foreach (var update in batch)
+            {
+                if (update.Kind == LiveOutputKind.Transcript)
+                {
+                    TranscriptText.Text = update.Text;
+                    TranscriptScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                }
+                else
+                {
+                    SummaryText.Text = update.Text;
+                    SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                }
+            }
+        }
+
+        Interlocked.Exchange(ref _liveFlushScheduled, 0);
+        bool more;
+        lock (_liveLock)
+        {
+            more = _livePending.Count > 0;
+        }
+
+        if (more && Interlocked.CompareExchange(ref _liveFlushScheduled, 1, 0) == 0)
+        {
+            DispatcherQueue.TryEnqueue(FlushLiveOutput);
+        }
     }
 
     public override void ShowProgress(double? percent)
@@ -304,7 +434,41 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     // -- actions --------------------------------------------------------------------
 
-    private void OnStartAgain(object sender, RoutedEventArgs e) => RestartRequested?.Invoke(this, EventArgs.Empty);
+    private async void OnHome(object sender, RoutedEventArgs e)
+    {
+        HomeButton.IsEnabled = false;
+        CancelButton.IsEnabled = false;
+        StatusText.Text = "cancelling and returning to recordings ...";
+        _cts?.Cancel();
+        try
+        {
+            // Home is also the serialization boundary: a new run can only be
+            // selected after the old pipeline/subprocess has finished cleanup.
+            if (_runTask is not null)
+            {
+                await _runTask;
+            }
+        }
+        finally
+        {
+            // the button must never stay dead: re-arm it even when the
+            // navigation below does not consume this page (a cancelled run
+            // keeps the page alive until "Start again" resets it)
+            HomeButton.IsEnabled = true;
+            HomeRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void OnStartAgain(object sender, RoutedEventArgs e)
+    {
+        if (_retryAvailable)
+        {
+            _runTask = RunAsync(); // keep the selections; idempotent steps resume where they stopped
+            return;
+        }
+
+        RestartRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>Cancels the running job; finished recordings are kept.</summary>
     private void OnCancel(object sender, RoutedEventArgs e)
@@ -330,6 +494,72 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             .Where(s => s.Profiles.Count > 0)
             .ToList();
         await ShowSpeakerNamesAsync(sections, context, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Lets the user change the profile of the run's recordings: its settings
+    /// decide what the leftover steps run with (language, attribution,
+    /// spelling correction, enhancement, summary prompt). Completed steps are
+    /// kept; "Retry" applies the new choice. "Manage profiles ..." opens the
+    /// profiles page over the processing page.
+    /// </summary>
+    private async void OnChangeProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context || context.Items.Count == 0)
+        {
+            return;
+        }
+
+        var choices = FileList.Choices(context.Profiles);
+        var rows = new StackPanel { Spacing = 12 };
+        var boxes = new List<(WorkbenchItem Item, ComboBox Box)>();
+        foreach (var item in context.Items)
+        {
+            var row = new StackPanel { Spacing = 4 };
+            row.Children.Add(new TextBlock { Text = item.Item.Id, FontSize = 13 });
+            var box = new ComboBox
+            {
+                Width = 320,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            };
+            foreach (var choice in choices)
+            {
+                box.Items.Add(choice);
+            }
+
+            // preselect what the next run would use
+            box.SelectedItem = FileList.ChoiceFor(item.Settings.Profile, choices);
+            row.Children.Add(box);
+            rows.Children.Add(row);
+            boxes.Add((item, box));
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot,
+            Title = "Profile of the recordings",
+            Content = rows,
+            PrimaryButtonText = "Save",
+            SecondaryButtonText = "Manage profiles ...",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        var result = await dialog.ShowAsync();
+        if (result == ContentDialogResult.Primary)
+        {
+            foreach (var (item, box) in boxes)
+            {
+                var profile = (box.SelectedItem as WorkbenchItem.ProfileChoice)?.Name;
+                FileList.SaveProfile(context, item.Item.Id, profile);
+                item.Settings.Profile = profile;
+            }
+
+            Log("profile saved - Retry runs the leftover steps with the new settings");
+        }
+        else if (result == ContentDialogResult.Secondary)
+        {
+            RequestNewProfile();
+        }
     }
 
     /// <summary>

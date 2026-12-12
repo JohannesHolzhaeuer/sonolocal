@@ -193,6 +193,9 @@ public abstract class WorkbenchPage : UserControl
     /// </summary>
     public virtual void ShowLogLine(string line) { }
 
+    /// <summary>A full snapshot of the transcript or summary currently being generated.</summary>
+    public virtual void ShowLiveOutput(LiveOutputUpdate update) { }
+
     /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
     public virtual void ShowProgress(double? percent) { }
 

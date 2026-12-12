@@ -100,7 +100,7 @@ public static class Summarizer
     /// <summary>The llama-cli command line for one summarization.</summary>
     public static string[] BuildCommand(
         string llama, string model, string promptFile, int threads, int contextSize,
-        ModelInfo? modelInfo = null)
+        ModelInfo? modelInfo = null, bool cpuOnly = false)
     {
         var command = new List<string>
         {
@@ -118,6 +118,11 @@ public static class Summarizer
             "-ctk", "q8_0",
             "-ctv", "q8_0",
         };
+        if (cpuOnly)
+        {
+            command.AddRange(["-ngl", "0"]);
+        }
+
         LlamaRuntime.AddModelArguments(command, modelInfo);
         if (LlamaRuntime.IsQwen4(modelInfo))
         {
@@ -139,6 +144,12 @@ public static class Summarizer
     /// Scratch directory for the prompt file (defaults to the build area); tests
     /// point it at their own scratch.
     /// </param>
+    /// <param name="onOutput">
+    /// Receives every new clean generation snapshot as stdout arrives, including
+    /// partial lines. The output file is updated before each callback. A failed
+    /// run deletes the partial file and reports an empty snapshot; a successful
+    /// run writes the final trimmed text.
+    /// </param>
     public static string Summarize(
         string llama,
         string model,
@@ -153,6 +164,8 @@ public static class Summarizer
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
         ModelInfo? modelInfo = null,
+        ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
+        Action<string>? onOutput = null,
         CancellationToken cancellationToken = default)
     {
         var transcript = File.ReadAllText(transcriptPath);
@@ -170,11 +183,56 @@ public static class Summarizer
         try
         {
             milestone("summarizing ...");
-            var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
-                ? runner(BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), null, timeoutMs)
-                : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
-                    BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), timeoutMs, onLogLine,
-                    cancellationToken);
+            (int Rc, string Output) Run(bool cpuOnly)
+            {
+                var command = BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo, cpuOnly);
+                if (onOutput is not null)
+                {
+                    var stdoutSoFar = new StringBuilder();
+                    string? previousPreview = null;
+                    var (streamRc, stdout, stderr) = (chunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama"))(
+                        command,
+                        timeoutMs,
+                        chunk =>
+                        {
+                            stdoutSoFar.Append(chunk);
+                            var preview = ExtractLiveAfterMarker(stdoutSoFar.ToString(), Marker);
+                            if (preview is null || preview == previousPreview)
+                            {
+                                return;
+                            }
+
+                            previousPreview = preview;
+                            if (preview.Length > 0)
+                            {
+                                // The same file the successful run returns is also the live view's source.
+                                File.WriteAllText(outPath, preview, Encoding.UTF8);
+                                onOutput(preview);
+                            }
+                        },
+                        onLogLine,
+                        cancellationToken);
+                    return (streamRc, stdout + "\n" + stderr);
+                }
+
+                if (onLogLine is null && !cancellationToken.CanBeCanceled)
+                {
+                    return runner(command, null, timeoutMs);
+                }
+
+                return ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
+                    command, timeoutMs, onLogLine, cancellationToken);
+            }
+
+            var (rc, output) = Run(cpuOnly: false);
+            if (rc != 0 && LlamaRuntime.IsGpuMemoryFailure(output))
+            {
+                milestone("GPU memory is insufficient; retrying on the CPU without another model download ...");
+                Provisioner.TryDelete(outPath);
+                onOutput?.Invoke("");
+                (rc, output) = Run(cpuOnly: true);
+            }
+
             if (rc != 0)
             {
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -189,6 +247,13 @@ public static class Summarizer
             File.WriteAllText(outPath, summary + "\n", Encoding.UTF8);
             return outPath;
         }
+        catch
+        {
+            // A partial live summary is not a completed output and must not skip a rerun.
+            Provisioner.TryDelete(outPath);
+            onOutput?.Invoke("");
+            throw;
+        }
         finally
         {
             Provisioner.TryDelete(promptFile);
@@ -200,6 +265,43 @@ public static class Summarizer
     /// (see <see cref="ExtractAfterMarker"/>).
     /// </summary>
     public static string ExtractSummary(string output) => ExtractAfterMarker(output, Marker);
+
+    /// <summary>
+    /// The generation visible in an incomplete llama stdout stream, or
+    /// <see langword="null"/> before the prompt marker/truncation line has
+    /// arrived. Unlike the final extraction this keeps trailing whitespace and
+    /// does not throw while the stream is still before the model's answer.
+    /// </summary>
+    public static string? ExtractLiveAfterMarker(string output, string marker)
+    {
+        var lines = output.Split('\n');
+        var end = lines.Length;
+        for (var i = lines.Length - 1; i >= 0; i--)
+        {
+            if (lines[i].TrimStart().StartsWith("[ Prompt:", StringComparison.Ordinal))
+            {
+                end = i;
+                break;
+            }
+        }
+
+        var body = string.Join('\n', lines[..end]);
+        var index = body.LastIndexOf(marker, StringComparison.Ordinal);
+        if (index >= 0)
+        {
+            return body[(index + marker.Length)..].TrimStart();
+        }
+
+        for (var i = end - 1; i >= 0; i--)
+        {
+            if (lines[i].Contains("(truncated)", StringComparison.Ordinal))
+            {
+                return string.Join('\n', lines[(i + 1)..end]).TrimStart();
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Extracts the model's generation from llama-cli's one-shot stdout:

@@ -156,6 +156,42 @@ public class ModelsTests
     }
 
     [Fact]
+    public void LlamaForRecordingLanguage_PreservesTheSelectedQwenQuantization()
+    {
+        var selected = Models.LlamaModels.Single(m => m.Name.EndsWith("IQ3_XXS", StringComparison.Ordinal));
+        var system = System(32);
+        var recommendedInstead = Models.LlamaForLanguage(system, "cpu", "de");
+        Assert.NotNull(recommendedInstead);
+        Assert.NotEqual(selected.File, recommendedInstead.File);
+
+        var choice = Models.LlamaForRecordingLanguage(selected, system, "cpu", "de");
+
+        Assert.Same(selected, choice);
+    }
+
+    [Theory]
+    [InlineData("de", "Qwen3-8B-Q4_K_M.gguf")]
+    [InlineData("en", "Llama-3.2-3B-Instruct-Q4_K_M.gguf")]
+    [InlineData("auto", "Llama-3.2-3B-Instruct-Q4_K_M.gguf")]
+    public void LlamaForRecordingLanguage_ReplacesOnlyTheEnglishCentricFallbackWhenNeeded(
+        string language, string expectedFile)
+    {
+        var selected = Models.LlamaModels[1];
+
+        var choice = Models.LlamaForRecordingLanguage(selected, System(16), "cpu", language);
+
+        Assert.Equal(expectedFile, choice.File);
+    }
+
+    [Fact]
+    public void LlamaForRecordingLanguage_WithoutSystemKeepsTheCurrentChoice()
+    {
+        var selected = Models.LlamaModels[0];
+
+        Assert.Same(selected, Models.LlamaForRecordingLanguage(selected, null, "cpu", "de"));
+    }
+
+    [Fact]
     public void Recommend_AKnownNonEnglishLanguageKeepsCudaQwen332B()
     {
         // Qwen3 32B is multilingual: it is still recommended on a big CUDA GPU

@@ -81,7 +81,29 @@ reserve; the large n-gram table stays lazy-loaded on SSD.
 These are estimates, not runtime measurements. Every required GGUF shard is
 downloaded before local inference starts. Existing shards are reused, missing
 ones resume individually. Qwen4 summaries and spelling corrections use
-non-reasoning settings and the n-gram table is kept off the resident heap.
+non-reasoning settings and the n-gram table is kept off the resident heap. The
+selected model and quantization are used exactly as configured, including for
+non-English recordings; only an English-centric Llama fallback is replaced by a
+multilingual recommendation. Model downloads use resumable `.part` files. Network
+interruptions retry automatically (three attempts total) without discarding
+received bytes. After a persistent failure or cancellation, **Retry** keeps the
+selected recordings and completed steps and resumes the partial download. Short
+response bodies are rejected, and a server that ignores a range request causes a
+safe fresh write instead of appending duplicate bytes. Saved representation tags
+use `If-Range`; resumed responses must match both the requested offset and the
+announced complete range. If Vulkan/CUDA model loading runs out of GPU memory,
+local summaries and spelling corrections automatically retry the same model on
+the CPU (`-ngl 0`), without another download. The **Recordings** button on the
+processing page returns to the library, including after a crash; during
+inference it waits for cancellation and file cleanup to finish before a new run
+can be selected. **Retry** resumes the same run with the current settings, and
+**Change profile ...** next to it picks the profile (language, attribution,
+spelling correction, enhancement, summary instructions) the leftover steps run
+with - completed steps are kept. A resumed run does not ask for speaker names
+again when every speaker is already named; the saved names are kept. If CPU
+memory is also insufficient, return to the library and use **Check environment**
+to choose a smaller IQ2 quantization.
+
 
 ### Optional OpenAI-compatible APIs
 
@@ -126,9 +148,20 @@ build. Conversion output replaces the source only after success. Existing
 library entries keep their paths and can resume from the first unfinished step.
 
 Before starting, select the files and optional per-file profile. The live run
-shows model downloads, milestones, tool output, transcription percentage and
-indeterminate progress for unmeasurable steps. Cancellation keeps completed
-recordings and deletes only incomplete step outputs so reruns remain safe.
+shows model downloads, milestones, diagnostics, and a progress percentage for
+every step that can be measured: ffmpeg conversion and enhancement report the
+encoded position over the source's duration, Whisper reports its own
+percentage, and the spelling correction counts the corrected characters
+against the transcript's length. Steps without a measurable total (speaker
+attribution, summarization and the API-backed steps) show an indeterminate
+bar while their output still streams live. Side-by-side **Transcript** and
+**Summary** panes mirror `transcript.txt` and `summary.md` as they grow: local
+Whisper adds each completed segment and local llama adds tokens without waiting
+for a newline. The text remains selectable and the panes follow the newest
+output automatically. API-backed steps show their response in the same panes
+when it arrives (their non-streaming API protocol is unchanged). Cancellation
+keeps completed recordings and deletes only incomplete inference outputs.
+Model `.part` files are retained, and **Retry** resumes the same run safely.
 
 Example output layout:
 
@@ -165,7 +198,11 @@ is preserved as `transcript.raw.txt`.
 Every processing step is idempotent. Existing non-empty outputs are skipped,
 and transcripts older than a speaker relabel are corrected again when needed.
 The speaker-naming dialog supports playback, seek, pause/resume, WASAPI output
-selection and saved per-recording names.
+selection and saved per-recording names. A resumed run only asks for names
+while at least one speaker is still unnamed; a recording whose speakers are all
+named keeps its saved names without another dialog. Resuming from the library
+keeps the recording's saved settings, and **Change profile ...** on the
+processing page re-picks the profile before the leftover steps run.
 
 ## Development
 

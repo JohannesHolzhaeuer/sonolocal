@@ -24,6 +24,54 @@
                 <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+                <StackPanel Spacing="8">
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="TranscriptTitle" Text="Transcript" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock Text="transcript.txt · new Whisper segments" FontSize="11" Opacity="0.7" />
+                    </StackPanel>
+                    <ScrollViewer
+                        x:Name="TranscriptScroll"
+                        Height="210"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock
+                            x:Name="TranscriptText"
+                            FontFamily="Cascadia Mono"
+                            FontSize="12"
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="True"
+                            AutomationProperties.Name="live transcript output" />
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+                <StackPanel Spacing="8">
+                    <StackPanel Spacing="2">
+                        <TextBlock x:Name="SummaryTitle" Text="Summary" FontSize="13" FontWeight="SemiBold" />
+                        <TextBlock Text="summary.md · generated tokens" FontSize="11" Opacity="0.7" />
+                    </StackPanel>
+                    <ScrollViewer
+                        x:Name="SummaryScroll"
+                        Height="210"
+                        VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock
+                            x:Name="SummaryText"
+                            FontFamily="Cascadia Mono"
+                            FontSize="12"
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="True"
+                            AutomationProperties.Name="live summary output" />
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </Grid>
         <StackPanel Orientation="Horizontal" Spacing="6">
             <SymbolIcon Symbol="List" VerticalAlignment="Center" />
             <TextBlock Text="Run log" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -39,6 +87,12 @@
              visible); naming the speakers and restarting are the run-specific
              actions -->
         <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="HomeButton" Click="OnHome">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Home" />
+                    <TextBlock Text="Recordings" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
             <!-- names the speakers of the attributed recordings (shows their
                  lines so the user can tell who is who); the names are saved
                  and the transcripts relabeled -->
@@ -48,10 +102,20 @@
                     <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
+            <!-- the profile of the run's recordings decides what the leftover
+                 steps run with (language, attribution, spelling correction,
+                 enhancement, summary prompt); changing it here and then
+                 retrying applies the new settings to the steps that still run -->
+            <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="Edit" />
+                    <TextBlock Text="Change profile ..." VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
             <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="Refresh" />
-                    <TextBlock Text="Start again" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StartAgainText" Text="Start again" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
             <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">

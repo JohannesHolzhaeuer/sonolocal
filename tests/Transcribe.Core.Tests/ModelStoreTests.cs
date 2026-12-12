@@ -59,6 +59,27 @@ public class ModelStoreTests
     }
 
     [Fact]
+    public async Task EnsureAsync_AnEmptyCachedModelIsDownloadedAgain()
+    {
+        using var dir = new TempDir();
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, _, _) =>
+            {
+                File.WriteAllBytes(dest, [1, 2, 3]);
+                return Task.FromResult("sha");
+            });
+        var path = store.ModelPath(Whisper);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, []);
+
+        Assert.Equal(path, await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal([1, 2, 3], File.ReadAllBytes(path));
+        Assert.False(File.Exists(path + ".part"));
+    }
+
+    [Fact]
     public async Task EnsureAsync_DownloadsThroughPartAndRenames()
     {
         using var dir = new TempDir();
@@ -70,6 +91,7 @@ public class ModelStoreTests
                 Assert.Equal(Whisper.DownloadUrl, uri);
                 Assert.EndsWith("ggml-base.bin.part", dest);
                 File.WriteAllBytes(dest, [1, 2, 3]);
+                File.WriteAllText(dest + ".etag", "\"v1\"");
                 return Task.FromResult("sha");
             },
             milestone: milestones.Add);
@@ -78,6 +100,7 @@ public class ModelStoreTests
         Assert.Equal(store.ModelPath(Whisper), path);
         Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
         Assert.False(File.Exists(path + ".part"));
+        Assert.False(File.Exists(path + ".part.etag"));
         Assert.Contains("downloading model base (ggml-base.bin) ...", milestones);
     }
 
@@ -109,17 +132,127 @@ public class ModelStoreTests
     {
         using var dir = new TempDir();
         var part = new ModelStore(dir.Path).ModelPath(Whisper) + ".part";
+        var attempts = 0;
+        var delays = new List<TimeSpan>();
+        var milestones = new List<string>();
         var store = new ModelStore(
             dir.Path,
             downloadFile: (_, dest, _, _) =>
             {
-                File.WriteAllBytes(dest, [9]);
+                attempts++;
+                if (attempts > 1) // the first failure happens before any bytes arrive
+                {
+                    File.WriteAllBytes(dest, [9]);
+                }
+
                 throw new HttpRequestException("offline");
+            },
+            milestone: milestones.Add,
+            retryDelay: (delay, _) =>
+            {
+                delays.Add(delay);
+                return Task.CompletedTask;
             });
+
         var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken));
+
         Assert.Contains("could not download model base (ggml-base.bin): offline", exc.Message);
+        Assert.Contains("download attempt 3/3", exc.Message);
+        Assert.Contains("retry to resume", exc.Message);
+        Assert.Equal(ModelStore.MaxDownloadAttempts, attempts);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)], delays);
+        Assert.Contains(milestones, line => line.Contains("restarting at 0 B (attempt 2/3)", StringComparison.Ordinal));
+        Assert.Contains(milestones, line => line.Contains("restarting at 1 B (attempt 3/3)", StringComparison.Ordinal));
         Assert.True(File.Exists(part));
         Assert.False(File.Exists(part[..^5]));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_TransientFailuresRestartAndEventuallySucceed()
+    {
+        using var dir = new TempDir();
+        var attempts = 0;
+        var delays = new List<TimeSpan>();
+        var milestones = new List<string>();
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, _, _) =>
+            {
+                attempts++;
+                File.WriteAllBytes(dest, [9]);
+                if (attempts == 1)
+                {
+                    throw new HttpRequestException("connection lost");
+                }
+
+                if (attempts == 2)
+                {
+                    throw new OperationCanceledException("stalled response");
+                }
+
+                File.WriteAllBytes(dest, [1, 2]);
+                return Task.FromResult("sha");
+            },
+            milestone: milestones.Add,
+            retryDelay: (delay, _) =>
+            {
+                delays.Add(delay);
+                return Task.CompletedTask;
+            });
+
+        var path = await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, attempts);
+        Assert.Equal([TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2)], delays);
+        Assert.Equal([1, 2], File.ReadAllBytes(path));
+        Assert.Contains("connection lost", milestones[1]);
+        Assert.Contains("stalled response", milestones[2]);
+        Assert.All(milestones.Skip(1), line => Assert.Contains("restarting at 1 B", line));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_NonTransientFailureDoesNotRetry()
+    {
+        using var dir = new TempDir();
+        var attempts = 0;
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, _, _, _) =>
+            {
+                attempts++;
+                throw new InvalidOperationException("bad destination");
+            });
+
+        var exc = await Assert.ThrowsAsync<ProvisionException>(() => store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Equal(1, attempts);
+        Assert.Contains("bad destination", exc.Message);
+        Assert.Contains("download attempt 1/3", exc.Message);
+        Assert.False(File.Exists(store.ModelPath(Whisper) + ".part"));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_UserCancellationStopsWithoutRetryAndKeepsThePartialFile()
+    {
+        using var dir = new TempDir();
+        using var cts = new CancellationTokenSource();
+        var attempts = 0;
+        var store = new ModelStore(
+            dir.Path,
+            downloadFile: (_, dest, _, _) =>
+            {
+                attempts++;
+                File.WriteAllBytes(dest, [9]);
+                cts.Cancel();
+                throw new OperationCanceledException(cts.Token);
+            },
+            retryDelay: (_, _) => throw new InvalidOperationException("a cancelled download must not wait to retry"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.EnsureAsync(Whisper, cancellationToken: cts.Token));
+
+        Assert.Equal(1, attempts);
+        Assert.Equal([9], File.ReadAllBytes(store.ModelPath(Whisper) + ".part"));
+        Assert.False(File.Exists(store.ModelPath(Whisper)));
     }
 
     [Fact]

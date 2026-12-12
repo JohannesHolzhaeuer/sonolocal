@@ -54,13 +54,23 @@ public static class TranscriptCorrector
     /// with exactly that spelling (whisper was told to prefer them, the
     /// correction must not "fix" them back).
     /// </summary>
-    public static string BuildPrompt(string transcript, string? dictionary)
+    /// <summary>
+    /// The transcript text embedded in the prompt: trimmed, and clipped to
+    /// <see cref="MaxTranscriptChars"/> with a truncation marker when longer.
+    /// The model re-emits this text (corrected), so its length is the
+    /// correction's progress denominator.
+    /// </summary>
+    public static string PromptTranscript(string transcript)
     {
         var text = transcript.Trim();
-        if (text.Length > MaxTranscriptChars)
-        {
-            text = text[..MaxTranscriptChars] + "\n[... transcript truncated ...]";
-        }
+        return text.Length > MaxTranscriptChars
+            ? text[..MaxTranscriptChars] + "\n[... transcript truncated ...]"
+            : text;
+    }
+
+    public static string BuildPrompt(string transcript, string? dictionary)
+    {
+        var text = PromptTranscript(transcript);
 
         return
             "/no_think\n" +
@@ -98,7 +108,7 @@ public static class TranscriptCorrector
     /// <summary>The llama-cli command line for one correction.</summary>
     public static string[] BuildCommand(
         string llama, string model, string promptFile, int threads, int contextSize,
-        ModelInfo? modelInfo = null)
+        ModelInfo? modelInfo = null, bool cpuOnly = false)
     {
         var command = new List<string>
         {
@@ -116,6 +126,11 @@ public static class TranscriptCorrector
             "-ctk", "q8_0",
             "-ctv", "q8_0",
         };
+        if (cpuOnly)
+        {
+            command.AddRange(["-ngl", "0"]);
+        }
+
         LlamaRuntime.AddModelArguments(command, modelInfo);
         // a correction should stay close to the input
         command.AddRange(["--temp", "0.1", "-t", threads.ToString(CultureInfo.InvariantCulture)]);
@@ -131,6 +146,14 @@ public static class TranscriptCorrector
     /// Scratch directory for the prompt file (defaults to the build area); tests
     /// point it at their own scratch.
     /// </param>
+    /// <param name="onProgress">
+    /// Receives the correction's estimated percentage (0-100) as the corrected
+    /// text is generated: the model re-emits a transcript of the input's length,
+    /// so the generated character count over the (clipped) input length is the
+    /// estimate. It stays below 100 while generating and reports 100 only after
+    /// a successful run; the model load and the prompt processing stay without
+    /// a percentage (the caller shows an indeterminate bar until then).
+    /// </param>
     public static string Correct(
         string llama,
         string model,
@@ -144,6 +167,8 @@ public static class TranscriptCorrector
         string? promptDir = null,
         Action<string>? onLogLine = null,
         ProcessRunner.StreamingRunner? streaming = null,
+        ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
+        Action<int>? onProgress = null,
         ModelInfo? modelInfo = null,
         CancellationToken cancellationToken = default)
     {
@@ -162,11 +187,56 @@ public static class TranscriptCorrector
         try
         {
             milestone("correcting the transcript's spelling ...");
-            var (rc, output) = onLogLine is null && !cancellationToken.CanBeCanceled
-                ? runner(BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), null, timeoutMs)
-                : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
-                    BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo), timeoutMs, onLogLine,
-                    cancellationToken);
+            (int Rc, string Output) Run(bool cpuOnly)
+            {
+                var command = BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo, cpuOnly);
+                if (onProgress is not null)
+                {
+                    // The corrected text mirrors the input's length, so the
+                    // generated character count over the (clipped) input
+                    // length is the progress. It stays below 100 while
+                    // generating; a completed run reports 100.
+                    var expectedChars = PromptTranscript(transcript).Length;
+                    var stdoutSoFar = new System.Text.StringBuilder();
+                    var previousPercent = -1;
+                    var (streamRc, stdout, stderr) = (chunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama"))(
+                        command,
+                        timeoutMs,
+                        chunk =>
+                        {
+                            stdoutSoFar.Append(chunk);
+                            var preview = Summarizer.ExtractLiveAfterMarker(stdoutSoFar.ToString(), Marker);
+                            if (preview is null)
+                            {
+                                return;
+                            }
+
+                            var percent = Math.Min(99, preview.Length * 100 / expectedChars);
+                            if (percent != previousPercent)
+                            {
+                                previousPercent = percent;
+                                onProgress(percent);
+                            }
+                        },
+                        onLogLine,
+                        cancellationToken);
+                    return (streamRc, stdout + "\n" + stderr);
+                }
+
+                return onLogLine is null && !cancellationToken.CanBeCanceled
+                    ? runner(command, null, timeoutMs)
+                    : ProcessRunner.RunLogged(streaming ?? ProcessRunner.DefaultStreamingRunner("llama"),
+                        command, timeoutMs, onLogLine, cancellationToken);
+            }
+
+            var (rc, output) = Run(cpuOnly: false);
+            if (rc != 0 && LlamaRuntime.IsGpuMemoryFailure(output))
+            {
+                milestone("GPU memory is insufficient; retrying on the CPU without another model download ...");
+                onProgress?.Invoke(0); // the CPU run generates the text from scratch
+                (rc, output) = Run(cpuOnly: true);
+            }
+
             if (rc != 0)
             {
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");
@@ -179,6 +249,7 @@ public static class TranscriptCorrector
             }
 
             File.WriteAllText(outPath, corrected + "\n", Encoding.UTF8);
+            onProgress?.Invoke(100);
             return outPath;
         }
         finally

@@ -82,6 +82,10 @@ $exe = Join-Path $publishDir 'Transcribe.App.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
 	throw "Publish output not found at $exe; run without -SkipPublish."
 }
+$windowIcon = Join-Path $publishDir 'Assets\app.ico'
+if (-not (Test-Path -LiteralPath $windowIcon)) {
+	throw "The Window icon payload is missing at $windowIcon; check Transcribe.App.csproj publish metadata."
+}
 
 # ----- harvest: one deterministic component per file -----
 function Get-StableGuid([string]$seed) {

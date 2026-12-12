@@ -165,6 +165,17 @@ public class SummarizerTests
         Assert.Equal("the summary", Summarizer.ExtractSummary(output));
     }
 
+    [Theory]
+    [InlineData("banner only", null)]
+    [InlineData("banner\n> prompt TRANSCRIPT>>>", "")]
+    [InlineData("banner\n> prompt TRANSCRIPT>>>\n  \n Hel", "Hel")]
+    [InlineData("banner\n> prompt TRANSCRIPT>>>\nHello\n[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]", "Hello")]
+    [InlineData("banner\n> prompt ... (truncated)\n  Overview\n[ Prompt: 1.0 t/s ]", "Overview")]
+    public void ExtractLiveAfterMarker_ReadsAnIncompleteStream(string output, string? expected)
+    {
+        Assert.Equal(expected, Summarizer.ExtractLiveAfterMarker(output, Summarizer.Marker));
+    }
+
     [Fact]
     public async Task Summarize_WritesTheExtractedSummary()
     {
@@ -246,6 +257,165 @@ public class SummarizerTests
                 (_, _, _) => (0, ""), _ => { }, 1, promptDir: dir.Path,
                 onLogLine: _ => { }, cancellationToken: CancellationToken.None));
         Assert.Contains("llama failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Summarize_WithLiveOutputWritesEveryTokenWithoutWaitingForANewline()
+    {
+        using var dir = new TempDir();
+        var transcriptPath = dir.CreateFile("transcript.txt", "hello world");
+        var outPath = Path.Combine(dir.Path, "summary.md");
+        var snapshots = new List<string>();
+        var logs = new List<string>();
+        const string prefix = "banner\n> prompt with TRANSCRIPT>>>";
+        const string timing = "[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]";
+
+        var path = Summarizer.Summarize(
+            "llama", "m.gguf", transcriptPath, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onLogLine: logs.Add,
+            onOutput: snapshots.Add,
+            chunkStreaming: (_, _, chunk, stderr, _) =>
+            {
+                chunk!("banner\n> prompt with TRANS"); // no complete marker yet: no preview
+                chunk!("CRIPT>>>");
+                chunk("\n  "); // leading whitespace stays out of the preview
+                chunk("\t"); // another whitespace-only token leaves the snapshot unchanged
+                chunk("Hel");
+                Assert.Equal("Hel", File.ReadAllText(outPath));
+                chunk("lo"); // same line: a line-based runner would not deliver this token yet
+                chunk(" world\n" + timing);
+                stderr!("model loaded");
+                return (0, prefix + "\n  Hello world\n" + timing, "model loaded");
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(outPath, path);
+        Assert.Equal(["Hel", "Hello", "Hello world"], snapshots);
+        Assert.Equal(["model loaded"], logs);
+        Assert.Equal("Hello world\n", File.ReadAllText(outPath));
+        Assert.Empty(Directory.GetFiles(dir.Path, "summary-*.txt"));
+    }
+
+    [Fact]
+    public void Summarize_FailureDeletesThePartialLiveSummary()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "summary.md");
+        const string stdout = "banner\n> prompt TRANSCRIPT>>>\nincomplete";
+
+        var exc = Assert.Throws<ProcessingException>(() => Summarizer.Summarize(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "hello"), outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onOutput: _ => { },
+            chunkStreaming: (_, _, chunk, _, _) =>
+            {
+                chunk!(stdout);
+                Assert.True(File.Exists(outPath));
+                return (3, stdout, "out of memory");
+            },
+            cancellationToken: CancellationToken.None));
+
+        Assert.Contains("llama failed (exit code 3)", exc.Message);
+        Assert.False(File.Exists(outPath));
+    }
+
+    [Fact]
+    public void Summarize_WithLiveOutputUsesTheDefaultChunkStreamingSeam()
+    {
+        using var dir = new TempDir();
+        var exc = Assert.Throws<ProcessingException>(() => Summarizer.Summarize(
+            "definitely-not-a-real-binary", "m.gguf", dir.CreateFile("transcript.txt", "hello"),
+            Path.Combine(dir.Path, "summary.md"),
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onOutput: _ => { }, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("llama failed (exit code 1)", exc.Message);
+    }
+
+    [Fact]
+    public void Summarize_GpuMemoryFailureRetriesOnCpuWithoutDownloadingAnotherModel()
+    {
+        using var dir = new TempDir();
+        var commands = new List<string[]>();
+        var milestones = new List<string>();
+        var path = Summarizer.Summarize(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "hello"),
+            Path.Combine(dir.Path, "summary.md"),
+            (command, _, _) =>
+            {
+                commands.Add(command);
+                return commands.Count == 1
+                    ? (1, "ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
+                    : (0, RealisticStdout);
+            },
+            milestones.Add, 4, promptDir: dir.Path, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(2, commands.Count);
+        Assert.DoesNotContain("-ngl", commands[0]);
+        Assert.Equal("0", commands[1][Array.IndexOf(commands[1], "-ngl") + 1]);
+        Assert.Contains(milestones, line => line.Contains("retrying on the CPU", StringComparison.Ordinal));
+        Assert.Equal("Overview sentence.\n- a key point\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Summarize_LiveGpuMemoryFailureClearsPartialOutputAndRetriesOnCpu()
+    {
+        using var dir = new TempDir();
+        var attempts = 0;
+        var snapshots = new List<string>();
+        var outPath = Path.Combine(dir.Path, "summary.md");
+        var path = Summarizer.Summarize(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "hello"), outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onOutput: snapshots.Add,
+            chunkStreaming: (_, _, chunk, _, _) =>
+            {
+                attempts++;
+                if (attempts == 1)
+                {
+                    var partial = "banner\nTRANSCRIPT>>>\npartial";
+                    chunk!(partial);
+                    return (1, partial + "\nfailed to allocate Vulkan0 buffer", "");
+                }
+
+                chunk!(RealisticStdout);
+                return (0, RealisticStdout, "");
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(2, attempts);
+        Assert.Equal(["partial", "", "Overview sentence.\n- a key point\n"], snapshots);
+        Assert.Equal("Overview sentence.\n- a key point\n", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Summarize_LoggedGpuMemoryFailureRetriesOnCpu()
+    {
+        using var dir = new TempDir();
+        var commands = new List<string[]>();
+        var path = Summarizer.Summarize(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "hello"),
+            Path.Combine(dir.Path, "summary.md"),
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, promptDir: dir.Path,
+            onLogLine: _ => { },
+            streaming: (command, _, _, _, _) =>
+            {
+                commands.Add(command);
+                return commands.Count == 1
+                    ? (1, "unable to allocate CUDA0 buffer", "")
+                    : (0, RealisticStdout, "");
+            },
+            cancellationToken: CancellationToken.None);
+
+        Assert.Equal(2, commands.Count);
+        Assert.Contains("-ngl", commands[1]);
+        Assert.Equal("Overview sentence.\n- a key point\n", File.ReadAllText(path));
     }
 
     [Fact]

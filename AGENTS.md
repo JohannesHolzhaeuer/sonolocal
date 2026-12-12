@@ -143,6 +143,7 @@ pwsh installer/msi/build-msi.ps1
 ```bash
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj
 dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
+pwsh scripts/Test-Mcdc.ps1    # after the coverage run: the MC/DC gate
 ```
 
 The test project runs coverlet.msbuild with `<Threshold>100</Threshold>`
@@ -168,6 +169,15 @@ Test-suite conventions (keep them when adding tests):
   branch covered — check `condition-coverage` per line in the cobertura
   report, not just the line/branch totals (coverlet's header total can be
   < 100 % through orphan branches that no line carries).
+* The **MC/DC gate** (`pwsh scripts/Test-Mcdc.ps1`, a CI step right after the
+  coverage run) fails when any decision line of the cobertura report shows
+  below 100 % condition coverage. No .NET tool measures MC/DC directly; for
+  short-circuit `&&`/`||` every IL branch is one condition's outcome, so a
+  fully covered decision demonstrates each condition flipping its result
+  with the others held — i.e. MC/DC. Bitwise `&`/`|` on bool operands
+  (always evaluated, no IL branches) and compiler-generated orphan branches
+  that no source line carries are invisible to it — avoid the former, ignore
+  the latter (there are no bitwise bool conditions in Core today).
 
 ## Commit & release conventions
 
