@@ -15,9 +15,19 @@ Distribution & self-provisioning design:
   by `installer/msi/build-msi.ps1`. It installs the app per machine and needs
   the .NET Desktop Runtime 11 and Windows App Runtime 2. MSI signing is a
   separate deployment task.
+* The **Microsoft Store flavor** is a build-time identity swap, not a source
+  variant: the `store-release` workflow builds an unsigned `.msixupload` with
+  the package identity Partner Center assigns on app-name reservation
+  (repository variables `TRANSCRIBE_STORE_IDENTITY_NAME` /
+  `TRANSCRIBE_STORE_IDENTITY_PUBLISHER`; the job stays skipped until they are
+  set) and restores `Package.appxmanifest` afterwards. After Store
+  certification, the Store-signed MSIX downloaded from Partner Center is
+  attached to the release manually — it installs everywhere by default and
+  needs no separate code-signing certificate.
 * The appxmanifest still carries build/version and icon information for the
   WinUI application and CI's packaging validation; no MSIX is attached to the
-  release. `Package.appxmanifest` has package and application descriptions.
+  release (except the manually attached, Store-signed one above).
+  `Package.appxmanifest` has package and application descriptions.
 * On **first start** a **setup wizard** checks the tools, provisions missing
   Whisper/llama runtimes, selects local models or API providers and chooses
   the local recordings directory.
@@ -268,4 +278,16 @@ Test-suite conventions (keep them when adding tests):
   App Runtime dependency instead of bundling it. The app references only the
   WinUI, Runtime, and DWrite Windows App SDK components; the all-in-one
   package would add unused AI/ML, Search, and Widgets payloads. Offline
-  publishes explicitly set both self-contained properties to `true`.
+  publishes explicitly set both self-contained properties to `true`. The
+  Store flavor (`store-release.yml`) additionally passes
+  `-p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false`
+  plus the identity properties. The `.msixupload` store container bundles the
+  package with its symbol package, so the symbol conversion (needs
+  `mspdbcmf.exe`, shipped with Visual Studio on `windows-latest`) must run -
+  a bare .NET SDK machine can build the sideload MSIX but not the container.
+  The unpacked StoreUpload layout is `dist/Upload/`; the container itself
+  lands in `dist/AppPackages/`. The package identity (Name/Publisher) is a
+  build-time flavor — passing `-p:TranscribeStoreIdentityName` /
+  `-p:TranscribeStoreIdentityPublisher` rewrites `Package.appxmanifest` in
+  place for that build, so restore the manifest when invoking the Store
+  flavor locally.
