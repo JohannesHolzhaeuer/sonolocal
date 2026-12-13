@@ -64,9 +64,18 @@
 
   <!-- The MSIX Identity Version is kept in sync with the MSBuild version (the
        release-please-managed <Version> in Directory.Build.props, always three
-       parts); the appx schema requires four, hence the ".0" build suffix. The
-       source Package.appxmanifest value is a placeholder overwritten by the
-       build, so it is never hand-edited. -->
+       parts); the appx schema requires four, hence the ".0" build suffix.
+       The identity flavor works the same way: the checked-in manifest carries
+       the local identity (Transcribe.Local / CN=Transcribe) used by
+       development and CI validation builds. Passing
+       -p:TranscribeStoreIdentityName and
+       -p:TranscribeStoreIdentityPublisher (the store-release workflow reads
+       them from the repository variables set after reserving the app name in
+       Partner Center) rewrites the Identity in place for the Store build; the
+       workflow restores the manifest afterwards so the checked-in local
+       identity never leaks into the source tree. The source Package.appxmanifest
+       value is a placeholder overwritten by the build, so it is never
+       hand-edited. -->
   <UsingTask TaskName="SyncAppxVersion"
              TaskFactory="RoslynCodeTaskFactory"
              AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
@@ -84,6 +93,10 @@
             [Microsoft.Build.Framework.Required]
             public string DesiredVersion { get; set; }
 
+            public string DesiredIdentityName { get; set; }
+
+            public string DesiredIdentityPublisher { get; set; }
+
             public override bool Execute()
             {
                 // only the Identity attribute has whitespace before "Version=".
@@ -92,6 +105,18 @@
                 // three- or four-part input and normalize to DesiredVersion.
                 var content = File.ReadAllText(ManifestFile);
                 var updated = Regex.Replace(content, @"(?<=\sVersion="")\d+\.\d+\.\d+(\.\d+)?", DesiredVersion);
+                if (!string.IsNullOrEmpty(DesiredIdentityName))
+                {
+                    // anchored to the Identity element: Name= appears on other
+                    // elements (TargetDeviceFamily, Directory) too.
+                    updated = Regex.Replace(updated, @"(?<=<Identity\s+Name="")[^""]*", DesiredIdentityName);
+                }
+                if (!string.IsNullOrEmpty(DesiredIdentityPublisher))
+                {
+                    // the whitespace guard keeps PublisherDisplayName (an
+                    // element, not an attribute) out of the match.
+                    updated = Regex.Replace(updated, @"(?<=\sPublisher="")[^""]*", DesiredIdentityPublisher);
+                }
                 if (!string.Equals(content, updated, StringComparison.Ordinal))
                 {
                     File.WriteAllText(ManifestFile, updated);
@@ -109,6 +134,8 @@
           BeforeTargets="_ValidatePresenceOfAppxManifestItems;_GenerateAppxPackageRecipeFile;_ComputeAppxPackageOutput;_GenerateCurrentProjectAppxManifest">
     <SyncAppxVersion
       ManifestFile="$(MSBuildProjectDirectory)\Package.appxmanifest"
-      DesiredVersion="$(Version).0" />
+      DesiredVersion="$(Version).0"
+      DesiredIdentityName="$(TranscribeStoreIdentityName)"
+      DesiredIdentityPublisher="$(TranscribeStoreIdentityPublisher)" />
   </Target>
 </Project>

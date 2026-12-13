@@ -31,6 +31,21 @@ The installer uses **WiX Toolset 7.0.0**. Its build passes
 WiX Open Source Maintenance Fee terms for revenue-generating organizations;
 details are in [`installer/msi/README.md`](installer/msi/README.md).
 
+### Microsoft Store and MSIX
+
+The Microsoft Store flavor builds its submission package from the same source
+tree. The `store-release` workflow publishes an unsigned `.msixupload` with
+the package identity Partner Center assigns on app-name reservation — set the
+repository variables `TRANSCRIBE_STORE_IDENTITY_NAME` and
+`TRANSCRIBE_STORE_IDENTITY_PUBLISHER` after reserving the name; the job stays
+skipped until then. The Store signs the package during certification, so no
+code-signing certificate is involved. After certification passes, download
+the Store-signed MSIX from Partner Center (Submission > Packages) and attach
+it to the GitHub release: that package installs everywhere by default, since
+it chains to the Microsoft root, and is the recommended MSIX distribution.
+The identity is a build-time flavor, not a source-tree change: MSI installs
+and development builds keep their own identity.
+
 Runtime tools are provisioned to `%APPDATA%\transcribe`; model downloads default
 to its `models` subdirectory and can be moved to a custom directory. Build
 scratch goes only to `%TEMP%\transcribe` or `%TEMP%\transcribe-build`.
