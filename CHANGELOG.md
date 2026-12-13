@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.17.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.16.0...v0.17.0) (2026-12-13)
+
+
+### Features
+
+* polish the transcription workbench ([#109](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/109)) ([f5b7085](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f5b70857de4d55556a8a4466d2ad4db779560e1f))
+* add Qwen4/API inference and MSI-only distribution ([#113](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/113)) ([0d1e426](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/0d1e4269ab2c51e3cab6026fb40c15aeddb63a4a))
+* offer tool updates at startup ([#115](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/115)) ([4205b76](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/4205b769ad8df355f9790790c7795ef5146614d0))
+* live processing output, resumable runs and per-step progress ([#116](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/116)) ([af626a7](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/af626a74df46e7b74bc3b9f3965da6cca1253dae))
+
+
+### Bug Fixes
+
+* repair MSI upgrades and llama release discovery ([#114](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/114)) ([f36ad1f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f36ad1f78575ea5653bdbf50fd64a774f86afd35))
+* repair the release MSI build path ([#117](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/117)) ([03a2d6f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/03a2d6f5998a60987039f9112e58ea8333626af0))
+
+
+### Dependencies
+
+* **deps-dev:** bump @commitlint/cli from 21.2.4 to 21.3.0 ([#111](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/111)) ([6cddb30](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/6cddb30d6dc5d770772ee86a3ab77545bf588175))
+* **deps-dev:** bump @commitlint/types from 21.2.3 to 21.3.0 ([#112](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/112)) ([b098fea](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/b098feaebbaad2634ae4434dddad47d625f31e28))
+
 ## [0.16.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.15.0...v0.16.0) (2026-11-30)
 
 
@@ -237,7 +259,7 @@
 ## [0.3.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.2.0...v0.3.0) (2026-11-24)
 
 
-### ⚠ BREAKING CHANGES
+### ÔÜá BREAKING CHANGES
 
 * replace the Python CLI with a WinUI 3 app and setup wizard ([#10](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/10))
 
