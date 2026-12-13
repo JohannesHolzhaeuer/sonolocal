@@ -43,7 +43,8 @@ release version from `Directory.Build.props` (override with `-Version`).
 
 Useful options: `-SkipPublish` reuses the last publish output for fast WiX-only
 iterations; `-Configuration Debug` builds the Debug variant; `-OutputPath`
-changes the artifact location.
+changes the artifact location (relative paths resolve against the current
+directory).
 
 How it works:
 
