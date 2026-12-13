@@ -57,7 +57,18 @@ if ($Version -notmatch '^\d+\.\d+\.\d+$') {
 }
 
 # ----- paths: scratch in %TEMP%\transcribe, artifact in dist/ -----
-$scratch = Join-Path $env:TEMP 'transcribe\msi'
+# %TEMP% can be an 8.3 short path (GitHub runners set TEMP to
+# C:\Users\RUNNER~1\AppData\Local\Temp). Canonicalize it to the long form:
+# Get-ChildItem reports FileInfo.FullName in the long form, so harvesting
+# against a short-form directory cuts the publish prefix mid-word - the
+# relative paths all gained a bogus "sh\" prefix (the tail of "publish"),
+# and the short-form PayloadDir made WiX unable to find any payload file.
+try {
+	$tempRoot = (Get-Item -LiteralPath $env:TEMP -Force).FullName
+} catch {
+	$tempRoot = $env:TEMP
+}
+$scratch = Join-Path $tempRoot 'transcribe\msi'
 $publishDir = Join-Path $scratch 'publish'
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 	$OutputPath = Join-Path $repoRoot "dist\transcribe-$Version-windows-x64.msi"
