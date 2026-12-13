@@ -24,7 +24,9 @@
 
 .PARAMETER OutputPath
 	Defaults to <repo>\dist\transcribe-<version>-windows-x64.msi, matching
-	the other release asset names.
+	the other release asset names. A relative path resolves against the
+	current directory (the release workflow passes a bare asset filename
+	that must land in the repository root it checks out).
 #>
 [CmdletBinding()]
 param(
@@ -59,8 +61,15 @@ $scratch = Join-Path $env:TEMP 'transcribe\msi'
 $publishDir = Join-Path $scratch 'publish'
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
 	$OutputPath = Join-Path $repoRoot "dist\transcribe-$Version-windows-x64.msi"
+} elseif (-not [System.IO.Path]::IsPathRooted($OutputPath)) {
+	# A relative -OutputPath (the release workflow passes a bare asset
+	# filename) resolves against the current directory: the caller then finds
+	# the artifact where it looks for it. Resolving here also guarantees a
+	# non-empty parent below - Split-Path of a bare filename would be empty.
+	$OutputPath = Join-Path (Get-Location).Path $OutputPath
 }
-New-Item -ItemType Directory -Path $scratch, (Split-Path $OutputPath -Parent) -Force | Out-Null
+New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+New-Item -ItemType Directory -Path (Split-Path $OutputPath -Parent) -Force | Out-Null
 
 # ----- publish: framework-dependent, unpackaged -----
 if (-not $SkipPublish) {

@@ -49,8 +49,13 @@ jobs:
       - name: Build and validate WiX v7 MSI
         shell: pwsh
         run: |
+          # The MSI path must be absolute: a bare filename would break older
+          # checkouts of build-msi.ps1 (Split-Path -Parent of a bare filename
+          # is empty, and New-Item rejects empty -Path elements; see the
+          # relative-path resolution added to build-msi.ps1). The caller pins
+          # both the workflow and the checkout, so resolve here.
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msi = "transcribe-$ver-windows-x64.msi"
+          $msi = Join-Path (Get-Location) "transcribe-$ver-windows-x64.msi"
           & installer/msi/build-msi.ps1 -OutputPath $msi
           if ($LASTEXITCODE -ne 0) { throw "The WiX build failed with exit code $LASTEXITCODE." }
           if (-not (Test-Path $msi) -or (Get-Item $msi).Length -eq 0) {
@@ -91,7 +96,7 @@ jobs:
           TAG_NAME: ${{ inputs.tag_name }}
         run: |
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msi = "transcribe-$ver-windows-x64.msi"
+          $msi = Join-Path (Get-Location) "transcribe-$ver-windows-x64.msi"
           if (-not (Test-Path $msi)) { throw "release asset '$msi' not found" }
           gh release upload $env:TAG_NAME $msi --clobber
 
