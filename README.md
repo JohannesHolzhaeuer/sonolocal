@@ -183,7 +183,10 @@ Model `.part` files are retained, and **Retry** resumes the same run safely.
 The summary is a **summary card**: the LLM is asked for a structured card (a
 title, an overview, tinted sections with optional badges and sub-items, key
 figures, open tasks, the next steps in order and the open points) instead of
-free-form prose. The readable `summary.md` is rendered from that card, which
+free-form prose. The standard prompt states what the card does in so many
+words: summarize the recording, name the speakers (in the overview), list the
+important points (the sections), the todos (the tasks) and the open questions
+(the open points). The readable `summary.md` is rendered from that card, which
 is also kept as `summary.json`. The headings of the next-steps and open-points
 blocks come from the model in the transcript's language. When the model output
 does not parse as a card, the plain text is kept as the summary instead. A
