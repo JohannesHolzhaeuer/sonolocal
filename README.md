@@ -182,11 +182,13 @@ Model `.part` files are retained, and **Retry** resumes the same run safely.
 
 The summary is a **summary card**: the LLM is asked for a structured card (a
 title, an overview, tinted sections with optional badges and sub-items, key
-figures and open tasks) instead of free-form prose. The readable
-`summary.md` is rendered from that card, which is also kept as
-`summary.json`. When the model output does not parse as a card, the plain
-text is kept as the summary instead. A profile's *additional summarization
-instructions* are appended to the card schema.
+figures, open tasks, the next steps in order and the open points) instead of
+free-form prose. The readable `summary.md` is rendered from that card, which
+is also kept as `summary.json`. The headings of the next-steps and open-points
+blocks come from the model in the transcript's language. When the model output
+does not parse as a card, the plain text is kept as the summary instead. A
+profile's *additional summarization instructions* are appended to the card
+schema.
 
 In the library, **OneNote** shares a summary card as formatted, editable
 content (a plain summary as text). **Image** opens the card rendered as a

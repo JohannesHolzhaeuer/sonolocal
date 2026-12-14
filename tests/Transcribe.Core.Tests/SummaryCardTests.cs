@@ -32,7 +32,14 @@ public class SummaryCardTests
           ],
           "tasks": [
             { "assignee": "Behandlungsteam", "text": "Blutentnahme durchführen" }
-          ]
+          ],
+          "next_steps_heading": "Nächste Schritte",
+          "next_steps": [
+            { "text": "Blutabnahme im Labor", "when": "diese Woche" },
+            { "text": "Kontrolle der Werte" }
+          ],
+          "open_points_heading": "Offene Punkte",
+          "open_points": ["Termin für Physiotherapie", "Rezept einlösen"]
         }
         """;
 
@@ -70,6 +77,14 @@ public class SummaryCardTests
         Assert.Single(card.Tasks);
         Assert.Equal("Behandlungsteam", card.Tasks[0].Assignee);
         Assert.Equal("Blutentnahme durchführen", card.Tasks[0].Text);
+
+        Assert.Equal("Nächste Schritte", card.NextStepsHeading);
+        Assert.Equal(2, card.NextSteps.Count);
+        Assert.Equal("Blutabnahme im Labor", card.NextSteps[0].Text);
+        Assert.Equal("diese Woche", card.NextSteps[0].When);
+        Assert.Null(card.NextSteps[1].When);
+        Assert.Equal("Offene Punkte", card.OpenPointsHeading);
+        Assert.Equal(["Termin für Physiotherapie", "Rezept einlösen"], card.OpenPoints);
     }
 
     [Fact]
@@ -103,6 +118,24 @@ public class SummaryCardTests
     public void Parse_ReturnsNullWhenNotACard(string raw)
     {
         Assert.Null(SummaryCardParser.Parse(raw));
+    }
+
+    [Fact]
+    public void Parse_SkipsUnusableNextSteps()
+    {
+        var card = SummaryCardParser.Parse(
+            """{"next_steps": ["nope", 7, {"when": "no text"}, {"text": "real step", "when": ""}]}""")!;
+
+        var step = Assert.Single(card.NextSteps);
+        Assert.Equal("real step", step.Text);
+        Assert.Null(step.When); // an empty time counts as none
+    }
+
+    [Fact]
+    public void Parse_ACardWithOnlyNextStepsOrOpenPointsIsACard()
+    {
+        Assert.NotNull(SummaryCardParser.Parse("""{"next_steps": [{"text": "step"}]}"""));
+        Assert.NotNull(SummaryCardParser.Parse("""{"open_points": ["point"]}"""));
     }
 
     [Fact]
@@ -255,7 +288,7 @@ public class SummaryCardTests
     public void TheMarkdown_OmitsTheEmptyParts()
     {
         var markdown = SummaryCardMarkdown.Render(new SummaryCard(
-            "Title", null, "Overview", [], [], []));
+            "Title", null, "Overview", [], [], [], null, [], null, []));
 
         Assert.Equal("# Title\n\nOverview\n", markdown);
     }
@@ -272,7 +305,7 @@ public class SummaryCardTests
                 ["badge <&>"],
                 [new CardItem("Item", "item text")])],
             [new CardStat("50", "GdB", "note")],
-            [new CardTask("Team", "task text")]);
+            [new CardTask("Team", "task text")], null, [], null, []);
 
         var html = SummaryCardHtml.Render(card);
 
@@ -307,16 +340,43 @@ public class SummaryCardTests
     public void TheHtml_MapsEveryToneToItsPanelClass(CardTone tone, string expected)
     {
         var html = SummaryCardHtml.Render(new SummaryCard(
-            "t", null, "", [new CardSection("h", tone, "x", [], [])], [], []));
+            "t", null, "", [new CardSection("h", tone, "x", [], [])], [], [], null, [], null, []));
 
         Assert.Contains(expected, html);
+    }
+
+    [Fact]
+    public void TheRenderersTreatEmptyHeadingsAsAbsent()
+    {
+        // empty headings render no heading line (the lists themselves stay)
+        var emptyHeadings = new SummaryCard(
+            "t", null, "", [], [], [],
+            "", [new CardStep("step", null)],
+            "", ["point"]);
+
+        var html = SummaryCardHtml.Render(emptyHeadings);
+        Assert.Contains("next-steps", html);
+        Assert.Contains("open-points", html);
+        Assert.DoesNotContain("<h2>", html); // no section, no heading for the two lists
+        Assert.Contains("step", html);
+        Assert.Contains("point", html);
+
+        var markdown = SummaryCardMarkdown.Render(emptyHeadings);
+        Assert.Contains("---\n1. step\n", markdown); // the rule is directly followed by the list
+        Assert.Contains("---\n- point\n", markdown);
+
+        // a null heading with a filled list renders the list without a heading line, too
+        var nullHeadings = new SummaryCard("t", null, "", [], [], [], null, [new CardStep("step", null)], null, ["point"]);
+        Assert.DoesNotContain("<h2>", SummaryCardHtml.Render(nullHeadings));
+        Assert.Contains("---\n1. step\n", SummaryCardMarkdown.Render(nullHeadings));
+        Assert.Contains("---\n- point\n", SummaryCardMarkdown.Render(nullHeadings));
     }
 
     [Fact]
     public void TheHtml_OmitsTheStatsAndTasksPanelsWhenEmpty()
     {
         var html = SummaryCardHtml.Render(new SummaryCard(
-            "t", null, "o", [new CardSection("h", CardTone.Neutral, "x", [], [])], [], []));
+            "t", null, "o", [new CardSection("h", CardTone.Neutral, "x", [], [])], [], [], null, [], null, []));
 
         Assert.DoesNotContain("<div class=\"panel neutral stats-panel\">", html);
         Assert.DoesNotContain("<div class=\"panel info tasks\">", html);
@@ -327,7 +387,7 @@ public class SummaryCardTests
     public void TheHtml_ShowsAPlaceholderAvatarForATaskWithoutAssignee()
     {
         var html = SummaryCardHtml.Render(new SummaryCard(
-            "t", null, "", [], [], [new CardTask("", "orphan task")]));
+            "t", null, "", [], [], [new CardTask("", "orphan task")], null, [], null, []));
 
         Assert.Contains("<div class=\"avatar\">&#8226;</div>", html);
         Assert.DoesNotContain("<div class=\"assignee\">", html);

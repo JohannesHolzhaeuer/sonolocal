@@ -25,13 +25,19 @@ public static class SummaryCardPrompt
         "    }\n" +
         "  ],\n" +
         "  \"stats\": [ { \"value\": \"big figure, e.g. a number or a grade\", \"label\": \"short label\", \"note\": \"optional note\" } ],\n" +
-        "  \"tasks\": [ { \"assignee\": \"who does it\", \"text\": \"what to do\" } ]\n" +
+        "  \"tasks\": [ { \"assignee\": \"who does it\", \"text\": \"what to do\" } ],\n" +
+        "  \"next_steps_heading\": \"short heading for the next steps, in the transcript's language\",\n" +
+        "  \"next_steps\": [ { \"text\": \"the next step\", \"when\": \"optional time or condition\" } ],\n" +
+        "  \"open_points_heading\": \"short heading for the open points, in the transcript's language\",\n" +
+        "  \"open_points\": [ \"an open question or an unresolved point\" ]\n" +
         "}\n" +
         "Rules:\n" +
-        "- Write the card in the same language as the transcript.\n" +
+        "- Write the card in the same language as the transcript (including the two headings).\n" +
         "- Use 2 to 4 sections and pick the tone that fits the section (e.g. warn for a new problem, success for what is resolved).\n" +
         "- badges and items are short and optional (at most 3 of each); use at most 3 stats and at most 4 tasks.\n" +
-        "- If the transcript has no figures, decisions or action items, omit the matching arrays.\n" +
+        "- next_steps lists what happens next, in order (at most 4); open_points lists what is still open or undecided (at most 4).\n" +
+        "- tasks name who does what; next_steps name what happens when. Keep each entry to one sentence.\n" +
+        "- If the transcript has no figures, decisions, action items, next steps or open points, omit the matching arrays.\n" +
         "- Do not invent facts that are not in the transcript.\n" +
         "- Output the pretty-printed JSON object only, without a heading, a preamble or a markdown code fence.";
 
