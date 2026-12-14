@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Transcribe.Core;
 
 namespace Transcribe.Core.Tests;
@@ -136,7 +137,7 @@ public class RecordingServiceTests : IDisposable
             Action<LiveOutputUpdate>? liveOutput = null,
             ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
             Func<ToolSpec, ToolStatus>? checkTool = null,
-            Func<string, string, Task>? cardImageRenderer = null)
+            Func<string, string, string, Task>? cardImageRenderer = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -161,7 +162,7 @@ public class RecordingServiceTests : IDisposable
             Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
             Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
-            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, Task>? cardImageRenderer) =>
+            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, string, Task>? cardImageRenderer) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -671,18 +672,25 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal("Kurztest", card.Title);
         Assert.Equal(SummaryCardMarkdown.Render(card) + "\n", File.ReadAllText(summary));
         Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"))); // nobody renders
+
+        // the editable slide needs no renderer: it is written from the card directly
+        var slide = Recordings.SummarySlidePath(s.RecordingsDir, "1730000000");
+        using var package = new ZipArchive(new MemoryStream(File.ReadAllBytes(slide)), ZipArchiveMode.Read);
+        Assert.NotNull(package.GetEntry("ppt/slides/slide1.xml"));
+        Assert.False(File.Exists(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000"))); // nobody renders
     }
 
     [Fact]
     public async Task SummarizeAsync_RendersTheCardImageAfterTheCard()
     {
-        var rendered = new List<(string Card, string Image)>();
+        var rendered = new List<(string Card, string Image, string Pdf)>();
         using var s = new Setup(
             null,
-            cardImageRenderer: (cardPath, imagePath) =>
+            cardImageRenderer: (cardPath, imagePath, pdfPath) =>
             {
-                rendered.Add((cardPath, imagePath));
+                rendered.Add((cardPath, imagePath, pdfPath));
                 WriteRecordingFile(imagePath, "png");
+                WriteRecordingFile(pdfPath, "pdf");
                 return Task.CompletedTask;
             });
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
@@ -692,9 +700,11 @@ public class RecordingServiceTests : IDisposable
 
         var cardPath = Recordings.SummaryCardPath(s.RecordingsDir, "1730000000");
         var imagePath = Recordings.SummaryImagePath(s.RecordingsDir, "1730000000");
-        Assert.Equal([(cardPath, imagePath)], rendered);
+        var pdfPath = Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000");
+        Assert.Equal([(cardPath, imagePath, pdfPath)], rendered);
         Assert.Equal("png", File.ReadAllText(imagePath));
-        Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image skipped", StringComparison.Ordinal));
+        Assert.Equal("pdf", File.ReadAllText(pdfPath));
+        Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image/PDF skipped", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -702,9 +712,10 @@ public class RecordingServiceTests : IDisposable
     {
         using var s = new Setup(
             null,
-            cardImageRenderer: (_, imagePath) =>
+            cardImageRenderer: (_, imagePath, pdfPath) =>
             {
                 WriteRecordingFile(imagePath, "partial");
+                WriteRecordingFile(pdfPath, "partial");
                 throw new InvalidOperationException("no webview");
             });
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
@@ -715,7 +726,8 @@ public class RecordingServiceTests : IDisposable
         Assert.True(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
         Assert.StartsWith("# Kurztest", File.ReadAllText(summary)); // the summary itself stays valid
         Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"))); // no partial image
-        Assert.Contains("1730000000: summary card image skipped: no webview", s.Milestones);
+        Assert.False(File.Exists(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000"))); // no partial PDF
+        Assert.Contains("1730000000: summary card image/PDF skipped: no webview", s.Milestones);
     }
 
     [Fact]
@@ -724,7 +736,7 @@ public class RecordingServiceTests : IDisposable
         var rendered = 0;
         using var s = new Setup(
             null,
-            cardImageRenderer: (_, _) =>
+            cardImageRenderer: (_, _, _) =>
             {
                 rendered++;
                 return Task.CompletedTask;
@@ -737,18 +749,24 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task SummarizeAsync_KeepsThePlainSummaryAndRemovesTheStaleCard()
+    public async Task SummarizeAsync_KeepsThePlainSummaryAndRemovesTheStaleCardOutputs()
     {
         using var s = new Setup(null);
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
         WriteRecordingFile(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000"),
             """{"title": "stale"}""");
+        WriteRecordingFile(Recordings.SummarySlidePath(s.RecordingsDir, "1730000000"), "stale slide");
+        WriteRecordingFile(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"), "stale image");
+        WriteRecordingFile(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000"), "stale pdf");
 
         var summary = await s.Service.SummarizeAsync(
             "1730000000", s.Llama, cancellationToken: CancellationToken.None);
 
         Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(summary));
         Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummarySlidePath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000")));
     }
 
     [Fact]
@@ -976,12 +994,18 @@ public class RecordingServiceTests : IDisposable
             });
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
         WriteRecordingFile(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000"), "{}"); // a card from an earlier run
+        WriteRecordingFile(Recordings.SummarySlidePath(s.RecordingsDir, "1730000000"), "stale slide");
+        WriteRecordingFile(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"), "stale image");
+        WriteRecordingFile(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000"), "stale pdf");
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.SummarizeAsync(
             "1730000000", s.Llama, cancellationToken: cts.Token));
 
         Assert.False(File.Exists(Recordings.SummaryPath(s.RecordingsDir, "1730000000")));
         Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummarySlidePath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000")));
         Assert.Equal("", updates.Last(u => u.Kind == LiveOutputKind.Summary).Text);
     }
 

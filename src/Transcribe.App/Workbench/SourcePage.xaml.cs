@@ -201,12 +201,16 @@ public sealed partial class SourcePage : WorkbenchPage
         {
             // The image is rendered right after the summary; render it again
             // when it is missing or older than the card (e.g. the WebView2
-            // runtime was not available at processing time).
+            // runtime was not available at processing time). The PDF comes
+            // from the same rendering, so it is refreshed along with it.
+            var pdfPath = Recordings.SummaryPdfPath(_context!.RecordingsDir, row.Id);
             if (!File.Exists(row.ImagePath)
-                || File.GetLastWriteTimeUtc(row.ImagePath) < File.GetLastWriteTimeUtc(row.CardPath))
+                || File.GetLastWriteTimeUtc(row.ImagePath) < File.GetLastWriteTimeUtc(row.CardPath)
+                || !File.Exists(pdfPath)
+                || File.GetLastWriteTimeUtc(pdfPath) < File.GetLastWriteTimeUtc(row.CardPath))
             {
                 LibraryStatusText.Text = "Rendering the summary card image ...";
-                await CardImageRenderer.RenderAsync(row.CardPath, row.ImagePath);
+                await CardImageRenderer.RenderAsync(row.CardPath, row.ImagePath, pdfPath);
             }
 
             Process.Start(new ProcessStartInfo(row.ImagePath) { UseShellExecute = true });
