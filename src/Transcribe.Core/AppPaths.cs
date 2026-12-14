@@ -410,6 +410,27 @@ public static class AppState
         Save(current with { Files = files }, baseDir);
     }
 
+    /// <summary>
+    /// Removes the saved per-recording settings for <paramref name="id"/>
+    /// (a no-op when no state file or no entry for the id exists).
+    /// </summary>
+    public static void DeleteFileSettings(string id, string? baseDir = null)
+    {
+        var current = Load(baseDir);
+        if (current is null)
+        {
+            return;
+        }
+
+        var files = new Dictionary<string, FileSettings>(current.Files, StringComparer.Ordinal);
+        if (files.Remove(id) is false)
+        {
+            return; // no entry for this recording; leave the state untouched
+        }
+
+        Save(current with { Files = files }, baseDir);
+    }
+
     private static FileSettings ParseFileSettings(JsonElement element)
     {
         // the per-file language and VAD settings moved into the profile;

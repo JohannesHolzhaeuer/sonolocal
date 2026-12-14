@@ -149,7 +149,9 @@ an API-enabled step.
 
 The recordings library is the start view. It lists every imported recording,
 whether processing is finished and the next pending step. **Add audio files ...**
-opens the local input list.
+opens the local input list. **Delete** on an entry moves the recording's folder
+(audio, transcript and summary) to the Recycle Bin and forgets its saved
+per-recording settings.
 
 The following input methods are available:
 
