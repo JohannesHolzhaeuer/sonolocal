@@ -117,14 +117,24 @@ public static class Diarization
         "\n" +
         "try:\n" +
         "    pipeline = create_pipeline(requested_device)\n" +
-        "    output = pipeline(load_audio(audio))  # local PyAV decoding; no torch/torchaudio/torchcodec\n" +
+        "    waveform = load_audio(audio)\n" +
+        "    # an optional speaker count keeps the clustering from merging similar\n" +
+        "    # voices into one speaker (the app passes it when the user set one)\n" +
+        "    requested_speakers = os.environ.get(\"PYANNOTE_NUM_SPEAKERS\", \"\").strip()\n" +
+        "    if requested_speakers:\n" +
+        "        output = pipeline(waveform, num_speakers=int(requested_speakers))\n" +
+        "    else:\n" +
+        "        output = pipeline(waveform)\n" +
         "    print(f\"pyannote device: {requested_device}\", file=sys.stderr, flush=True)\n" +
         "except Exception as exc:\n" +
         "    if requested_device == \"cpu\":\n" +
         "        raise\n" +
         "    print(f\"pyannote {requested_device} failed ({exc}); retrying on CPU\", file=sys.stderr, flush=True)\n" +
         "    pipeline = create_pipeline(\"cpu\")\n" +
-        "    output = pipeline(load_audio(audio))\n" +
+        "    if requested_speakers:\n" +
+        "        output = pipeline(waveform, num_speakers=int(requested_speakers))\n" +
+        "    else:\n" +
+        "        output = pipeline(waveform)\n" +
         "    print(\"pyannote device: cpu (fallback)\", file=sys.stderr, flush=True)\n" +
         "with open(rttm, \"w\", encoding=\"utf-8\") as f:\n" +
         "    output.speaker_diarization.write_rttm(f)\n";
@@ -136,16 +146,57 @@ public static class Diarization
     /// <summary>
     /// Environment for a diarization run: the Hugging Face token (the models
     /// are gated), the model cache inside the tool directory (no system
-    /// <c>~/.cache</c>), and pyannote's telemetry disabled (local-only).
+    /// <c>~/.cache</c>), pyannote's telemetry disabled (local-only) and the
+    /// optional speaker count the clustering must produce
+    /// (<paramref name="numSpeakers"/>, <see langword="null"/> = let
+    /// pyannote guess).
     /// </summary>
     public static IDictionary<string, string> Environment(
-        string baseDir, string hfToken, string device = "cpu") => new Dictionary<string, string>
+        string baseDir, string hfToken, string device = "cpu", int? numSpeakers = null)
     {
-        ["HF_TOKEN"] = hfToken,
-        ["HF_HOME"] = Path.Combine(baseDir, "tools", "pyannote", "hf-cache"),
-        ["PYANNOTE_METRICS_ENABLED"] = "0",
-        ["PYANNOTE_DEVICE"] = ValidateDevice(device),
-    };
+        var environment = new Dictionary<string, string>
+        {
+            ["HF_TOKEN"] = hfToken,
+            ["HF_HOME"] = Path.Combine(baseDir, "tools", "pyannote", "hf-cache"),
+            ["PYANNOTE_METRICS_ENABLED"] = "0",
+            ["PYANNOTE_DEVICE"] = ValidateDevice(device),
+        };
+        if (numSpeakers is { } speakers)
+        {
+            environment["PYANNOTE_NUM_SPEAKERS"] = speakers.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return environment;
+    }
+
+    /// <summary>
+    /// The expected number of speakers for a diarization (1 to
+    /// <see cref="MaxSpeakers"/>), or <see langword="null"/> when unset.
+    /// </summary>
+    public const int MaxSpeakers = 16;
+
+    /// <summary>Validates an optional speaker count (1 to <see cref="MaxSpeakers"/>).</summary>
+    public static int? ValidateNumSpeakers(int? numSpeakers) =>
+        numSpeakers is null || numSpeakers is >= 1 and <= MaxSpeakers
+            ? numSpeakers
+            : throw new ArgumentException($"the speaker count must be between 1 and {MaxSpeakers}", nameof(numSpeakers));
+
+    /// <summary>
+    /// Makes sure the driver script at <paramref name="scriptPath"/> is the
+    /// current one: a script written by an earlier app version (before the
+    /// speaker count hint) is rewritten in place, so an existing installation
+    /// needs no new provisioning. Returns true when the script was rewritten.
+    /// </summary>
+    public static bool EnsureDriver(string scriptPath)
+    {
+        if (File.Exists(scriptPath) && File.ReadAllText(scriptPath) == DriverScript)
+        {
+            return false;
+        }
+
+        File.WriteAllText(scriptPath, DriverScript);
+        return true;
+    }
 
     /// <summary>
     /// Runs the pyannote driver for one recording and returns the exit code and
@@ -163,10 +214,11 @@ public static class Diarization
         SystemDetector.Runner runner,
         string device = "cpu",
         ProcessRunner.StreamingRunner? streaming = null,
+        int? numSpeakers = null,
         CancellationToken cancellationToken = default)
     {
         var command = BuildCommand(python, script, audio, rttm);
-        var environment = Environment(baseDir, hfToken, device);
+        var environment = Environment(baseDir, hfToken, device, numSpeakers);
         if (cancellationToken.CanBeCanceled)
         {
             var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("pyannote", environment))(
@@ -306,29 +358,20 @@ public static class Diarization
                 text));
         }
 
-        // collapse repetition loops (same semantics as the transcript text)
+        // collapse repetition loops (same semantics as the transcript text,
+        // including alternating loops)
+        var texts = rows.Select(r => r.Text).ToList();
         var builder = new StringBuilder("start\tend\tspeaker\ttext\n");
         for (var start = 0; start < rows.Count;)
         {
-            var end = start + 1;
-            while (end < rows.Count && SameText(rows[end].Text, rows[start].Text))
+            var run = Transcriber.LoopRunLength(texts, start, out var cycle);
+            var kept = run > 0 ? cycle : 1; // a loop keeps one cycle, other rows stay
+            for (var i = start; i < start + kept; i++)
             {
-                end++;
+                AppendRow(builder, rows[i]);
             }
 
-            if (end - start < Transcriber.RepeatedLineThreshold)
-            {
-                for (var i = start; i < end; i++)
-                {
-                    AppendRow(builder, rows[i]);
-                }
-            }
-            else
-            {
-                AppendRow(builder, rows[start]);
-            }
-
-            start = end;
+            start += run > 0 ? run : 1;
         }
 
         return builder.ToString();
@@ -342,10 +385,6 @@ public static class Diarization
             .Append("\t\t")
             .Append(row.Text)
             .Append('\n');
-
-    /// <summary>Whether two transcript lines are the same line (ignoring case and surrounding whitespace).</summary>
-    private static bool SameText(string a, string b) =>
-        string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private const string SpeakerIdMarker = "SPEAKER_";
 
@@ -547,34 +586,24 @@ public static class Diarization
 
     /// <summary>
     /// Collapses whisper's repetition loops in parsed transcript lines: a run
-    /// of <see cref="Transcriber.RepeatedLineThreshold"/> or more consecutive
-    /// lines with the same text (case- and whitespace-insensitive) is reduced
-    /// to its first line.
+    /// of <see cref="Transcriber.RepeatedLineThreshold"/> or more repeats of
+    /// one cycle - one identical line or a few alternating lines - is reduced
+    /// to a single cycle (see <see cref="Transcriber.LoopRunLength"/>).
     /// </summary>
     public static IReadOnlyList<TranscriptLine> CollapseLoopLines(IReadOnlyList<TranscriptLine> lines)
     {
+        var texts = lines.Select(l => l.Text).ToList();
         var result = new List<TranscriptLine>(lines.Count);
         for (var start = 0; start < lines.Count;)
         {
-            var end = start + 1;
-            while (end < lines.Count
-                && string.Equals(
-                    lines[end].Text.Trim(), lines[start].Text.Trim(),
-                    StringComparison.OrdinalIgnoreCase))
+            var run = Transcriber.LoopRunLength(texts, start, out var cycle);
+            var kept = run > 0 ? cycle : 1; // a loop keeps one cycle, other lines stay
+            for (var i = start; i < start + kept; i++)
             {
-                end++;
+                result.Add(lines[i]);
             }
 
-            result.Add(lines[start]);
-            if (end - start < Transcriber.RepeatedLineThreshold)
-            {
-                for (var i = start + 1; i < end; i++)
-                {
-                    result.Add(lines[i]);
-                }
-            }
-
-            start = end;
+            start += run > 0 ? run : 1;
         }
 
         return result;

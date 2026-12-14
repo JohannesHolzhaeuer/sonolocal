@@ -304,6 +304,30 @@ public class AppStateTests
     }
 
     [Fact]
+    public void Profile_SpeakerCount_RoundTripsThroughTheStateFile()
+    {
+        using var dir = new TempDir();
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles =
+            [
+                new Profile("A", SpeakerCount: 3),
+                new Profile("B"), // no count: pyannote guesses
+            ],
+        }, dir.Path);
+
+        var loaded = AppState.Load(dir.Path)!;
+        Assert.Equal(2, loaded.Profiles.Count);
+        Assert.Equal(3, loaded.Profiles[0].SpeakerCount);
+        Assert.Null(loaded.Profiles[1].SpeakerCount);
+
+        // the count is only written when it is set
+        var json = File.ReadAllText(Path.Combine(dir.Path, AppState.FileName));
+        Assert.Contains("\"speaker_count\": 3", json);
+        Assert.DoesNotContain("\"speaker_count\": null", json);
+    }
+
+    [Fact]
     public void DeleteFileSettings_IsANoOpWithoutAStateFileOrEntry()
     {
         using var dir = new TempDir();

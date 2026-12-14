@@ -5,20 +5,21 @@ namespace Transcribe.Core.Tests;
 public class TranscriberTests
 {
     private static readonly string[] ExpectedAutoCommand =
-        ["whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8"];
+        ["whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8", "--max-context", "0"];
     private static readonly string[] ExpectedPromptCommand =
     [
         "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
-        "-t", "8", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
+        "-t", "8", "--max-context", "0", "--prompt", "This is a doctor appointment. Frequently used terms: osteochondroma.",
     ];
     private static readonly string[] ExpectedProgressCommand =
     [
         "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript",
-        "-t", "8", "--prompt", "This is a team meeting.", "--print-progress",
+        "-t", "8", "--max-context", "0", "--prompt", "This is a team meeting.", "--print-progress",
     ];
     private static readonly string[] ExpectedVadCommand =
     [
         "whisper-cli", "-m", "model.bin", "-f", "a.wav", "-l", "auto", "-otxt", "-oj", "-of", "out/transcript", "-t", "8",
+        "--max-context", "0",
         "--vad", "--vad-model", "m/vad.bin", "--vad-threshold", "0.75", "--vad-min-speech-duration-ms", "300",
         "--vad-min-silence-duration-ms", "700", "--vad-speech-pad-ms", "400", "--vad-samples-overlap", "0.35",
     ];
@@ -501,6 +502,42 @@ public class TranscriberTests
     public void DeduplicateRepeatedLines_IgnoresCaseAndWhitespace()
     {
         Assert.Equal("OK\nWeiter.", Transcriber.DeduplicateRepeatedLines("OK\n ok \nOK\nWeiter."));
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_CollapsesAlternatingLoops()
+    {
+        // the loop whisper fell into on a real recording: two phrases alternating
+        // hundreds of times; one cycle of the loop is kept
+        var loop = string.Concat(Enumerable.Repeat("Dann machen wir uns halt zwei.\nGenau.\n", 200));
+        Assert.Equal(
+            "Anfang.\nDann machen wir uns halt zwei.\nGenau.\nVielen Dank.\n",
+            Transcriber.DeduplicateRepeatedLines("Anfang.\n" + loop + "Vielen Dank.\n"));
+    }
+
+    [Fact]
+    public void DeduplicateRepeatedLines_KeepsShortAlternations()
+    {
+        // two rounds of an exchange are still plausible conversation
+        Assert.Equal("Ja.\nNein.\nJa.\nNein.\n", Transcriber.DeduplicateRepeatedLines("Ja.\nNein.\nJa.\nNein.\n"));
+    }
+
+    [Fact]
+    public void LoopRunLength_ReportsTheShortestCycleOfTheLoop()
+    {
+        var alternating = new[] { "a", "b", "a", "b", "a", "b", "c" };
+        Assert.Equal(6, Transcriber.LoopRunLength(alternating, 0, out var cycle));
+        Assert.Equal(2, cycle);
+
+        // a cycle of three lines, repeated three times
+        var threeCycle = new[] { "x", "y", "z", "x", "y", "z", "x", "y", "z" };
+        Assert.Equal(9, Transcriber.LoopRunLength(threeCycle, 0, out cycle));
+        Assert.Equal(3, cycle);
+
+        // no loop: nothing qualifies
+        var distinct = new[] { "a", "b", "c" };
+        Assert.Equal(0, Transcriber.LoopRunLength(distinct, 0, out cycle));
+        Assert.Equal(0, cycle);
     }
 
     [Fact]

@@ -141,6 +141,13 @@
                                            TextWrapping="Wrap" />
                             </ToggleSwitch.Header>
                         </ToggleSwitch>
+                        <!-- the count keeps pyannote from merging similar voices into one speaker -->
+                        <StackPanel Spacing="2">
+                            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                                       Text="Number of speakers (optional; when set, the attribution looks for exactly this many speakers instead of guessing)" />
+                            <NumberBox x:Name="SpeakerCountBox" Minimum="1" Maximum="16" PlaceholderText="auto"
+                                       SpinButtonPlacementMode="Inline" MinWidth="160" HorizontalAlignment="Left" />
+                        </StackPanel>
                         <ToggleSwitch x:Name="SpellingSwitch"
                                       OnContent="On" OffContent="Off">
                             <ToggleSwitch.Header>

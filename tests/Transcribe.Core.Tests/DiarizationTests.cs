@@ -32,6 +32,48 @@ public class DiarizationTests
         Assert.Equal("cpu", env["PYANNOTE_DEVICE"]);
     }
 
+    [Fact]
+    public void Environment_CarriesTheOptionalSpeakerCount()
+    {
+        Assert.Equal("3", Diarization.Environment("D:\\base", "hf_secret", numSpeakers: 3)["PYANNOTE_NUM_SPEAKERS"]);
+
+        // without a count pyannote guesses; the variable is absent, not empty
+        Assert.DoesNotContain("PYANNOTE_NUM_SPEAKERS", Diarization.Environment("D:\\base", "hf_secret").Keys);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    [InlineData(Diarization.MaxSpeakers)]
+    public void ValidateNumSpeakers_AcceptsTheRange(int? count)
+    {
+        Assert.Equal(count, Diarization.ValidateNumSpeakers(count));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(Diarization.MaxSpeakers + 1)]
+    public void ValidateNumSpeakers_RejectsCountsOutsideTheRange(int count)
+    {
+        Assert.Throws<ArgumentException>(() => Diarization.ValidateNumSpeakers(count));
+    }
+
+    [Fact]
+    public void EnsureDriver_WritesTheCurrentScriptWhenMissingOrOutdated()
+    {
+        using var dir = new TempDir();
+        var script = Path.Combine(dir.Path, "diarize.py");
+
+        Assert.True(Diarization.EnsureDriver(script)); // not installed yet
+        Assert.Equal(Diarization.DriverScript, File.ReadAllText(script));
+        Assert.False(Diarization.EnsureDriver(script)); // already current
+
+        File.WriteAllText(script, "# a driver written by an earlier app version");
+        Assert.True(Diarization.EnsureDriver(script)); // outdated
+        Assert.Equal(Diarization.DriverScript, File.ReadAllText(script));
+    }
+
     [Theory]
     [InlineData("cpu")]
     [InlineData("cuda")]
@@ -101,7 +143,9 @@ public class DiarizationTests
         Assert.Contains("ort.preload_dlls(directory=\"\")", Diarization.DriverScript);
         Assert.Contains("retrying on CPU", Diarization.DriverScript);
         Assert.Contains("output.speaker_diarization.write_rttm", Diarization.DriverScript);
-        Assert.Contains("output = pipeline(load_audio(audio))", Diarization.DriverScript);
+        Assert.Contains("output = pipeline(waveform)", Diarization.DriverScript);
+        Assert.Contains("num_speakers=int(requested_speakers)", Diarization.DriverScript);
+        Assert.Contains("PYANNOTE_NUM_SPEAKERS", Diarization.DriverScript);
         Assert.Contains("av.open(path, mode=\"r\")", Diarization.DriverScript);
         Assert.DoesNotContain("metadata_errors", Diarization.DriverScript);
         Assert.DoesNotContain("import torch\n", Diarization.DriverScript);
@@ -289,6 +333,28 @@ public class DiarizationTests
             "0.000\t1.000\t\tJa\n" +
             "1.000\t2.000\t\tJa\n" +
             "2.000\t3.000\t\tNein\n",
+            Diarization.TsvFromJson(json));
+    }
+
+    [Fact]
+    public void TsvFromJson_CollapsesAlternatingLoops()
+    {
+        // the loop whisper fell into on a real recording: two phrases alternating
+        var json =
+            "{\"transcription\":[" +
+            "{\"offsets\":{\"from\":0,\"to\":1000},\"text\":\" Genau.\"}," +
+            "{\"offsets\":{\"from\":1000,\"to\":2000},\"text\":\" Dann machen wir uns halt zwei.\"}," +
+            "{\"offsets\":{\"from\":2000,\"to\":3000},\"text\":\" Genau.\"}," +
+            "{\"offsets\":{\"from\":3000,\"to\":4000},\"text\":\" Dann machen wir uns halt zwei.\"}," +
+            "{\"offsets\":{\"from\":4000,\"to\":5000},\"text\":\" Genau.\"}," +
+            "{\"offsets\":{\"from\":5000,\"to\":6000},\"text\":\" Dann machen wir uns halt zwei.\"}," +
+            "{\"offsets\":{\"from\":6000,\"to\":7000},\"text\":\" Vielen Dank.\"}" +
+            "]}";
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n" +
+            "0.000\t1.000\t\tGenau.\n" +
+            "1.000\t2.000\t\tDann machen wir uns halt zwei.\n" +
+            "6.000\t7.000\t\tVielen Dank.\n",
             Diarization.TsvFromJson(json));
     }
 
