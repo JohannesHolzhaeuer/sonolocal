@@ -33,6 +33,7 @@ public sealed partial class DonePage : WizardPage
                 SpeakerAttribution = context.SpeakerAttribution,
                 HfToken = context.HfToken,
                 Language = context.Language,
+                SummaryLanguage = context.SummaryLanguage,
             }, context.BaseDir);
             var service = new SetupService(context.BaseDir);
             if (context.ToolStatuses.Count == Tools.All.Count && context.ToolStatuses.All(s => s.Ok))
@@ -55,6 +56,7 @@ public sealed partial class DonePage : WizardPage
             lines.Add($"llama:     {ProviderName("llama", context.LlamaModel, context.LlamaApi)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
             lines.Add($"language:  {LanguageName(context.Language)}");
+            lines.Add($"summary:   {SummaryLanguageName(context.SummaryLanguage)}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
         }
 
@@ -75,4 +77,8 @@ public sealed partial class DonePage : WizardPage
 
     private static string LanguageName(string code) =>
         Models.Languages.FirstOrDefault(l => l.Code == code)?.Name ?? code;
+
+    /// <summary>The summary language line: the chosen language, or the operating system's one when none is set.</summary>
+    private static string SummaryLanguageName(string? code) =>
+        SummaryCardPrompt.LanguageName(code, System.Globalization.CultureInfo.CurrentUICulture) ?? "the transcript's language";
 }

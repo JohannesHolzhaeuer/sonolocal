@@ -129,6 +129,9 @@ public sealed class WorkbenchContext
     /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect).</summary>
     public string Language { get; set; } = "auto";
 
+    /// <summary>The language the summary card is written in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the operating system's language).</summary>
+    public string? SummaryLanguage { get; set; }
+
     /// <summary>The optional audio preprocessing (ffmpeg enhance) for this run; on by default.</summary>
     public bool AudioEnhance { get; set; } = true;
 

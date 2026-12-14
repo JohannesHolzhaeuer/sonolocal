@@ -1,3 +1,4 @@
+using System.Globalization;
 using Transcribe.Core;
 
 namespace Transcribe.Core.Tests;
@@ -269,6 +270,47 @@ public class SummaryCardTests
         Assert.Contains("sections list the important points", SummaryCardPrompt.CardInstructions);
         Assert.Contains("tasks lists the todos", SummaryCardPrompt.CardInstructions);
         Assert.Contains("open_points lists the open questions", SummaryCardPrompt.CardInstructions);
+    }
+
+    [Fact]
+    public void ThePrompt_WriteTheCardInTheGivenLanguage()
+    {
+        var prompt = SummaryCardPrompt.Build(language: "German (Deutsch)");
+
+        Assert.Contains("\"next_steps_heading\": \"short heading for the next steps, in German (Deutsch)\"", prompt);
+        Assert.Contains("\"open_points_heading\": \"short heading for the open points, in German (Deutsch)\"", prompt);
+        Assert.Contains("- Write the card in German (Deutsch) (including the two headings).", prompt);
+        Assert.DoesNotContain("the transcript's language", prompt);
+    }
+
+    [Fact]
+    public void ThePrompt_AppendsTheFreeFormInstructionsInTheGivenLanguage()
+    {
+        var prompt = SummaryCardPrompt.Build("Summarize only the decisions.", "English");
+
+        Assert.StartsWith(SummaryCardPrompt.Schema("English"), prompt);
+        Assert.EndsWith("Additional instructions:\nSummarize only the decisions.", prompt);
+    }
+
+    [Theory]
+    [InlineData("en", "English")]
+    [InlineData("de", "German (Deutsch)")]
+    public void LanguageName_ACodeOfTheCatalogNamesThatLanguage(string code, string name)
+    {
+        Assert.Equal(name, SummaryCardPrompt.LanguageName(code, new CultureInfo("de-DE")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("auto")]
+    [InlineData("xx")]
+    public void LanguageName_WithoutAUsableSettingNamesTheOperatingSystemLanguage(string? setting)
+    {
+        Assert.Equal("German (Deutsch)", SummaryCardPrompt.LanguageName(setting, new CultureInfo("de-DE")));
+        Assert.Equal("German (Deutsch)", SummaryCardPrompt.LanguageName(setting, new CultureInfo("de"))); // a neutral culture
+        Assert.Equal("Kiswahili", SummaryCardPrompt.LanguageName(setting, new CultureInfo("sw-KE"))); // not in the catalog: the native name
+        Assert.Null(SummaryCardPrompt.LanguageName(setting, CultureInfo.InvariantCulture)); // no operating system language
     }
 
     [Fact]
