@@ -1,0 +1,336 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class SummaryCardTests
+{
+    private const string FullCard =
+        """
+        {
+          "title": "Arztgespräch",
+          "subtitle": "Interdisziplinärer Abgleich",
+          "overview": "Die Uebersicht des Gesprächs.",
+          "sections": [
+            {
+              "heading": "Schmerztherapie",
+              "tone": "info",
+              "text": "Details zur Therapie.",
+              "badges": ["Chronifizierung begonnen"],
+              "items": [
+                { "heading": "Medikamente", "text": "Dosierung angepasst." }
+              ]
+            },
+            {
+              "heading": "Neue Beschwerde",
+              "tone": "warn",
+              "text": "Neue Hüftschmerzen."
+            }
+          ],
+          "stats": [
+            { "value": "3", "label": "Pflegegrad", "note": "Empfehlung Hamburg" },
+            { "value": "GdB 50", "label": "Beantragt: 60" }
+          ],
+          "tasks": [
+            { "assignee": "Behandlungsteam", "text": "Blutentnahme durchführen" }
+          ]
+        }
+        """;
+
+    [Fact]
+    public void Parse_ReadsEveryField()
+    {
+        var card = SummaryCardParser.Parse(FullCard);
+        Assert.NotNull(card);
+
+        Assert.Equal("Arztgespräch", card.Title);
+        Assert.Equal("Interdisziplinärer Abgleich", card.Subtitle);
+        Assert.Equal("Die Uebersicht des Gesprächs.", card.Overview);
+
+        Assert.Equal(2, card.Sections.Count);
+        var first = card.Sections[0];
+        Assert.Equal("Schmerztherapie", first.Heading);
+        Assert.Equal(CardTone.Info, first.Tone);
+        Assert.Equal("Details zur Therapie.", first.Text);
+        Assert.Equal(["Chronifizierung begonnen"], [first.Badges[0]]);
+        Assert.Single(first.Items);
+        Assert.Equal("Medikamente", first.Items[0].Heading);
+        Assert.Equal("Dosierung angepasst.", first.Items[0].Text);
+
+        var second = card.Sections[1];
+        Assert.Equal(CardTone.Warn, second.Tone);
+        Assert.Empty(second.Badges);
+        Assert.Empty(second.Items);
+
+        Assert.Equal(2, card.Stats.Count);
+        Assert.Equal("3", card.Stats[0].Value);
+        Assert.Equal("Pflegegrad", card.Stats[0].Label);
+        Assert.Equal("Empfehlung Hamburg", card.Stats[0].Note);
+        Assert.Null(card.Stats[1].Note);
+
+        Assert.Single(card.Tasks);
+        Assert.Equal("Behandlungsteam", card.Tasks[0].Assignee);
+        Assert.Equal("Blutentnahme durchführen", card.Tasks[0].Text);
+    }
+
+    [Fact]
+    public void Parse_StripsAMarkdownFenceAndProseAroundTheJson()
+    {
+        var raw = "```json\n" + FullCard + "\n```\nFertig.";
+
+        Assert.Equal("Arztgespräch", SummaryCardParser.Parse(raw)!.Title);
+    }
+
+    [Theory]
+    [InlineData("```json\n")] // the fence is never closed
+    [InlineData("```")] // no line break after the opening fence
+    public void Parse_ToleratesABrokenFence(string fence)
+    {
+        Assert.Equal("Arztgespräch", SummaryCardParser.Parse(fence + FullCard)!.Title);
+    }
+
+    [Fact]
+    public void Parse_ToleratesAFenceWithoutAnyLineBreak()
+    {
+        Assert.Equal("x", SummaryCardParser.Parse("```{\"title\": \"x\"}")!.Title);
+    }
+
+    [Theory]
+    [InlineData("plain summary text without json")] // no braces at all
+    [InlineData("{broken json")] // an opening brace but no closing one
+    [InlineData("{broken json}")] // braces, but not JSON
+    [InlineData("{}")] // valid JSON with nothing to show
+    [InlineData("[{\"a\": 1}]")] // valid JSON whose root is not an object
+    public void Parse_ReturnsNullWhenNotACard(string raw)
+    {
+        Assert.Null(SummaryCardParser.Parse(raw));
+    }
+
+    [Fact]
+    public void Parse_IgnoresFieldsOfTheWrongType()
+    {
+        var flat = SummaryCardParser.Parse(
+            """{"title": "t", "sections": "nope", "stats": "nope", "tasks": "nope"}""")!;
+        Assert.Equal("t", flat.Title);
+        Assert.Empty(flat.Sections);
+        Assert.Empty(flat.Stats);
+        Assert.Empty(flat.Tasks);
+
+        var section = Assert.Single(SummaryCardParser.Parse(
+            """{"title": "t", "sections": [{"heading": "h", "text": "x", "badges": "nope", "items": "nope"}]}""")!.Sections);
+        Assert.Empty(section.Badges);
+        Assert.Empty(section.Items);
+    }
+
+    [Fact]
+    public void Parse_KeepsACardWithOnlyStatsOrTasks()
+    {
+        Assert.NotNull(SummaryCardParser.Parse("""{"stats": [{"value": "1", "label": "x"}]}"""));
+        Assert.NotNull(SummaryCardParser.Parse("""{"tasks": [{"assignee": "a", "text": "b"}]}"""));
+    }
+
+    [Theory]
+    [InlineData("info")]
+    [InlineData("WARN")]
+    [InlineData("success")]
+    public void Parse_MapsKnownTonesCaseInsensitively(string tone)
+    {
+        var json = "{\"sections\": [{\"heading\": \"h\", \"tone\": \"" + tone + "\", \"text\": \"t\"}]}";
+        var card = SummaryCardParser.Parse(json)!;
+
+        Assert.Equal(Enum.Parse<CardTone>(tone, ignoreCase: true), card.Sections[0].Tone);
+    }
+
+    [Fact]
+    public void Parse_FallsBackToTheNeutralTone()
+    {
+        var card = SummaryCardParser.Parse("""{"sections": [{"heading": "h", "tone": "purple", "text": "t"}]}""")!;
+        Assert.Equal(CardTone.Neutral, card.Sections[0].Tone);
+    }
+
+    [Fact]
+    public void Parse_ClampsOversizedArrays()
+    {
+        var sections = string.Join(",", Enumerable.Range(0, SummaryCardParser.MaxSections + 3)
+            .Select(i => "{\"heading\": \"h" + i + "\", \"text\": \"t" + i + "\"}"));
+        var card = SummaryCardParser.Parse("{\"sections\": [" + sections + "]}");
+        Assert.NotNull(card);
+        Assert.Equal(SummaryCardParser.MaxSections, card.Sections.Count);
+
+        var badges = string.Join(",", Enumerable.Range(0, SummaryCardParser.MaxBadges + 2)
+            .Select(i => "\"b" + i + "\""));
+        var card2 = SummaryCardParser.Parse(
+            "{\"sections\": [{\"heading\": \"h\", \"text\": \"t\", \"badges\": [" + badges + "]}]}")!;
+        Assert.Equal(SummaryCardParser.MaxBadges, card2.Sections[0].Badges.Count);
+    }
+
+    [Fact]
+    public void Parse_SkipsEntriesWithoutUsableContent()
+    {
+        var card = SummaryCardParser.Parse(
+            """
+            {"title": 5,
+             "sections": ["text", {"heading": "", "text": ""}, {"text": "only text", "badges": [1, "b", ""], "items": ["nope", {"heading": "no text"}, {"text": "no heading"}]}],
+             "stats": [1, {"label": "no value"}, {"value": "v"}],
+             "tasks": [true, {"assignee": "no text"}, {"assignee": "", "text": "only text"}]}
+            """)!;
+        Assert.Equal("", card.Title); // a non-string title counts as missing
+        Assert.Equal("", card.Overview);
+
+        var section = Assert.Single(card.Sections);
+        Assert.Equal("", section.Heading);
+        Assert.Equal(CardTone.Neutral, section.Tone);
+        Assert.Equal("only text", section.Text);
+        Assert.Equal(["b"], section.Badges);
+        var item = Assert.Single(section.Items);
+        Assert.Equal("", item.Heading); // an item without a heading
+        Assert.Equal("no heading", item.Text);
+        Assert.Equal("v", Assert.Single(card.Stats).Value);
+        Assert.Equal("", Assert.Single(card.Stats).Label);
+        Assert.Null(Assert.Single(card.Stats).Note);
+        var task = Assert.Single(card.Tasks);
+        Assert.Equal("", task.Assignee);
+        Assert.Equal("only text", task.Text);
+        Assert.Contains("- only text\n", SummaryCardMarkdown.Render(card)); // a task without an assignee
+    }
+
+    [Fact]
+    public void Parse_TruncatesRunawayStrings()
+    {
+        var longText = new string('x', SummaryCardParser.MaxTextLength + 100);
+        var json = "{\"title\": " + System.Text.Json.JsonSerializer.Serialize(longText) + "}";
+        var card = SummaryCardParser.Parse(json);
+        Assert.NotNull(card);
+        Assert.Equal(SummaryCardParser.MaxTextLength, card.Title.Length);
+
+        // list entries (badges) are truncated the same way
+        var badge = string.Join(",", new[] { System.Text.Json.JsonSerializer.Serialize(longText) });
+        var withBadge = SummaryCardParser.Parse(
+            "{\"title\": \"t\", \"sections\": [{\"heading\": \"h\", \"text\": \"x\", \"badges\": [" + badge + "]}]}")!;
+        Assert.Equal(SummaryCardParser.MaxTextLength, Assert.Single(withBadge.Sections[0].Badges).Length);
+    }
+
+    [Fact]
+    public void ToJson_RoundTripsThroughTheParser()
+    {
+        var card = SummaryCardParser.Parse(FullCard)!;
+        var canonical = SummaryCardParser.ToJson(card);
+        var reparsed = SummaryCardParser.Parse(canonical);
+        Assert.NotNull(reparsed);
+        Assert.Equal(canonical, SummaryCardParser.ToJson(reparsed));
+    }
+
+    [Fact]
+    public void ThePrompt_IsTheSchemaAloneWithoutInstructions()
+    {
+        Assert.Equal(SummaryCardPrompt.CardInstructions, SummaryCardPrompt.Build());
+        Assert.Equal(SummaryCardPrompt.CardInstructions, SummaryCardPrompt.Build("  \n "));
+    }
+
+    [Fact]
+    public void ThePrompt_AppendsTheFreeFormInstructions()
+    {
+        var prompt = SummaryCardPrompt.Build("Summarize only the decisions.");
+
+        Assert.StartsWith(SummaryCardPrompt.CardInstructions, prompt);
+        Assert.Contains("Additional instructions:\nSummarize only the decisions.", prompt);
+    }
+
+    [Fact]
+    public void TheMarkdown_CarriesEveryPartOfTheCard()
+    {
+        var card = SummaryCardParser.Parse(FullCard)!;
+        var markdown = SummaryCardMarkdown.Render(card);
+
+        Assert.Contains("# Arztgespräch", markdown);
+        Assert.Contains("*Interdisziplinärer Abgleich*", markdown);
+        Assert.Contains("Die Uebersicht des Gesprächs.", markdown);
+        Assert.Contains("## Schmerztherapie (Chronifizierung begonnen)", markdown);
+        Assert.Contains("**Medikamente**", markdown);
+        Assert.Contains("- **3** — Pflegegrad (Empfehlung Hamburg)", markdown);
+        Assert.Contains("- **Behandlungsteam**: Blutentnahme durchführen", markdown);
+        Assert.Contains("---", markdown);
+    }
+
+    [Fact]
+    public void TheMarkdown_OmitsTheEmptyParts()
+    {
+        var markdown = SummaryCardMarkdown.Render(new SummaryCard(
+            "Title", null, "Overview", [], [], []));
+
+        Assert.Equal("# Title\n\nOverview\n", markdown);
+    }
+
+    [Fact]
+    public void TheHtml_CarriesEveryPartOfTheCardEscaped()
+    {
+        var card = new SummaryCard(
+            "<script>alert(1)</script>",
+            "subtitle & more",
+            "overview",
+            [new CardSection(
+                "Heading", CardTone.Warn, "section text",
+                ["badge <&>"],
+                [new CardItem("Item", "item text")])],
+            [new CardStat("50", "GdB", "note")],
+            [new CardTask("Team", "task text")]);
+
+        var html = SummaryCardHtml.Render(card);
+
+        Assert.Contains("<h1 class=\"title\">&lt;script&gt;alert(1)&lt;/script&gt;</h1>", html);
+        Assert.Contains("subtitle &amp; more", html);
+        Assert.Contains("class=\"panel warn\"", html);
+        Assert.Contains("badge &lt;&amp;&gt;", html);
+        Assert.Contains("<h3>Item</h3>", html);
+        Assert.Contains("<div class=\"value\">50</div>", html);
+        Assert.Contains("<div class=\"avatar\">T</div>", html);
+        Assert.Contains("task text", html);
+    }
+
+    [Fact]
+    public void TheHtml_HasNoExternalResources()
+    {
+        var html = SummaryCardHtml.Render(SummaryCardParser.Parse(FullCard)!);
+
+        Assert.DoesNotContain("http", html);
+        Assert.DoesNotContain("<script", html);
+        Assert.DoesNotContain("<img", html);
+        Assert.DoesNotContain("<link", html);
+        Assert.Contains("<style>", html);
+    }
+
+    [Theory]
+    [InlineData(CardTone.Neutral, "panel neutral")]
+    [InlineData(CardTone.Info, "panel info")]
+    [InlineData(CardTone.Warn, "panel warn")]
+    [InlineData(CardTone.Danger, "panel danger")]
+    [InlineData(CardTone.Success, "panel success")]
+    public void TheHtml_MapsEveryToneToItsPanelClass(CardTone tone, string expected)
+    {
+        var html = SummaryCardHtml.Render(new SummaryCard(
+            "t", null, "", [new CardSection("h", tone, "x", [], [])], [], []));
+
+        Assert.Contains(expected, html);
+    }
+
+    [Fact]
+    public void TheHtml_OmitsTheStatsAndTasksPanelsWhenEmpty()
+    {
+        var html = SummaryCardHtml.Render(new SummaryCard(
+            "t", null, "o", [new CardSection("h", CardTone.Neutral, "x", [], [])], [], []));
+
+        Assert.DoesNotContain("<div class=\"panel neutral stats-panel\">", html);
+        Assert.DoesNotContain("<div class=\"panel info tasks\">", html);
+        Assert.DoesNotContain("<div class=\"subtitle\">", html);
+    }
+
+    [Fact]
+    public void TheHtml_ShowsAPlaceholderAvatarForATaskWithoutAssignee()
+    {
+        var html = SummaryCardHtml.Render(new SummaryCard(
+            "t", null, "", [], [], [new CardTask("", "orphan task")]));
+
+        Assert.Contains("<div class=\"avatar\">&#8226;</div>", html);
+        Assert.DoesNotContain("<div class=\"assignee\">", html);
+        Assert.Contains("orphan task", html);
+    }
+}

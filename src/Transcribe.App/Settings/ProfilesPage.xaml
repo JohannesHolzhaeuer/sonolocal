@@ -158,7 +158,7 @@
                 </Grid>
                 <StackPanel Spacing="2">
                     <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Summarization prompt (instructions; the transcript is appended automatically)" />
+                               Text="Additional summarization instructions (appended to the summary card schema; leave empty for the default card)" />
                     <TextBox x:Name="SummaryPromptBox" MinHeight="160" FontSize="13"
                              AcceptsReturn="True" TextWrapping="Wrap"
                              ScrollViewer.VerticalScrollBarVisibility="Auto" />

@@ -50,6 +50,9 @@
     <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <PackageReference Include="NAudio" Version="2.2.1" />
+    <!-- Renders the summary card image offline (the WebView2 runtime ships with Windows 11
+         and is installed on Windows 10 through Edge updates). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 

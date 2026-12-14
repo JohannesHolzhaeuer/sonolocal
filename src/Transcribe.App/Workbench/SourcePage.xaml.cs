@@ -16,7 +16,10 @@ public sealed partial class SourcePage : WorkbenchPage
         string Status,
         string DirectoryPath,
         string SummaryPath,
-        bool HasSummary);
+        bool HasSummary,
+        string CardPath,
+        string ImagePath,
+        bool HasCard);
 
     private WorkbenchContext? _context;
 
@@ -64,6 +67,7 @@ public sealed partial class SourcePage : WorkbenchPage
                     var corrected = File.Exists(raw)
                         && File.GetLastWriteTimeUtc(Recordings.TranscriptPath(context.RecordingsDir, id)) <= File.GetLastWriteTimeUtc(raw);
                     var summary = Recordings.SummaryPath(context.RecordingsDir, id);
+                    var card = Recordings.SummaryCardPath(context.RecordingsDir, id);
                     return new LibraryRow(
                         id,
                         $"{id} — {recording.StartedAt:g}",
@@ -78,7 +82,10 @@ public sealed partial class SourcePage : WorkbenchPage
                             corrected),
                         Recordings.RecordingDir(context.RecordingsDir, id),
                         summary,
-                        NonEmpty(summary));
+                        NonEmpty(summary),
+                        card,
+                        Recordings.SummaryImagePath(context.RecordingsDir, id),
+                        NonEmpty(card));
                 })
                 .ToList();
         });
@@ -135,12 +142,30 @@ public sealed partial class SourcePage : WorkbenchPage
         var row = (LibraryRow)((Button)sender).Tag;
         try
         {
-            var summary = await File.ReadAllTextAsync(row.SummaryPath);
+            // A summary card shares as formatted HTML (OneNote imports it as
+            // editable, formatted content); a plain summary shares as text.
+            var (summary, html) = await Task.Run(() =>
+            {
+                var text = File.ReadAllText(row.SummaryPath);
+                if (!File.Exists(row.CardPath))
+                {
+                    return (text, null);
+                }
+
+                var card = SummaryCardParser.Parse(File.ReadAllText(row.CardPath));
+                return (text, card is null ? null : SummaryCardHtml.Render(card));
+            });
             var manager = DataTransferManager.GetForCurrentView();
             void Handler(object? _, DataRequestedEventArgs args)
             {
                 args.Request.Data.Properties.Title = row.DisplayName;
                 args.Request.Data.Properties.Description = "Transcript summary from transcribe (local only)";
+                if (html is not null)
+                {
+                    // the share contract carries HTML in the CF_HTML clipboard format
+                    args.Request.Data.SetHtmlFormat(HtmlFormatHelper.CreateHtmlFormat(html));
+                }
+
                 args.Request.Data.SetText(summary);
                 manager.DataRequested -= Handler;
             }
@@ -166,6 +191,30 @@ public sealed partial class SourcePage : WorkbenchPage
             {
                 LibraryStatusText.Text = $"Could not share the summary: {shareError.Message}; {fallbackError.Message}";
             }
+        }
+    }
+
+    private async void OnOpenImage(object sender, RoutedEventArgs e)
+    {
+        var row = (LibraryRow)((Button)sender).Tag;
+        try
+        {
+            // The image is rendered right after the summary; render it again
+            // when it is missing or older than the card (e.g. the WebView2
+            // runtime was not available at processing time).
+            if (!File.Exists(row.ImagePath)
+                || File.GetLastWriteTimeUtc(row.ImagePath) < File.GetLastWriteTimeUtc(row.CardPath))
+            {
+                LibraryStatusText.Text = "Rendering the summary card image ...";
+                await CardImageRenderer.RenderAsync(row.CardPath, row.ImagePath);
+            }
+
+            Process.Start(new ProcessStartInfo(row.ImagePath) { UseShellExecute = true });
+            LibraryStatusText.Text = $"Summary card image: {row.ImagePath}";
+        }
+        catch (Exception exc)
+        {
+            LibraryStatusText.Text = "Could not open the summary card image: " + exc.Message;
         }
     }
 
