@@ -592,7 +592,8 @@ public sealed class RecordingService
     public async Task<string> AttributeSpeakersAsync(
         string id, ModelInfo whisper, string? initialPrompt = null, string? hfToken = null,
         string language = "auto", VadSettings? vad = null, bool preferEnhanced = false,
-        string pyannoteDevice = "cpu", CancellationToken cancellationToken = default)
+        string pyannoteDevice = "cpu", int? numSpeakers = null,
+        CancellationToken cancellationToken = default)
     {
         var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -647,13 +648,19 @@ public sealed class RecordingService
         {
             Progress?.Invoke(null); // pyannote has no usable progress; indeterminate
             var (python, script) = await RequirePyannoteAsync(pyannoteDevice).ConfigureAwait(false);
+            if (Diarization.EnsureDriver(script))
+            {
+                Milestone($"{id}: updated the speaker attribution driver");
+            }
+
             Milestone($"{id}: attributing speakers ... using {pyannoteDevice} (CPU fallback is automatic)");
             try
             {
                 (int rc, string output) = await Task.Run(
                     () => Diarization.Run(
                         python, script, audio, rttm, BaseDir, hfToken, _runner,
-                        device: pyannoteDevice, streaming: _lineStreaming, cancellationToken: cancellationToken),
+                        device: pyannoteDevice, streaming: _lineStreaming, cancellationToken: cancellationToken,
+                        numSpeakers: numSpeakers),
                     cancellationToken).ConfigureAwait(false);
                 if (rc != 0 || !File.Exists(rttm))
                 {
@@ -805,6 +812,7 @@ public sealed class RecordingService
         string Language = "auto", VadSettings? Vad = null,
         ModelInfo? WhisperModel = null, ModelInfo? LlamaModel = null,
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
+        int? SpeakerCount = null,
         bool AudioEnhance = false, SpellingSettings? Spelling = null,
         string? SummaryPrompt = null);
 
@@ -893,7 +901,7 @@ public sealed class RecordingService
                 await AttributeSpeakersAsync(
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
                     preferEnhanced: item.AudioEnhance, pyannoteDevice: Diarization.PickDevice(system),
-                    cancellationToken: cancellationToken)
+                    cancellationToken: cancellationToken, numSpeakers: item.SpeakerCount)
                     .ConfigureAwait(false);
                 if (nameSpeakers is not null)
                 {

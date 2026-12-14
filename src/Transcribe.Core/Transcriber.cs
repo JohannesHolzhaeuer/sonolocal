@@ -41,6 +41,11 @@ public static class Transcriber
             // it is available in every whisper.cpp build (the TSV flag is not)
             "-otxt", "-oj", "-of", transcriptBase,
             "-t", threads.ToString(CultureInfo.InvariantCulture),
+            // Whisper feeds the previously decoded text back as context for the
+            // next window, which reinforces a repetition loop once it starts
+            // (typically over the quiet tail of a recording); without the text
+            // context a loop stays confined to the window it began in.
+            "--max-context", "0",
         };
         if (string.IsNullOrWhiteSpace(initialPrompt) is false)
         {
@@ -134,20 +139,25 @@ public static class Transcriber
     }
 
     /// <summary>
-    /// How many identical lines in a row count as whisper's repetition loop:
+    /// How many repeats of a loop cycle count as whisper's repetition loop:
     /// on hard-to-decode audio (quiet or noisy stretches) the decoder can get
-    /// stuck and emit the same line hundreds of times. A real conversation
-    /// never says the same line three times in a row, so runs of
-    /// <see cref="RepeatedLineThreshold"/> or more identical lines are
-    /// collapsed to one.
+    /// stuck and emit the same line hundreds of times, or alternate a few
+    /// lines ("Genau." / "Dann machen wir uns halt zwei." / ...). A real
+    /// conversation never repeats a line three times in a row, so runs of
+    /// <see cref="RepeatedLineThreshold"/> or more repeats of one cycle are
+    /// collapsed to a single cycle.
     /// </summary>
     public const int RepeatedLineThreshold = 3;
 
+    /// <summary>The longest loop cycle (lines per period) the detection considers.</summary>
+    public const int MaxLoopCycle = 8;
+
     /// <summary>
     /// Collapses whisper's repetition loops in a transcript: a run of
-    /// <see cref="RepeatedLineThreshold"/> or more identical lines (case- and
-    /// whitespace-insensitive) is reduced to its first line. Lines that are
-    /// not part of such a run - and all line endings - are kept as they are.
+    /// <see cref="RepeatedLineThreshold"/> or more repeats of one cycle -
+    /// one identical line, or a few alternating lines (case- and
+    /// whitespace-insensitive) - is reduced to one cycle. Lines that are not
+    /// part of such a run - and all line endings - are kept as they are.
     /// </summary>
     public static string DeduplicateRepeatedLines(string text)
     {
@@ -155,28 +165,62 @@ public static class Transcriber
         var result = new List<string>(lines.Length);
         for (var start = 0; start < lines.Length;)
         {
-            var end = start + 1;
-            while (end < lines.Length && SameLine(lines[end], lines[start]))
+            var run = LoopRunLength(lines, start, out var cycle);
+            var kept = run > 0 ? cycle : 1; // a loop keeps one cycle, other lines stay
+            for (var i = start; i < start + kept; i++)
             {
-                end++;
+                result.Add(lines[i]);
             }
 
-            result.Add(lines[start]);
-            if (end - start < RepeatedLineThreshold)
-            {
-                // a short run (at most two identical lines) stays as-is
-                for (var i = start + 1; i < end; i++)
-                {
-                    result.Add(lines[i]);
-                }
-            }
-            // a run of three or more identical lines is a repetition loop:
-            // only the first line is kept
-
-            start = end;
+            start += run > 0 ? run : 1;
         }
 
         return string.Join("\n", result);
+    }
+
+    /// <summary>
+    /// The repetition loop starting at <paramref name="start"/> of
+    /// <paramref name="lines"/>: the shortest cycle (1 to
+    /// <see cref="MaxLoopCycle"/> lines) that repeats consecutively at least
+    /// <see cref="RepeatedLineThreshold"/> times. Returns the run length in
+    /// lines (0 when no loop starts there); <paramref name="cycle"/> receives
+    /// the cycle length.
+    /// </summary>
+    public static int LoopRunLength(IReadOnlyList<string> lines, int start, out int cycle)
+    {
+        cycle = 0;
+        // a cycle of c lines needs RepeatedLineThreshold * c lines to qualify
+        var longest = Math.Min(MaxLoopCycle, (lines.Count - start) / RepeatedLineThreshold);
+        for (var length = 1; length <= longest; length++)
+        {
+            var repeats = 1;
+            while (start + (repeats + 1) * length <= lines.Count && MatchesCycle(lines, start, length, repeats))
+            {
+                repeats++;
+            }
+
+            if (repeats >= RepeatedLineThreshold)
+            {
+                cycle = length;
+                return repeats * length;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>Whether the repeats-th copy matches the cycle that starts at <paramref name="start"/>.</summary>
+    private static bool MatchesCycle(IReadOnlyList<string> lines, int start, int cycle, int repeats)
+    {
+        for (var i = 0; i < cycle; i++)
+        {
+            if (!SameLine(lines[start + repeats * cycle + i], lines[start + i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Whether two transcript lines are the same line (ignoring case and surrounding whitespace).</summary>

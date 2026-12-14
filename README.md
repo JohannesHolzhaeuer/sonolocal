@@ -229,6 +229,18 @@ Silero model with configurable speech thresholds. Spelling correction keeps
 wording, language, punctuation and speaker labels intact; the uncorrected text
 is preserved as `transcript.raw.txt`.
 
+Whisper runs without carried-over text context (`--max-context 0`): the decoder
+can lock into a repetition loop on quiet or noisy stretches (repeating one
+line, or alternating a few, hundreds of times), and the carried context would
+reinforce the loop across windows. Repetition loops that still occur are
+collapsed after the run — a run of three or more repeats of one cycle (a
+single line or an alternating set) is reduced to one cycle.
+
+Speaker attribution (pyannote) guesses the number of speakers by default. A
+profile can set the expected **number of speakers** instead: the clustering
+then looks for exactly that many, which keeps it from merging acoustically
+similar voices into one speaker.
+
 Every processing step is idempotent. Existing non-empty outputs are skipped,
 and transcripts older than a speaker relabel are corrected again when needed.
 The speaker-naming dialog supports playback, seek, pause/resume, WASAPI output

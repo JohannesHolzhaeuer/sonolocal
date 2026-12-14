@@ -140,6 +140,10 @@ public class RecordingServiceTests : IDisposable
         {
             _base = new TempDir();
             _recordings = new TempDir();
+            // the driver script lives on disk so the self-healing rewrite can be checked
+            PyannoteScript = System.IO.Path.Combine(_base.Path, "pyannote", "diarize.py");
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PyannoteScript)!);
+            File.WriteAllText(PyannoteScript, "# an older driver version");
             Download = new FakeDownload();
             ModelRunner = new FakeModels();
             Milestones = [];
@@ -175,7 +179,7 @@ public class RecordingServiceTests : IDisposable
                     FindFfmpeg = () => "C:\\tools\\ffmpeg.exe",
                     EnsureFfmpeg = () => Task.FromResult(new ToolStatus(Tools.Ffmpeg, true)),
                     FindPyannote = _ => PyannoteInstalled
-                        ? ("C:\\pyannote\\python.exe", "C:\\pyannote\\diarize.py")
+                        ? ("C:\\pyannote\\python.exe", PyannoteScript)
                         : null,
                     EnsurePyannote = _ =>
                     {
@@ -201,6 +205,9 @@ public class RecordingServiceTests : IDisposable
         public string RecordingsDir { get; }
         public string WhisperModel { get; }
         public string LlamaModel { get; }
+
+        /// <summary>The driver script path the faked pyannote installation reports.</summary>
+        public string PyannoteScript { get; }
 
         public ModelInfo Whisper => Models.Resolve("whisper", WhisperModel);
         public ModelInfo Llama => Models.Resolve("llama", LlamaModel);
@@ -1604,6 +1611,38 @@ public class RecordingServiceTests : IDisposable
         Assert.Single(s.ModelRunner.Commands); // the driver only, no whisper
         Assert.Equal("C:\\pyannote\\python.exe", s.ModelRunner.Commands[0][0]);
         Assert.Equal("cpu", s.ModelRunner.PyannoteEnvironment!["PYANNOTE_DEVICE"]);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_PassesTheSpeakerCountToTheDriver()
+    {
+        using var s = new Setup(null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        await s.Service.AttributeSpeakersAsync(
+            "1730000000", s.Whisper, null, "hf_1", numSpeakers: 3, cancellationToken: CancellationToken.None);
+
+        Assert.Equal("3", s.ModelRunner.PyannoteEnvironment!["PYANNOTE_NUM_SPEAKERS"]);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_RefreshesAnOutdatedDriverScript()
+    {
+        using var s = new Setup(null);
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        // the Setup wrote an older driver; the run must bring it up to date
+        Assert.NotEqual(Diarization.DriverScript, File.ReadAllText(s.PyannoteScript));
+
+        await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: CancellationToken.None);
+
+        Assert.Equal(Diarization.DriverScript, File.ReadAllText(s.PyannoteScript));
+        Assert.Contains("1730000000: updated the speaker attribution driver", s.Milestones);
     }
 
     [Theory]

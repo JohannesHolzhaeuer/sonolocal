@@ -101,6 +101,7 @@ public sealed partial class ProfilesPage : SettingsPage
         EnhanceSwitch.IsOn = profile.AudioEnhance;
         SpellingSwitch.IsOn = profile.SpellingCorrection;
         SummaryPromptBox.Text = profile.SummaryPrompt;
+        SpeakerCountBox.Value = profile.SpeakerCount ?? double.NaN;
     }
 
     private void OnVadToggled(object sender, RoutedEventArgs e)
@@ -256,7 +257,9 @@ public sealed partial class ProfilesPage : SettingsPage
             (int)VadMinSilenceBox.Value,
             (int)VadSpeechPadBox.Value,
             VadOverlapBox.Value,
-            summaryPrompt.Length == 0 ? Summarizer.DefaultPrompt : summaryPrompt);
+            summaryPrompt,
+            // an empty box is "let pyannote guess" (no count), not 0
+            double.IsNaN(SpeakerCountBox.Value) ? null : (int)SpeakerCountBox.Value);
 
         var index = _profiles.IndexOf(_selected);
         _profiles[index] = profile;

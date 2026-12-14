@@ -199,6 +199,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                         Vad = resolved.Vad,
                         InitialPrompt = resolved.InitialPrompt,
                         SummaryPrompt = resolved.Profile?.SummaryPrompt,
+                        SpeakerCount = resolved.Profile?.SpeakerCount,
                         AttributeSpeakers = resolved.AttributeSpeakers,
                         AudioEnhance = resolved.AudioEnhance,
                         // spelling correction uses the environment's llama

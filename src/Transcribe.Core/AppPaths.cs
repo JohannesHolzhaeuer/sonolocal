@@ -139,7 +139,14 @@ public sealed record Profile(
     /// fixed summary card schema (see <see cref="SummaryCardPrompt"/>).
     /// Empty (the default) = the schema alone.
     /// </summary>
-    string SummaryPrompt = "")
+    string SummaryPrompt = "",
+    /// <summary>
+    /// The expected number of speakers for the speaker attribution (1 to
+    /// <see cref="Diarization.MaxSpeakers"/>); <see langword="null"/> (the
+    /// default) lets pyannote guess. A count keeps the clustering from
+    /// merging acoustically similar voices into one speaker.
+    /// </summary>
+    int? SpeakerCount = null)
 {
     /// <summary>
     /// The profile's Voice Activity Detection settings (whisper's Silero
@@ -530,7 +537,10 @@ public static class AppState
                 GetInt(entry, "vad_min_silence_ms", 500),
                 GetInt(entry, "vad_speech_pad_ms", 200),
                 GetDouble(entry, "vad_overlap", 0.20),
-                GetString(entry, "summary_prompt") ?? ""));
+                GetString(entry, "summary_prompt") ?? "",
+                entry.TryGetProperty("speaker_count", out var speakerCount) && speakerCount.ValueKind == JsonValueKind.Number
+                    ? speakerCount.GetInt32()
+                    : null));
         }
 
         return profiles;
@@ -566,6 +576,11 @@ public static class AppState
         if (profile.SummaryPrompt.Length > 0)
         {
             entry["summary_prompt"] = profile.SummaryPrompt;
+        }
+
+        if (profile.SpeakerCount is { } speakerCount)
+        {
+            entry["speaker_count"] = speakerCount;
         }
 
         // VAD: the on/off is always written (like speaker attribution); the
