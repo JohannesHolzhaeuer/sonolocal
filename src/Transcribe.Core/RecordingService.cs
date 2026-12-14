@@ -646,7 +646,7 @@ public sealed class RecordingService
         }
         else
         {
-            Progress?.Invoke(null); // pyannote has no usable progress; indeterminate
+            Progress?.Invoke(null); // indeterminate until the driver reports its first stage
             var (python, script) = await RequirePyannoteAsync(pyannoteDevice).ConfigureAwait(false);
             if (Diarization.EnsureDriver(script))
             {
@@ -659,8 +659,19 @@ public sealed class RecordingService
                 (int rc, string output) = await Task.Run(
                     () => Diarization.Run(
                         python, script, audio, rttm, BaseDir, hfToken, _runner,
-                        device: pyannoteDevice, streaming: _lineStreaming, cancellationToken: cancellationToken,
-                        numSpeakers: numSpeakers),
+                        device: pyannoteDevice, streaming: _lineStreaming, numSpeakers: numSpeakers,
+                        // only a listener makes the run stream its stage lines (the plain runner has none)
+                        onProgress: Progress is not null
+                            ? progress =>
+                            {
+                                Progress(progress.Percent);
+                                if (progress.Next is { } next)
+                                {
+                                    Milestone($"{id}: {next}");
+                                }
+                            }
+                            : null,
+                        cancellationToken: cancellationToken),
                     cancellationToken).ConfigureAwait(false);
                 if (rc != 0 || !File.Exists(rttm))
                 {

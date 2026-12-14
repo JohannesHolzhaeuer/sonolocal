@@ -1881,7 +1881,19 @@ public class RecordingServiceTests : IDisposable
     [Fact]
     public async Task AttributeSpeakersAsync_ProvisionsTheToolchainWhenMissing()
     {
-        using var s = new Setup(null, progress: _ => { });
+        // a progress listener makes the run stream its stage lines, so the
+        // streaming seam (not the plain runner) serves the driver
+        using var s = new Setup(
+            null,
+            progress: _ => { },
+            lineStreaming: (cmd, _, _, _, _) =>
+            {
+                File.WriteAllText(
+                    cmd[^1],
+                    "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n" +
+                    "SPEAKER rec 1 2.000 2.000 <NA> <NA> SPEAKER_01 <NA> <NA>\n");
+                return (0, "", "");
+            });
         WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
         WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
@@ -2519,6 +2531,37 @@ public class RecordingServiceTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: cts.Token));
         Assert.False(File.Exists(Diarization.RtFileFor(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_ReportsTheDiarizationStagesAsProgress()
+    {
+        var progressValues = new List<double?>();
+        using var s = new Setup(
+            null,
+            progress: progressValues.Add,
+            lineStreaming: (cmd, _, _, onStderrLine, _) =>
+            {
+                foreach (var stage in new[] { "segmentation", "embeddings", "clustering", "diarization" })
+                {
+                    onStderrLine!($"pyannote stage: {stage}\n");
+                }
+
+                File.WriteAllText(cmd[^1], "SPEAKER rec 1 0.000 2.000 <NA> <NA> SPEAKER_00 <NA> <NA>\n");
+                return (0, "", "");
+            });
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+
+        await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: CancellationToken.None);
+
+        // indeterminate until the first stage, then the stage boundaries
+        Assert.Equal([null, 45.0, 90.0, 95.0, 100.0], progressValues);
+        Assert.Contains("1730000000: computing speaker embeddings ...", s.Milestones);
+        Assert.Contains("1730000000: clustering speakers ...", s.Milestones);
+        Assert.Contains("1730000000: building the speaker timeline ...", s.Milestones);
     }
 
     [Fact]
