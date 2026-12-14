@@ -134,7 +134,12 @@ public sealed record Profile(
     int VadMinSilenceMs = 500,
     int VadSpeechPadMs = 200,
     double VadOverlap = 0.20,
-    string SummaryPrompt = Summarizer.DefaultPrompt)
+    /// <summary>
+    /// Additional free-form summarization instructions, appended to the
+    /// fixed summary card schema (see <see cref="SummaryCardPrompt"/>).
+    /// Empty (the default) = the schema alone.
+    /// </summary>
+    string SummaryPrompt = "")
 {
     /// <summary>
     /// The profile's Voice Activity Detection settings (whisper's Silero
@@ -525,7 +530,7 @@ public static class AppState
                 GetInt(entry, "vad_min_silence_ms", 500),
                 GetInt(entry, "vad_speech_pad_ms", 200),
                 GetDouble(entry, "vad_overlap", 0.20),
-                GetString(entry, "summary_prompt") ?? Summarizer.DefaultPrompt));
+                GetString(entry, "summary_prompt") ?? ""));
         }
 
         return profiles;
@@ -558,7 +563,7 @@ public static class AppState
             entry["spelling_correction"] = true;
         }
 
-        if (profile.SummaryPrompt != Summarizer.DefaultPrompt)
+        if (profile.SummaryPrompt.Length > 0)
         {
             entry["summary_prompt"] = profile.SummaryPrompt;
         }

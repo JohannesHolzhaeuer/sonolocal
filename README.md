@@ -180,6 +180,21 @@ when it arrives (their non-streaming API protocol is unchanged). Cancellation
 keeps completed recordings and deletes only incomplete inference outputs.
 Model `.part` files are retained, and **Retry** resumes the same run safely.
 
+The summary is a **summary card**: the LLM is asked for a structured card (a
+title, an overview, tinted sections with optional badges and sub-items, key
+figures and open tasks) instead of free-form prose. The readable
+`summary.md` is rendered from that card, which is also kept as
+`summary.json`. When the model output does not parse as a card, the plain
+text is kept as the summary instead. A profile's *additional summarization
+instructions* are appended to the card schema.
+
+In the library, **OneNote** shares a summary card as formatted, editable
+content (a plain summary as text). **Image** opens the card rendered as a
+picture (`summary.png`, created offline with WebView2 right after the
+summary; rendered again on demand when it is missing). When the WebView2
+runtime is not installed, the summary stays valid without the image and the
+milestone log reports the skipped image.
+
 Example output layout:
 
 ```text
@@ -191,7 +206,9 @@ Example output layout:
 │   ├── transcript.txt
 │   ├── transcript.raw.txt
 │   ├── speakers.rttm
-│   └── summary.md
+│   ├── summary.json
+│   ├── summary.md
+│   └── summary.png
 └── interview/
     ├── interview.flac
     ├── transcript.txt

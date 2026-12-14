@@ -12,7 +12,9 @@ namespace Transcribe.Core;
 ///   &lt;recordingsDir&gt;/&lt;id&gt;/&lt;id&gt;.flac      imported audio (converted with ffmpeg)
 ///   &lt;recordingsDir&gt;/&lt;id&gt;/&lt;id&gt;.&lt;ext&gt;     audio in whatever format the source stored
 ///   &lt;recordingsDir&gt;/&lt;id&gt;/transcript.txt whisper output
-///   &lt;recordingsDir&gt;/&lt;id&gt;/summary.md     llama output
+///   &lt;recordingsDir&gt;/&lt;id&gt;/summary.md     llama output (rendered from the card when present)
+///   &lt;recordingsDir&gt;/&lt;id&gt;/summary.json   the structured summary card (HTML/image source)
+///   &lt;recordingsDir&gt;/&lt;id&gt;/summary.png    the card rendered as an image
 /// </summary>
 public static class Recordings
 {
@@ -100,6 +102,24 @@ public static class Recordings
     /// <summary>Path of the llama summary, next to the audio.</summary>
     public static string SummaryPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.md");
+
+    /// <summary>
+    /// Path of the summary card JSON the LLM produced (<c>summary.json</c>):
+    /// the structured source the <c>summary.md</c> rendering, the HTML export
+    /// and the card image are derived from. Absent when the summary is plain
+    /// text (the model did not produce a usable card).
+    /// </summary>
+    public static string SummaryCardPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.json");
+
+    /// <summary>
+    /// Path of the summary card image (<c>summary.png</c>): the card rendered
+    /// offline from <c>summary.json</c> right after the summary (see
+    /// <c>RecordingService.CardImageRenderer</c>); absent when the card could
+    /// not be rendered.
+    /// </summary>
+    public static string SummaryImagePath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.png");
 
     /// <summary>True when the recording was fully processed already (transcript + summary exist).</summary>
     public static bool IsImported(string recordingsDir, string recordingId) =>

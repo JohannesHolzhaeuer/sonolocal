@@ -21,6 +21,9 @@ public class RecordingServiceTests : IDisposable
         /// <summary>When set, llama-cli fails with this output.</summary>
         public string? LlamaError { get; set; }
 
+        /// <summary>What the faked llama-cli prints for the summary (default: the plain summary).</summary>
+        public string LlamaOutput { get; set; } = LlamaStdout;
+
         /// <summary>What the faked whisper writes as TSV (the per-line times).</summary>
         public const string DefaultTsv =
             "start\tend\tspeaker\ttext\n0.000\t2.000\t\tHallo\n2.000\t4.000\t\tWelt\n";
@@ -76,7 +79,7 @@ public class RecordingServiceTests : IDisposable
                 // the correction prompt starts with the correction instructions
                 return prompt.Contains("Correct the spelling of the transcript below.", StringComparison.Ordinal)
                     ? (0, CorrectionStdout)
-                    : (0, LlamaStdout);
+                    : (0, LlamaOutput);
             }
 
             if (name == "ffmpeg")
@@ -132,7 +135,8 @@ public class RecordingServiceTests : IDisposable
             ProcessRunner.StreamingRunner? lineStreaming = null,
             Action<LiveOutputUpdate>? liveOutput = null,
             ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
-            Func<ToolSpec, ToolStatus>? checkTool = null)
+            Func<ToolSpec, ToolStatus>? checkTool = null,
+            Func<string, string, Task>? cardImageRenderer = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -144,7 +148,8 @@ public class RecordingServiceTests : IDisposable
             WhisperModel = Models.WhisperModels[0].File;
             LlamaModel = Models.LlamaModels[0].File;
             Service = CreateService(
-                findTool, progress, streaming, logLine, lineStreaming, liveOutput, chunkStreaming, checkTool);
+                findTool, progress, streaming, logLine, lineStreaming, liveOutput, chunkStreaming, checkTool,
+                cardImageRenderer);
         }
 
         private RecordingService CreateService(
@@ -152,7 +157,7 @@ public class RecordingServiceTests : IDisposable
             Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
             Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
-            Func<ToolSpec, ToolStatus>? checkTool) =>
+            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, Task>? cardImageRenderer) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -160,6 +165,7 @@ public class RecordingServiceTests : IDisposable
                 progress: progress,
                 logLine: logLine,
                 liveOutput: liveOutput,
+                cardImageRenderer: cardImageRenderer,
                 seams: new RecordingService.RecordingServiceSeams
                 {
                     Runner = ModelRunner.Run,
@@ -621,6 +627,121 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(summary));
         Assert.Equal("C:\\tools\\llama.exe", s.ModelRunner.Commands[0][0]);
         Assert.Contains("Only list action items.", s.ModelRunner.Prompts.Single());
+        Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+    }
+
+    private const string CardStdout =
+        "banner\n> prompt with TRANSCRIPT>>>\n" +
+        "{\n" +
+        "  \"title\": \"Kurztest\",\n" +
+        "  \"subtitle\": \"Kontext\",\n" +
+        "  \"overview\": \"Die Uebersicht.\",\n" +
+        "  \"sections\": [ {\n" +
+        "    \"heading\": \"Thema A\",\n" +
+        "    \"tone\": \"info\",\n" +
+        "    \"text\": \"Details zu A.\",\n" +
+        "    \"badges\": [ \"Status A\" ],\n" +
+        "    \"items\": [ { \"heading\": \"Z1\", \"text\": \"Item eins.\" } ]\n" +
+        "  } ],\n" +
+        "  \"stats\": [ { \"value\": \"3\", \"label\": \"Pflegegrad\", \"note\": \"empfohlen\" } ],\n" +
+        "  \"tasks\": [ { \"assignee\": \"Team\", \"text\": \"Blut abnehmen\" } ]\n" +
+        "}\n" +
+        "[ Prompt: 1.0 t/s | Generation: 1.0 t/s ]\n";
+
+    [Fact]
+    public async Task SummarizeAsync_RendersTheSummaryFromTheCardAndKeepsTheCardJson()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        var summary = await s.Service.SummarizeAsync(
+            "1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        var cardPath = Recordings.SummaryCardPath(s.RecordingsDir, "1730000000");
+        var card = SummaryCardParser.Parse(File.ReadAllText(cardPath));
+        Assert.NotNull(card);
+        Assert.Equal("Kurztest", card.Title);
+        Assert.Equal(SummaryCardMarkdown.Render(card) + "\n", File.ReadAllText(summary));
+        Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"))); // nobody renders
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_RendersTheCardImageAfterTheCard()
+    {
+        var rendered = new List<(string Card, string Image)>();
+        using var s = new Setup(
+            null,
+            cardImageRenderer: (cardPath, imagePath) =>
+            {
+                rendered.Add((cardPath, imagePath));
+                WriteRecordingFile(imagePath, "png");
+                return Task.CompletedTask;
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        var cardPath = Recordings.SummaryCardPath(s.RecordingsDir, "1730000000");
+        var imagePath = Recordings.SummaryImagePath(s.RecordingsDir, "1730000000");
+        Assert.Equal([(cardPath, imagePath)], rendered);
+        Assert.Equal("png", File.ReadAllText(imagePath));
+        Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image skipped", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_ACardImageFailureIsAMilestoneNotAFailure()
+    {
+        using var s = new Setup(
+            null,
+            cardImageRenderer: (_, imagePath) =>
+            {
+                WriteRecordingFile(imagePath, "partial");
+                throw new InvalidOperationException("no webview");
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.True(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.StartsWith("# Kurztest", File.ReadAllText(summary)); // the summary itself stays valid
+        Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000"))); // no partial image
+        Assert.Contains("1730000000: summary card image skipped: no webview", s.Milestones);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_DoesNotRenderAnImageForAPlainSummary()
+    {
+        var rendered = 0;
+        using var s = new Setup(
+            null,
+            cardImageRenderer: (_, _) =>
+            {
+                rendered++;
+                return Task.CompletedTask;
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+
+        await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(0, rendered);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_KeepsThePlainSummaryAndRemovesTheStaleCard()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000"),
+            """{"title": "stale"}""");
+
+        var summary = await s.Service.SummarizeAsync(
+            "1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(summary));
+        Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
     }
 
     [Fact]
@@ -847,11 +968,13 @@ public class RecordingServiceTests : IDisposable
                 throw new OperationCanceledException(cts.Token);
             });
         WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000"), "{}"); // a card from an earlier run
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.SummarizeAsync(
             "1730000000", s.Llama, cancellationToken: cts.Token));
 
         Assert.False(File.Exists(Recordings.SummaryPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
         Assert.Equal("", updates.Last(u => u.Kind == LiveOutputKind.Summary).Text);
     }
 
@@ -2039,9 +2162,11 @@ public class RecordingServiceTests : IDisposable
         Assert.DoesNotContain("--prompt", whisperCommands[0]); // explicit no-hint
         var prompt = whisperCommands[1][Array.IndexOf(whisperCommands[1], "--prompt") + 1];
         Assert.Equal("Frequently used terms: Osteochondrom.", prompt);
-        Assert.Contains(Summarizer.DefaultPrompt, s.ModelRunner.Prompts[0]);
+        // both runs get the fixed card schema; only the second adds its instructions
+        Assert.Contains(SummaryCardPrompt.CardInstructions, s.ModelRunner.Prompts[0]);
+        Assert.DoesNotContain("Additional instructions:", s.ModelRunner.Prompts[0]);
+        Assert.Contains(SummaryCardPrompt.CardInstructions, s.ModelRunner.Prompts[1]);
         Assert.Contains("Summarize only the decisions.", s.ModelRunner.Prompts[1]);
-        Assert.DoesNotContain(Summarizer.DefaultPrompt, s.ModelRunner.Prompts[1]);
     }
 
     [Fact]

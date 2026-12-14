@@ -86,6 +86,16 @@ public sealed class RecordingService
     /// </summary>
     public Action<LiveOutputUpdate>? LiveOutput { get; }
 
+    /// <summary>
+    /// Renders the summary card image (<c>summary.png</c>, see
+    /// <see cref="Recordings.SummaryImagePath"/>) from the card file
+    /// (<c>summary.json</c>) right after a summary produced a card. The
+    /// arguments are the card path and the image path. <see langword="null"/>
+    /// when nobody renders it. A failure is reported as a milestone and never
+    /// fails the summary itself.
+    /// </summary>
+    public Func<string, string, Task>? CardImageRenderer { get; }
+
     private readonly ProcessRunner.StreamingRunner _streaming;
 
     // Only the callers that created their log line callback (a non-null
@@ -136,7 +146,8 @@ public sealed class RecordingService
         Action<string>? logLine = null,
         RecordingServiceSeams? seams = null,
         Action<ModelDownloadProgress>? modelDownloadProgress = null,
-        Action<LiveOutputUpdate>? liveOutput = null)
+        Action<LiveOutputUpdate>? liveOutput = null,
+        Func<string, string, Task>? cardImageRenderer = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
@@ -146,6 +157,7 @@ public sealed class RecordingService
         Progress = progress;
         LogLine = logLine;
         LiveOutput = liveOutput;
+        CardImageRenderer = cardImageRenderer;
         _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
         _lineStreaming = seams?.LineStreaming;
         _chunkStreaming = seams?.ChunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama");
@@ -338,7 +350,11 @@ public sealed class RecordingService
 
     /// <summary>
     /// Summarizes one transcribed recording with the Llama model and the
-    /// optional custom instructions; returns the summary path.
+    /// optional custom instructions; returns the summary path. The model is
+    /// asked for the structured summary card (see <see cref="SummaryCard"/>);
+    /// when its output parses as a card, the summary is rendered from it and
+    /// the card is kept as <c>summary.json</c> for the HTML and image
+    /// renderers, otherwise the plain text is kept as the summary.
     /// </summary>
     public async Task<string> SummarizeAsync(
         string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default)
@@ -358,11 +374,15 @@ public sealed class RecordingService
             return outPath;
         }
 
+        // The card schema plus the caller's free-form instructions (profile summary prompt).
+        var instructions = SummaryCardPrompt.Build(summaryPrompt);
+
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         if (LlamaApi.Enabled)
         {
             var apiSummary = await SummarizeApiAsync(
-                id, transcript, outPath, summaryPrompt, cancellationToken).ConfigureAwait(false);
+                id, transcript, outPath, instructions, cancellationToken).ConfigureAwait(false);
+            await FinalizeSummaryCardAsync(id, apiSummary).ConfigureAwait(false);
             PublishLiveFile(id, LiveOutputKind.Summary, apiSummary);
             return apiSummary;
         }
@@ -376,15 +396,55 @@ public sealed class RecordingService
                     onLogLine: LogLine is not null ? line => LogTool("llama", line) : null, modelInfo: model,
                     streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
                     onOutput: LiveOutputFor(id, LiveOutputKind.Summary),
-                    cancellationToken: cancellationToken, instructions: summaryPrompt),
+                    cancellationToken: cancellationToken, instructions: instructions),
                 cancellationToken).ConfigureAwait(false);
+            await FinalizeSummaryCardAsync(id, localSummary).ConfigureAwait(false);
             PublishLiveFile(id, LiveOutputKind.Summary, localSummary);
             return localSummary;
         }
         catch (OperationCanceledException)
         {
             Provisioner.TryDelete(outPath);
+            Provisioner.TryDelete(Recordings.SummaryCardPath(RecordingsDir, id));
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Turns a finished summary into the card outputs: when the generation
+    /// parses as a <see cref="SummaryCard"/>, the readable summary is re-rendered
+    /// from it and the card is kept as <c>summary.json</c> (the source of the
+    /// HTML export and the card image), which <see cref="CardImageRenderer"/>
+    /// then turns into <c>summary.png</c>; otherwise the plain text stays and a
+    /// stale card from an earlier run is removed.
+    /// </summary>
+    private async Task FinalizeSummaryCardAsync(string id, string summaryPath)
+    {
+        var cardPath = Recordings.SummaryCardPath(RecordingsDir, id);
+        var card = SummaryCardParser.Parse(File.ReadAllText(summaryPath));
+        if (card is null)
+        {
+            Provisioner.TryDelete(cardPath);
+            return;
+        }
+
+        File.WriteAllText(summaryPath, SummaryCardMarkdown.Render(card) + "\n", System.Text.Encoding.UTF8);
+        File.WriteAllText(cardPath, SummaryCardParser.ToJson(card), System.Text.Encoding.UTF8);
+        if (CardImageRenderer is not { } render)
+        {
+            return;
+        }
+
+        var imagePath = Recordings.SummaryImagePath(RecordingsDir, id);
+        try
+        {
+            await render(cardPath, imagePath).ConfigureAwait(false);
+        }
+        catch (Exception exc)
+        {
+            // the image is a bonus: the summary stays valid without it
+            Provisioner.TryDelete(imagePath);
+            Milestone($"{id}: summary card image skipped: {exc.Message}");
         }
     }
 
@@ -413,6 +473,7 @@ public sealed class RecordingService
         catch (OperationCanceledException)
         {
             Provisioner.TryDelete(outPath);
+            Provisioner.TryDelete(Recordings.SummaryCardPath(RecordingsDir, id));
             throw;
         }
     }

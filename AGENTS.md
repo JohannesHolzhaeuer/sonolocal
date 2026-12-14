@@ -45,10 +45,15 @@ Distribution & self-provisioning design:
 
 **Current feature set:** local audio import via picker, drag/drop or input
 directory becomes FLAC in per-recording subdirectories. Local or explicitly
-configured remote inference then transcribes and summarizes it, with optional
+configured remote inference then transcribes it and summarizes it as a
+structured **summary card** (title, tinted sections, badges, key figures,
+tasks; `summary.md` is rendered from `summary.json`), with optional
 speaker attribution/naming, spelling correction and all outputs next to the
-audio. Qwen4 split downloads and quant selection, `/models` remote selection,
-cancellation/idempotence and MSI-only release packaging are part of this tree.
+audio. The card is shared to OneNote as formatted HTML and rendered to
+`summary.png` offline with WebView2; recordings can be deleted to the
+Recycle Bin from the library. Qwen4 split downloads and quant selection,
+`/models` remote selection, cancellation/idempotence and MSI-only release
+packaging are part of this tree.
 
 ## Repository layout
 
@@ -80,7 +85,11 @@ cancellation/idempotence and MSI-only release packaging are part of this tree.
 │   ├── Vad.cs                       # whisper VAD settings
 │   ├── WhisperPrompt.cs             # initial prompt from recording type and dictionary
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
-│   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize
+│   ├── SummaryCard.cs              # the structured summary card: model, lenient JSON parser, markdown rendering
+│   ├── SummaryCardPrompt.cs        # the card schema instructions (+ optional additional instructions)
+│   ├── SummaryCardHtml.cs         # self-contained HTML card (OneNote share + the image template)
+│   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize → card
+│   ├── RecordingDeleter.cs         # moves a recording to the (injected) trash + forgets its settings
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
@@ -95,6 +104,8 @@ cancellation/idempotence and MSI-only release packaging are part of this tree.
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
+│   ├── CardImageRenderer.cs        # summary.json → summary.png via an off-screen WebView2 (own STA thread)
+│   ├── NativeTrash.cs             # WinRT StorageFolder delete = Recycle Bin (the deleter's trash seam)
 │   ├── Settings/                    # non-modal settings pages shown over the current page:
 │   │                                #   environment check + setup, profiles (SettingsPage base)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;

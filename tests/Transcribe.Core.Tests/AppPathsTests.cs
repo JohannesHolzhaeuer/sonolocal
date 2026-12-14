@@ -104,7 +104,7 @@ public class AppStateTests
 
         var profile = Assert.Single(AppState.Load(dir.Path)!.Profiles);
 
-        Assert.Equal(Summarizer.DefaultPrompt, profile.SummaryPrompt);
+        Assert.Empty(profile.SummaryPrompt); // the card schema is the default now
     }
 
     [Fact]

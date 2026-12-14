@@ -64,7 +64,9 @@ public sealed partial class MainWindow : Window
             modelDownloadProgress: progress => DispatcherQueue.TryEnqueue(
                 () => _workbenchCurrent?.ShowModelDownloadProgress(progress)),
             // ProcessingPage coalesces these full snapshots before marshalling to the UI thread.
-            liveOutput: update => _workbenchCurrent?.ShowLiveOutput(update));
+            liveOutput: update => _workbenchCurrent?.ShowLiveOutput(update),
+            // the summary card image is rendered offline right after the summary
+            cardImageRenderer: CardImageRenderer.RenderAsync);
 
         _wizardPages =
         [
