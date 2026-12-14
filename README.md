@@ -241,7 +241,10 @@ single line or an alternating set) is reduced to one cycle.
 Speaker attribution (pyannote) guesses the number of speakers by default. A
 profile can set the expected **number of speakers** instead: the clustering
 then looks for exactly that many, which keeps it from merging acoustically
-similar voices into one speaker.
+similar voices into one speaker. The progress bar follows the pipeline's
+stages: it is indeterminate while the audio is segmented (the longest step),
+then shows the stage boundaries — embeddings, clustering, the speaker
+timeline — as the run advances.
 
 Every processing step is idempotent. Existing non-empty outputs are skipped,
 and transcripts older than a speaker relabel are corrected again when needed.

@@ -132,6 +132,102 @@ public class DiarizationTests
         Assert.Contains("could not be started", output);
     }
 
+    [Theory]
+    [InlineData("pyannote stage: segmentation", "segmentation")]
+    [InlineData("  pyannote stage: embeddings\r", "embeddings")] // a stderr line keeps its line ending
+    public void ParseStage_ReadsTheStageOfADriverLine(string line, string expected)
+    {
+        Assert.Equal(expected, Diarization.ParseStage(line));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("pyannote device: cpu")]
+    [InlineData("pyannote stage:")]
+    public void ParseStage_ReturnsNullForOtherLines(string line)
+    {
+        Assert.Null(Diarization.ParseStage(line));
+    }
+
+    [Theory]
+    [InlineData("segmentation", 45, "computing speaker embeddings ...")]
+    [InlineData("embeddings", 90, "clustering speakers ...")]
+    [InlineData("clustering", 95, "building the speaker timeline ...")]
+    [InlineData("diarization", 100, null)]
+    public void ProgressFor_MapsTheStagesToTheBar(string stage, double percent, string? next)
+    {
+        var progress = Diarization.ProgressFor(stage)!;
+        Assert.Equal(percent, progress.Percent);
+        Assert.Equal(next, progress.Next);
+    }
+
+    [Fact]
+    public void ProgressFor_ReturnsNullForAnUnknownStage()
+    {
+        Assert.Null(Diarization.ProgressFor("unknown"));
+    }
+
+    [Fact]
+    public void Run_ReportsEveryStageTheDriverPrints()
+    {
+        // the stage lines arrive on stderr: a listener gets the streaming seam
+        // even without a token (the plain runner would discard the lines)
+        var reported = new List<Diarization.StageProgress>();
+        var plainRunnerCalls = 0;
+        var (rc, output) = Diarization.Run(
+            "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
+            (_, _, _) => { plainRunnerCalls++; return (0, ""); },
+            streaming: (_, _, _, onStderrLine, _) =>
+            {
+                foreach (var stage in new[] { "segmentation", "embeddings", "clustering", "bogus", "diarization" })
+                {
+                    onStderrLine!($"pyannote stage: {stage}\n");
+                }
+
+                onStderrLine!("pyannote device: cpu\n"); // not a stage line
+                return (0, "", "pyannote stage: diarization");
+            },
+            onProgress: reported.Add);
+
+        Assert.Equal(0, rc);
+        Assert.Equal(0, plainRunnerCalls);
+        Assert.Equal([45, 90, 95, 100], reported.Select(p => p.Percent)); // the unknown stage is skipped
+        Assert.Contains("pyannote stage: diarization", output);
+    }
+
+    [Fact]
+    public void Run_WithoutAListenerAndTokenUsesThePlainRunner()
+    {
+        var streamingCalls = 0;
+        var (rc, output) = Diarization.Run(
+            "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
+            (_, _, _) => (0, "plain"),
+            streaming: (_, _, _, _, _) => { streamingCalls++; return (0, "", ""); });
+
+        Assert.Equal(0, rc);
+        Assert.Equal("plain", output);
+        Assert.Equal(0, streamingCalls);
+    }
+
+    [Fact]
+    public void Run_WithATokenButNoListenerIgnoresTheStageLines()
+    {
+        // cancellable runs stream anyway; without a listener the stages are not reported
+        using var cts = new CancellationTokenSource();
+        var (rc, _) = Diarization.Run(
+            "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
+            (_, _, _) => (0, ""),
+            streaming: (_, _, _, onStderrLine, _) =>
+            {
+                onStderrLine!("pyannote stage: segmentation\n");
+                onStderrLine!("pyannote stage: embeddings\n");
+                return (0, "", "");
+            },
+            cancellationToken: cts.Token);
+
+        Assert.Equal(0, rc);
+    }
+
     [Fact]
     public void DriverScript_UsesOnnxWithoutTorchAndWithCpuFallback()
     {
@@ -143,9 +239,10 @@ public class DiarizationTests
         Assert.Contains("ort.preload_dlls(directory=\"\")", Diarization.DriverScript);
         Assert.Contains("retrying on CPU", Diarization.DriverScript);
         Assert.Contains("output.speaker_diarization.write_rttm", Diarization.DriverScript);
-        Assert.Contains("output = pipeline(waveform)", Diarization.DriverScript);
-        Assert.Contains("num_speakers=int(requested_speakers)", Diarization.DriverScript);
+        Assert.Contains("output = pipeline(waveform, hook=stage_hook)", Diarization.DriverScript);
+        Assert.Contains("num_speakers=int(requested_speakers), hook=stage_hook", Diarization.DriverScript);
         Assert.Contains("PYANNOTE_NUM_SPEAKERS", Diarization.DriverScript);
+        Assert.Contains("pyannote stage: {step}", Diarization.DriverScript); // the stage hook's stderr line
         Assert.Contains("av.open(path, mode=\"r\")", Diarization.DriverScript);
         Assert.DoesNotContain("metadata_errors", Diarization.DriverScript);
         Assert.DoesNotContain("import torch\n", Diarization.DriverScript);

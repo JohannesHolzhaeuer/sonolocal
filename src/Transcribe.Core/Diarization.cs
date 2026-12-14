@@ -115,6 +115,11 @@ public static class Diarization
         "        raise RuntimeError(f\"ONNX Runtime could not enable {provider}\")\n" +
         "    return ONNXSpeakerDiarization(seg_session=segmentation, emb_session=embedding, providers=[provider])\n" +
         "\n" +
+        "def stage_hook(step, artifact=None):\n" +
+        "    # the pipeline calls this at every stage boundary; the app maps the\n" +
+        "    # stages to the progress bar (see Diarization.ProgressFor)\n" +
+        "    print(f\"pyannote stage: {step}\", file=sys.stderr, flush=True)\n" +
+        "\n" +
         "try:\n" +
         "    pipeline = create_pipeline(requested_device)\n" +
         "    waveform = load_audio(audio)\n" +
@@ -122,9 +127,9 @@ public static class Diarization
         "    # voices into one speaker (the app passes it when the user set one)\n" +
         "    requested_speakers = os.environ.get(\"PYANNOTE_NUM_SPEAKERS\", \"\").strip()\n" +
         "    if requested_speakers:\n" +
-        "        output = pipeline(waveform, num_speakers=int(requested_speakers))\n" +
+        "        output = pipeline(waveform, num_speakers=int(requested_speakers), hook=stage_hook)\n" +
         "    else:\n" +
-        "        output = pipeline(waveform)\n" +
+        "        output = pipeline(waveform, hook=stage_hook)\n" +
         "    print(f\"pyannote device: {requested_device}\", file=sys.stderr, flush=True)\n" +
         "except Exception as exc:\n" +
         "    if requested_device == \"cpu\":\n" +
@@ -132,9 +137,9 @@ public static class Diarization
         "    print(f\"pyannote {requested_device} failed ({exc}); retrying on CPU\", file=sys.stderr, flush=True)\n" +
         "    pipeline = create_pipeline(\"cpu\")\n" +
         "    if requested_speakers:\n" +
-        "        output = pipeline(waveform, num_speakers=int(requested_speakers))\n" +
+        "        output = pipeline(waveform, num_speakers=int(requested_speakers), hook=stage_hook)\n" +
         "    else:\n" +
-        "        output = pipeline(waveform)\n" +
+        "        output = pipeline(waveform, hook=stage_hook)\n" +
         "    print(\"pyannote device: cpu (fallback)\", file=sys.stderr, flush=True)\n" +
         "with open(rttm, \"w\", encoding=\"utf-8\") as f:\n" +
         "    output.speaker_diarization.write_rttm(f)\n";
@@ -198,11 +203,43 @@ public static class Diarization
         return true;
     }
 
+    /// <summary>What the pyannote driver prints on stderr at every stage boundary.</summary>
+    public const string StageMarker = "pyannote stage: ";
+
+    /// <summary>The progress after a diarization stage finished, and the stage that starts then.</summary>
+    public sealed record StageProgress(double Percent, string? Next);
+
+    // The pipeline reports its stage boundaries; the two ONNX passes
+    // (segmentation, embeddings) dominate the run time, so they get most of the
+    // range. The percentages are what the bar shows once a stage is done.
+    private static readonly Dictionary<string, StageProgress> Stages = new(StringComparer.Ordinal)
+    {
+        ["segmentation"] = new(45, "computing speaker embeddings ..."),
+        ["embeddings"] = new(90, "clustering speakers ..."),
+        ["clustering"] = new(95, "building the speaker timeline ..."),
+        ["diarization"] = new(100, null),
+    };
+
+    /// <summary>The stage a driver stderr line reports (<see langword="null"/> when it is not a stage line).</summary>
+    public static string? ParseStage(string line)
+    {
+        var trimmed = line.Trim();
+        return trimmed.StartsWith(StageMarker, StringComparison.Ordinal)
+            ? trimmed[StageMarker.Length..].Trim()
+            : null;
+    }
+
+    /// <summary>The progress a finished stage stands for (<see langword="null"/> for an unknown stage).</summary>
+    public static StageProgress? ProgressFor(string stage) =>
+        Stages.TryGetValue(stage, out var progress) ? progress : null;
+
     /// <summary>
     /// Runs the pyannote driver for one recording and returns the exit code and
     /// the combined output. The plain runner has no cancellation token, so a
     /// cancellable run goes through the streaming seam (which forwards the token
-    /// to the process).
+    /// to the process). <paramref name="onProgress"/> receives the progress of
+    /// every stage the driver reports; a listener forces the streaming seam too
+    /// (the plain runner discards the lines the stages arrive on).
     /// </summary>
     public static (int ReturnCode, string Output) Run(
         string python,
@@ -215,14 +252,23 @@ public static class Diarization
         string device = "cpu",
         ProcessRunner.StreamingRunner? streaming = null,
         int? numSpeakers = null,
+        Action<StageProgress>? onProgress = null,
         CancellationToken cancellationToken = default)
     {
         var command = BuildCommand(python, script, audio, rttm);
         var environment = Environment(baseDir, hfToken, device, numSpeakers);
-        if (cancellationToken.CanBeCanceled)
+        if (cancellationToken.CanBeCanceled || onProgress is not null)
         {
+            void OnStderrLine(string line)
+            {
+                if (ParseStage(line) is { } stage && ProgressFor(stage) is { } progress)
+                {
+                    onProgress?.Invoke(progress);
+                }
+            }
+
             var (rc, stdout, stderr) = (streaming ?? ProcessRunner.DefaultStreamingRunner("pyannote", environment))(
-                command, TimeoutMs, onStdoutLine: null, onStderrLine: null, cancellationToken);
+                command, TimeoutMs, onStdoutLine: null, onStderrLine: OnStderrLine, cancellationToken);
             return (rc, stdout + "\n" + stderr);
         }
 
