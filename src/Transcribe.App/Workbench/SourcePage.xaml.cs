@@ -19,7 +19,8 @@ public sealed partial class SourcePage : WorkbenchPage
         bool HasSummary,
         string CardPath,
         string ImagePath,
-        bool HasCard);
+        bool HasCard,
+        bool HasDerived);
 
     private WorkbenchContext? _context;
 
@@ -85,7 +86,8 @@ public sealed partial class SourcePage : WorkbenchPage
                         NonEmpty(summary),
                         card,
                         Recordings.SummaryImagePath(context.RecordingsDir, id),
-                        NonEmpty(card));
+                        NonEmpty(card),
+                        RecordingResetter.DerivedFiles(context.RecordingsDir, id).Count > 0);
                 })
                 .ToList();
         });
@@ -254,5 +256,59 @@ public sealed partial class SourcePage : WorkbenchPage
     private void OnPick(object sender, RoutedEventArgs e)
     {
         ImportRequested?.Invoke(this, "local");
+    }
+
+    /// <summary>
+    /// Resets a recording to its imported state after a confirmation: the
+    /// generated files go to the Recycle Bin and the saved speaker names are
+    /// forgotten, so "Resume processing" starts at the first step.
+    /// </summary>
+    private async void OnReset(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var row = (LibraryRow)((Button)sender).Tag;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot,
+            Title = "Reset this recording?",
+            Content = $"{row.DisplayName}: the generated files (transcript, speaker attribution, summary and card) "
+                + "are moved to the Recycle Bin and the saved speaker names are forgotten, so the next run "
+                + "starts at the first step. The audio stays.",
+            PrimaryButtonText = "Reset",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        LibraryStatusText.Text = "Moving the generated files to the Recycle Bin ...";
+        var resetter = new RecordingResetter(NativeTrash.MoveToTrashAsync);
+        try
+        {
+            var result = await resetter.ResetAsync(context.RecordingsDir, row.Id, context.BaseDir);
+            if (result.Error is not null)
+            {
+                await RefreshLibraryAsync();
+                LibraryStatusText.Text = $"Could not reset {row.DisplayName}: {result.Error.Message} "
+                    + $"({result.MovedFiles.Count} file(s) moved already; Reset again retries the rest)";
+                return;
+            }
+
+            await RefreshLibraryAsync();
+            LibraryStatusText.Text = result.MovedFiles.Count == 0
+                ? $"Reset {row.DisplayName}: nothing to move; the saved speaker names are forgotten."
+                : $"Reset {row.DisplayName}: moved {result.MovedFiles.Count} generated file(s) to the Recycle Bin; "
+                    + "the next run starts at the first step.";
+        }
+        catch (Exception exc)
+        {
+            LibraryStatusText.Text = "Could not reset the recording: " + exc.Message;
+        }
     }
 }

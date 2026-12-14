@@ -150,8 +150,12 @@ an API-enabled step.
 
 The recordings library is the start view. It lists every imported recording,
 whether processing is finished and the next pending step. **Add audio files ...**
-opens the local input list. **Delete** on an entry moves the recording's folder
-(audio, transcript and summary) to the Recycle Bin and forgets its saved
+opens the local input list. **Resume processing** continues at the first
+unfinished step; **Reset** (after a confirmation) moves the recording's generated
+files (transcript, speaker attribution, summary, card) to the Recycle Bin and
+forgets its saved speaker names, so the next run starts at the first step — the
+audio and the applied profile stay. **Delete** on an entry moves the recording's
+folder (audio, transcript and summary) to the Recycle Bin and forgets its saved
 per-recording settings.
 
 The following input methods are available:

@@ -47,6 +47,21 @@ public static class Recordings
     public static string RecordingDir(string recordingsDir, string recordingId) =>
         Path.Combine(recordingsDir, recordingId);
 
+    /// <summary>
+    /// Throws when <paramref name="recordingId"/> is not a plain directory
+    /// name: recording ids are plain names, anything else would escape the
+    /// recordings directory.
+    /// </summary>
+    public static void EnsurePlainId(string recordingId)
+    {
+        if (string.IsNullOrEmpty(recordingId)
+            || recordingId is "." or ".."
+            || Path.GetFileName(recordingId) != recordingId)
+        {
+            throw new ArgumentException("recording id must be a plain directory name", nameof(recordingId));
+        }
+    }
+
     /// <summary>Path of the recording's plain WAV audio.</summary>
     public static string AudioPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), $"{recordingId}.wav");
