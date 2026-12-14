@@ -92,6 +92,7 @@ packaging are part of this tree.
 │   ├── SummaryCardPptxParts.cs    # the fixed OOXML parts (content types, rels, master/layout/theme)
 │   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize → card
 │   ├── RecordingDeleter.cs         # moves a recording to the (injected) trash + forgets its settings
+│   ├── RecordingResetter.cs       # moves a recording's generated files to the trash + forgets its speaker names (re-process from the first step)
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)

@@ -25,14 +25,7 @@ public sealed class RecordingDeleter
     /// </summary>
     public async Task<Exception?> DeleteAsync(string recordingsDir, string recordingId, string? baseDir = null)
     {
-        if (string.IsNullOrEmpty(recordingId)
-            || recordingId is "." or ".."
-            || Path.GetFileName(recordingId) != recordingId)
-        {
-            // recording ids are plain directory names; anything else would
-            // escape the recordings directory
-            throw new ArgumentException("recording id must be a plain directory name", nameof(recordingId));
-        }
+        Recordings.EnsurePlainId(recordingId);
 
         var dir = Recordings.RecordingDir(recordingsDir, recordingId);
         if (Directory.Exists(dir))

@@ -37,6 +37,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DisplayName}" FontSize="13" TextWrapping="Wrap" />
@@ -49,14 +50,22 @@
                                     <TextBlock Text="Resume processing" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="2" Click="OnOpenDirectory" Tag="{Binding}"
+                            <Button Grid.Column="2" Click="OnReset" Tag="{Binding}"
+                                    IsEnabled="{Binding HasDerived}"
+                                    ToolTipService.ToolTip="Reset: move the generated files (transcript, speaker attribution, summary, card) to the Recycle Bin so the next run starts at the first step; the audio stays">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Refresh" />
+                                    <TextBlock Text="Reset" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="3" Click="OnOpenDirectory" Tag="{Binding}"
                                     ToolTipService.ToolTip="Open the recording folder in Explorer">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                     <SymbolIcon Symbol="Folder" />
                                     <TextBlock Text="Folder" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="3" Click="OnOpenSummary" Tag="{Binding}"
+                            <Button Grid.Column="4" Click="OnOpenSummary" Tag="{Binding}"
                                     IsEnabled="{Binding HasSummary}"
                                     ToolTipService.ToolTip="Open the summary with the current default editor">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
@@ -64,7 +73,7 @@
                                     <TextBlock Text="Summary" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="4" Click="OnShareOneNote" Tag="{Binding}"
+                            <Button Grid.Column="5" Click="OnShareOneNote" Tag="{Binding}"
                                     IsEnabled="{Binding HasSummary}"
                                     ToolTipService.ToolTip="Share the summary to OneNote (a summary card as formatted content, a plain summary as text)">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
@@ -72,7 +81,7 @@
                                     <TextBlock Text="OneNote" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="5" Click="OnOpenImage" Tag="{Binding}"
+                            <Button Grid.Column="6" Click="OnOpenImage" Tag="{Binding}"
                                     IsEnabled="{Binding HasCard}"
                                     ToolTipService.ToolTip="Open the summary card image (summary.png)">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
@@ -80,7 +89,7 @@
                                     <TextBlock Text="Image" FontSize="12" />
                                 </StackPanel>
                             </Button>
-                            <Button Grid.Column="6" Click="OnDelete" Tag="{Binding}"
+                            <Button Grid.Column="7" Click="OnDelete" Tag="{Binding}"
                                     ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                     <SymbolIcon Symbol="Delete" />
