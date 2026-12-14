@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
@@ -15,16 +16,42 @@ namespace Transcribe.App.Workbench;
 /// </summary>
 public sealed partial class LocalPage : WorkbenchPage
 {
-    private sealed record Row(string Path, string Label, string Detail, bool Imported)
+    private sealed record Row(string Path, string Label, string Detail, bool Imported) : INotifyPropertyChanged
     {
+        private IReadOnlyList<WorkbenchItem.ProfileChoice> _profileChoices = [];
+        private WorkbenchItem.ProfileChoice? _choice;
+
         public bool IsChecked { get; set; }
 
-        public WorkbenchItem.ProfileChoice? Choice { get; set; }
+        /// <summary>
+        /// The row's profile choices; raises a change notification so the row's
+        /// ComboBox picks up a re-applied profile list (after the profiles page).
+        /// </summary>
+        public IReadOnlyList<WorkbenchItem.ProfileChoice> ProfileChoices
+        {
+            get => _profileChoices;
+            set
+            {
+                _profileChoices = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProfileChoices)));
+            }
+        }
 
-        public IReadOnlyList<WorkbenchItem.ProfileChoice> ProfileChoices { get; set; } = [];
+        /// <summary>The selected profile choice (notified so a rename re-points the selection).</summary>
+        public WorkbenchItem.ProfileChoice? Choice
+        {
+            get => _choice;
+            set
+            {
+                _choice = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Choice)));
+            }
+        }
 
         /// <summary>The profile name the row applies; <see langword="null"/> = no profile.</summary>
         public string? Profile => Choice?.Name;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
 
     private readonly Window _window;
@@ -301,14 +328,23 @@ public sealed partial class LocalPage : WorkbenchPage
 
     // -- the list -----------------------------------------------------------------------
 
-    /// <summary>Applies the saved profile list to the rows (after the profiles page).</summary>
-    public override void RefreshProfiles(IReadOnlyList<Profile> profiles)
+    /// <summary>Applies the saved profile list to the rows (after the profiles page); a rename re-points their selections.</summary>
+    public override void RefreshProfiles(
+        IReadOnlyList<Profile> profiles, string? renamedFrom = null, string? renamedTo = null)
     {
         var choices = FileList.Choices(profiles);
         foreach (var row in _rows)
         {
             row.ProfileChoices = choices;
-            row.Choice = FileList.ChoiceFor(row.Profile, choices);
+            // the in-memory selection wins over the disk (un-committed picks must
+            // survive); a rename maps the old name to the new one
+            var name = row.Profile;
+            if (renamedFrom is not null && renamedTo is not null && name == renamedFrom)
+            {
+                name = renamedTo;
+            }
+
+            row.Choice = FileList.ChoiceFor(name, choices);
         }
 
         RefreshList();

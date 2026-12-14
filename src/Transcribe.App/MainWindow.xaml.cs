@@ -524,13 +524,13 @@ public sealed partial class MainWindow : Window
 
     private void OnNewProfileRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync(_profilesPage);
 
-    private async void OnProfilesSaved(object? sender, IReadOnlyList<Profile> profiles)
+    private async void OnProfilesSaved(object? sender, ProfilesPage.SavedProfiles e)
     {
-        _workbenchContext.Profiles = profiles;
+        _workbenchContext.Profiles = e.Profiles;
         await CloseSettingsAsync();
         // the page below kept its rows (the settings page is an overlay);
-        // update their profile boxes to the saved list
-        _workbenchCurrent?.RefreshProfiles(profiles);
+        // update their profile boxes to the saved list (and a rename's new name)
+        _workbenchCurrent?.RefreshProfiles(e.Profiles, e.RenamedFrom, e.RenamedTo);
     }
 
     private async void OnEnvironmentWizardRequested(object? sender, EventArgs e)
