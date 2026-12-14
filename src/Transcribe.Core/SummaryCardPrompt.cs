@@ -8,13 +8,19 @@ namespace Transcribe.Core;
 /// </summary>
 public static class SummaryCardPrompt
 {
-    /// <summary>The fixed card schema instructions.</summary>
+    /// <summary>
+    /// The fixed card schema instructions. The first line names the five things
+    /// the card does - summarize, name the speakers, list the important points,
+    /// the todos and the open questions - and the fields below are where each
+    /// of them goes.
+    /// </summary>
     public const string CardInstructions =
-        "Write a summary card of the transcript below, as a single JSON object with this exact shape:\n" +
+        "Summarize the transcript below as a summary card: name the speakers, list the important points, " +
+        "list the todos and list the open questions. Write the card as a single JSON object with this exact shape:\n" +
         "{\n" +
         "  \"title\": \"short title, max 10 words\",\n" +
         "  \"subtitle\": \"one sentence of context (omit when not needed)\",\n" +
-        "  \"overview\": \"2 to 4 sentences overview\",\n" +
+        "  \"overview\": \"2 to 4 sentences summarizing the recording; name everyone who speaks in it (use the names the transcript uses)\",\n" +
         "  \"sections\": [\n" +
         "    {\n" +
         "      \"heading\": \"short section heading\",\n" +
@@ -33,6 +39,8 @@ public static class SummaryCardPrompt
         "}\n" +
         "Rules:\n" +
         "- Write the card in the same language as the transcript (including the two headings).\n" +
+        "- The overview summarizes the recording and names everyone who speaks; the sections list the important points; " +
+        "tasks lists the todos (who does what); open_points lists the open questions.\n" +
         "- Use 2 to 4 sections and pick the tone that fits the section (e.g. warn for a new problem, success for what is resolved).\n" +
         "- badges and items are short and optional (at most 3 of each); use at most 3 stats and at most 4 tasks.\n" +
         "- next_steps lists what happens next, in order (at most 4); open_points lists what is still open or undecided (at most 4).\n" +

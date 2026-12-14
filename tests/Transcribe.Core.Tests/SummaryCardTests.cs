@@ -260,6 +260,18 @@ public class SummaryCardTests
     }
 
     [Fact]
+    public void ThePrompt_NamesTheFiveThingsTheCardDoes()
+    {
+        // the standard prompt states the goals explicitly, in the user's words
+        Assert.StartsWith("Summarize the transcript below as a summary card: name the speakers, list the important points, " +
+            "list the todos and list the open questions.", SummaryCardPrompt.CardInstructions);
+        Assert.Contains("name everyone who speaks in it", SummaryCardPrompt.CardInstructions); // where the speakers go
+        Assert.Contains("sections list the important points", SummaryCardPrompt.CardInstructions);
+        Assert.Contains("tasks lists the todos", SummaryCardPrompt.CardInstructions);
+        Assert.Contains("open_points lists the open questions", SummaryCardPrompt.CardInstructions);
+    }
+
+    [Fact]
     public void ThePrompt_AppendsTheFreeFormInstructions()
     {
         var prompt = SummaryCardPrompt.Build("Summarize only the decisions.");
