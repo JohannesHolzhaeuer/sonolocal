@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Transcribe.Core;
@@ -48,6 +49,7 @@ public sealed partial class ModelsPage : WizardPage
         _context = context;
         var settings = AppState.Load(context.BaseDir);
         context.Language = settings?.Language ?? "auto";
+        context.SummaryLanguage = settings?.SummaryLanguage;
         context.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(context.BaseDir);
         context.WhisperApi = settings?.WhisperApi ?? ApiEndpointSettings.WhisperDefault;
         context.LlamaApi = settings?.LlamaApi ?? ApiEndpointSettings.LlamaDefault;
@@ -56,11 +58,17 @@ public sealed partial class ModelsPage : WizardPage
 
         _loading = true;
         LanguageBox.ItemsSource = Models.Languages.Select(l => new ComboItem(l.Name, l.Code)).ToList();
+        // the summary language: the operating system's language first, then the catalog (without auto)
+        var osLanguage = SummaryCardPrompt.LanguageName(null, CultureInfo.CurrentUICulture) ?? "the transcript's language";
+        SummaryLanguageBox.ItemsSource = new List<ComboItem> { new($"Operating system language ({osLanguage})", "") }
+            .Concat(Models.Languages.Where(l => l.Code != "auto").Select(l => new ComboItem(l.Name, l.Code)))
+            .ToList();
         WhisperProviderBox.ItemsSource = Providers;
         LlamaProviderBox.ItemsSource = Providers;
         WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
         LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
         Select(LanguageBox, context.Language);
+        Select(SummaryLanguageBox, context.SummaryLanguage ?? "");
         Select(WhisperBox, settings?.WhisperModel ?? _recommendation.Whisper.File);
         Select(LlamaBox, settings?.LlamaModel ?? _recommendation.Llama.File);
         Select(WhisperProviderBox, context.WhisperApi.Enabled ? "api" : "local");
@@ -205,6 +213,16 @@ public sealed partial class ModelsPage : WizardPage
             Models.LlamaForRecordingLanguage(selected, context.System, context.Backend, language.Value).File);
         ApplyToContext();
         RaiseStateChanged();
+    }
+
+    /// <summary>The summary language: the first entry (an empty value) is the default, the operating system's language.</summary>
+    private void OnSummaryLanguageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loading && _context is { } context && SummaryLanguageBox.SelectedItem is ComboItem language)
+        {
+            context.SummaryLanguage = language.Value.Length > 0 ? language.Value : null;
+            RaiseStateChanged();
+        }
     }
 
     private void ApplyToContext()

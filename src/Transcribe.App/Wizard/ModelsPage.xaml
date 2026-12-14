@@ -17,6 +17,11 @@
                     <ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch"
                               SelectionChanged="OnLanguageChanged" />
                 </StackPanel>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="language of the summary" FontSize="12" Opacity="0.7" />
+                    <ComboBox x:Name="SummaryLanguageBox" HorizontalAlignment="Stretch"
+                              SelectionChanged="OnSummaryLanguageChanged" />
+                </StackPanel>
 
                 <StackPanel Spacing="4">
                     <TextBlock Text="whisper provider (transcription)" FontSize="12" Opacity="0.7" />

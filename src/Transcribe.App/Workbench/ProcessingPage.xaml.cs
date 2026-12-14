@@ -203,6 +203,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                         Vad = resolved.Vad,
                         InitialPrompt = resolved.InitialPrompt,
                         SummaryPrompt = resolved.Profile?.SummaryPrompt,
+                        SummaryLanguage = context.SummaryLanguage,
                         SpeakerCount = resolved.Profile?.SpeakerCount,
                         AttributeSpeakers = resolved.AttributeSpeakers,
                         AudioEnhance = resolved.AudioEnhance,

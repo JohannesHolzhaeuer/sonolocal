@@ -355,10 +355,14 @@ public sealed class RecordingService
     /// asked for the structured summary card (see <see cref="SummaryCard"/>);
     /// when its output parses as a card, the summary is rendered from it and
     /// the card is kept as <c>summary.json</c> for the HTML and image
-    /// renderers, otherwise the plain text is kept as the summary.
+    /// renderers, otherwise the plain text is kept as the summary. <paramref
+    /// name="summaryLanguage"/> is the language the card is written in (a code
+    /// of <see cref="Models.Languages"/>; <see langword="null"/> = the
+    /// operating system's language).
     /// </summary>
     public async Task<string> SummarizeAsync(
-        string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default)
+        string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default,
+        string? summaryLanguage = null)
     {
         var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -375,8 +379,10 @@ public sealed class RecordingService
             return outPath;
         }
 
-        // The card schema plus the caller's free-form instructions (profile summary prompt).
-        var instructions = SummaryCardPrompt.Build(summaryPrompt);
+        // The card schema (in the summary language) plus the caller's free-form
+        // instructions (profile summary prompt).
+        var instructions = SummaryCardPrompt.Build(
+            summaryPrompt, SummaryCardPrompt.LanguageName(summaryLanguage, System.Globalization.CultureInfo.CurrentUICulture));
 
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
         if (LlamaApi.Enabled)
@@ -830,7 +836,10 @@ public sealed class RecordingService
     /// <paramref name="Spelling"/> the optional spelling correction of the
     /// transcript (between the attribution and the summarization), and
     /// <paramref name="SummaryPrompt"/> the optional summarization instructions
-    /// (<see langword="null"/> = <see cref="Summarizer.DefaultPrompt"/>).
+    /// (<see langword="null"/> = <see cref="Summarizer.DefaultPrompt"/>), and
+    /// <paramref name="SummaryLanguage"/> the language the summary card is
+    /// written in (a code of <see cref="Models.Languages"/>; <see
+    /// langword="null"/> = the operating system's language).
     /// </summary>
     public sealed record WorkItem(
         string Id, string Source = "local", string? SourceFile = null,
@@ -839,7 +848,7 @@ public sealed class RecordingService
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
         int? SpeakerCount = null,
         bool AudioEnhance = false, SpellingSettings? Spelling = null,
-        string? SummaryPrompt = null);
+        string? SummaryPrompt = null, string? SummaryLanguage = null);
 
     /// <summary>
     /// The optional spelling correction of one recording's transcript: the
@@ -952,7 +961,7 @@ public sealed class RecordingService
 
             await SummarizeAsync(
                 id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend),
-                item.SummaryPrompt, cancellationToken).ConfigureAwait(false);
+                item.SummaryPrompt, cancellationToken, item.SummaryLanguage).ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
         }

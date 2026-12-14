@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO.Compression;
 using Transcribe.Core;
 
@@ -2237,11 +2238,37 @@ public class RecordingServiceTests : IDisposable
         Assert.DoesNotContain("--prompt", whisperCommands[0]); // explicit no-hint
         var prompt = whisperCommands[1][Array.IndexOf(whisperCommands[1], "--prompt") + 1];
         Assert.Equal("Frequently used terms: Osteochondrom.", prompt);
-        // both runs get the fixed card schema; only the second adds its instructions
-        Assert.Contains(SummaryCardPrompt.CardInstructions, s.ModelRunner.Prompts[0]);
+        // both runs get the fixed card schema (in the default summary language);
+        // only the second adds its instructions
+        var defaultPrompt = SummaryCardPrompt.Build(
+            language: SummaryCardPrompt.LanguageName(null, CultureInfo.CurrentUICulture));
+        Assert.Contains(defaultPrompt, s.ModelRunner.Prompts[0]);
         Assert.DoesNotContain("Additional instructions:", s.ModelRunner.Prompts[0]);
-        Assert.Contains(SummaryCardPrompt.CardInstructions, s.ModelRunner.Prompts[1]);
+        Assert.Contains(defaultPrompt, s.ModelRunner.Prompts[1]);
         Assert.Contains("Summarize only the decisions.", s.ModelRunner.Prompts[1]);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_WritesTheCardInTheChosenSummaryLanguage()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000001"), "wav");
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000002"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("1730000001", "local", SummaryLanguage: "en"),
+                new RecordingService.WorkItem("1730000002", "local"),
+            ],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Contains(SummaryCardPrompt.Schema("English"), s.ModelRunner.Prompts[0]);
+        Assert.Contains("- Write the card in English (including the two headings).", s.ModelRunner.Prompts[0]);
+        Assert.Contains("\"next_steps_heading\": \"short heading for the next steps, in English\"", s.ModelRunner.Prompts[0]);
+        // without a choice the default applies: the operating system's language
+        Assert.Contains(
+            SummaryCardPrompt.Schema(SummaryCardPrompt.LanguageName(null, CultureInfo.CurrentUICulture)),
+            s.ModelRunner.Prompts[1]);
     }
 
     [Fact]

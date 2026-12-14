@@ -37,7 +37,10 @@ public static class AppPaths
 /// (<see langword="null"/> = ask on the source page); <see cref="InputDir"/>
 /// is the local input directory whose audio files are always added to the
 /// local file list (<see langword="null"/> = none); <see cref="ModelsDir"/> is
-/// the custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>).
+/// the custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>);
+/// <see cref="SummaryLanguage"/> is the language the summary card is written
+/// in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the
+/// operating system's language).
 /// </summary>
 public sealed record AppSettings(
     string RecordingsDir,
@@ -53,7 +56,8 @@ public sealed record AppSettings(
     bool AudioEnhance = true,
     string? Source = null,
     string? InputDir = null,
-    string? ModelsDir = null)
+    string? ModelsDir = null,
+    string? SummaryLanguage = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -272,7 +276,7 @@ public sealed record ResolvedProfile(
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
 /// could contain model selections), schema 12 (profiles could follow the
 /// run-wide audio enhancement), schema 13 (local source handling was
-/// configurable), schema 14 (no per-profile summarization prompt) and schema 15 (no OpenAI-compatible API providers) files
+/// configurable), schema 14 (no per-profile summarization prompt), schema 15 (no OpenAI-compatible API providers) and schema 16 (no summary language) files
 /// load with the defaults filled in; legacy profile model keys and input
 /// handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
@@ -282,7 +286,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "transcribe.json";
-    public const int SchemaVersion = 16;
+    public const int SchemaVersion = 17;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -298,6 +302,7 @@ public static class AppState
     private const int LegacySchemaVersion13 = 13;
     private const int LegacySchemaVersion14 = 14;
     private const int LegacySchemaVersion15 = 15;
+    private const int LegacySchemaVersion16 = 16;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -329,7 +334,8 @@ public static class AppState
                         or LegacySchemaVersion4 or LegacySchemaVersion5 or LegacySchemaVersion6
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
-                        or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15)))
+                        or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
+                    or LegacySchemaVersion16)))
             {
                 return null;
             }
@@ -349,6 +355,14 @@ public static class AppState
             if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
             {
                 language = "auto"; // a code the catalog does not know must not break the run
+            }
+
+            // the summary language: only a language the summary can be written in counts;
+            // anything else (auto, unknown, missing) is the default - the operating system's language
+            var summaryLanguage = GetString(root, "summary_language");
+            if (Models.Languages.Any(l => l.Code == summaryLanguage && l.Code != "auto") is false)
+            {
+                summaryLanguage = null;
             }
 
             var source = GetString(root, "source");
@@ -391,7 +405,8 @@ public static class AppState
                 GetBool(root, "audio_enhance", true),
                 source,
                 GetString(root, "input_dir"),
-                GetString(root, "models_dir"))
+                GetString(root, "models_dir"),
+                summaryLanguage)
             {
                 Files = files,
                 Profiles = profiles,
@@ -715,6 +730,7 @@ public static class AppState
             ["source"] = settings.Source,
             ["input_dir"] = settings.InputDir,
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
+            ["summary_language"] = settings.SummaryLanguage,
             ["whisper_api"] = WriteApi(settings.WhisperApi),
             ["llama_api"] = WriteApi(settings.LlamaApi),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),

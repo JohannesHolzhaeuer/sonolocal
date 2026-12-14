@@ -287,6 +287,7 @@ public sealed partial class MainWindow : Window
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
         _workbenchContext.Language = settings?.Language ?? "auto";
+        _workbenchContext.SummaryLanguage = settings?.SummaryLanguage;
         _workbenchContext.AudioEnhance = settings?.AudioEnhance ?? true;
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
         _workbenchContext.HfToken = settings?.HfToken;

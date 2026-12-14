@@ -45,7 +45,8 @@ public class AppStateTests
         AppState.Save(new AppSettings(
             @"D:\recordings", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
             "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "local",
-            ModelsDir: @"E:\models")
+            ModelsDir: @"E:\models",
+            SummaryLanguage: "en")
         {
             WhisperApi = new ApiEndpointSettings(true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"),
             LlamaApi = new ApiEndpointSettings(true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"),
@@ -74,6 +75,7 @@ public class AppStateTests
         Assert.Equal("de", settings.Language);
         Assert.True(settings.AudioEnhance);
         Assert.Equal(@"E:\models", settings.ModelsDir);
+        Assert.Equal("en", settings.SummaryLanguage);
         Assert.Single(settings.Files);
         Assert.Equal("German doctors", settings.Files["rec1"].Profile);
         var profile = Assert.Single(settings.Profiles);
@@ -87,7 +89,7 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(16, AppState.SchemaVersion);
+        Assert.Equal(17, AppState.SchemaVersion);
         Assert.Equal(new ApiEndpointSettings(
             true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"), settings.WhisperApi);
         Assert.Equal(new ApiEndpointSettings(
@@ -105,6 +107,31 @@ public class AppStateTests
         var profile = Assert.Single(AppState.Load(dir.Path)!.Profiles);
 
         Assert.Empty(profile.SummaryPrompt); // the card schema is the default now
+    }
+
+    [Theory]
+    [InlineData("""{"schema": 16, "recordings_dir": "D:\\recordings"}""")] // no summary language yet
+    [InlineData("""{"schema": 17, "recordings_dir": "D:\\recordings"}""")] // not set
+    [InlineData("""{"schema": 17, "recordings_dir": "D:\\recordings", "summary_language": "auto"}""")] // not a summary language
+    [InlineData("""{"schema": 17, "recordings_dir": "D:\\recordings", "summary_language": "xx"}""")] // unknown code
+    [InlineData("""{"schema": 17, "recordings_dir": "D:\\recordings", "summary_language": 42}""")] // not a string
+    public void Load_WithoutAUsableSummaryLanguageUsesTheOperatingSystemLanguage(string json)
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(Path.Combine(dir.Path, AppState.FileName), json);
+
+        Assert.Null(AppState.Load(dir.Path)!.SummaryLanguage);
+    }
+
+    [Fact]
+    public void Load_ReadsTheSummaryLanguage()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """{"schema": 17, "recordings_dir": "D:\\recordings", "summary_language": "fr"}""");
+
+        Assert.Equal("fr", AppState.Load(dir.Path)!.SummaryLanguage);
     }
 
     [Fact]
@@ -142,7 +169,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(16, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
@@ -598,7 +625,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(16, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
         Assert.False(document.RootElement.TryGetProperty("input_handling", out _));
     }
 

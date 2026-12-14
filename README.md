@@ -63,7 +63,8 @@ The first start checks the environment and provisions missing components:
    or newer**; the environment page offers a targeted update when necessary.
 3. **Models & inference** selects local models or OpenAI-compatible providers
    separately for Whisper and the LLM, sets the local model directory and
-   selects the default recording language.
+   selects the default recording language and the language the summary is
+   written in (the operating system's language by default).
 4. **Recordings** chooses the directory into which local sources are imported
    as FLAC and where their transcripts and summaries are stored.
 5. **Speakers** optionally enables local speaker attribution using a pinned,
@@ -187,9 +188,11 @@ free-form prose. The standard prompt states what the card does in so many
 words: summarize the recording, name the speakers (in the overview), list the
 important points (the sections), the todos (the tasks) and the open questions
 (the open points). The readable `summary.md` is rendered from that card, which
-is also kept as `summary.json`. The headings of the next-steps and open-points
-blocks come from the model in the transcript's language. When the model output
-does not parse as a card, the plain text is kept as the summary instead. A
+is also kept as `summary.json`. The card is written in the **summary language**
+chosen on the wizard's Models page — the operating system's language by
+default — including the headings of the next-steps and open-points blocks.
+When the model output does not parse as a card, the plain text is kept as the
+summary instead. A
 profile's *additional summarization instructions* are appended to the card
 schema.
 
