@@ -90,7 +90,7 @@ jobs:
         run: git restore src/Transcribe.App/Package.appxmanifest
 
       - name: Upload the Store submission package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: transcribe-store-${{ github.event.release.tag_name || github.sha }}
           path: dist/AppPackages/*.msixupload
