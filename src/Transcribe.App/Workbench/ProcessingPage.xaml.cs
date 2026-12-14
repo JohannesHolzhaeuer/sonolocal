@@ -42,6 +42,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         InitializeComponent();
         _recordings = recordings;
+        // A fixed element that changes its height (the status line wrapping,
+        // the estimate lines) re-sizes the flexible rows: the page's own size
+        // does not change when the rows compensate, so it cannot be the trigger.
+        StatusBox.SizeChanged += OnFixedElementSizeChanged;
+        ProgressCard.SizeChanged += OnFixedElementSizeChanged;
+        Loaded += OnPageLoaded;
     }
 
     public override string Title => "Processing";
@@ -62,6 +68,41 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Sizes the live panes (two shares) and the run log (one share) from the
+    /// height the fixed elements leave inside the page viewport, so a page that
+    /// fills the viewport shows everything without an inner element growing
+    /// beyond it. The row minimums keep both usable on a small window; the page
+    /// then grows beyond the viewport and the window scrolls instead of clipping.
+    /// </summary>
+    private void SizeFlexibleRows()
+    {
+        const double panesMinimum = 150;
+        const double logMinimum = 60;
+        var fixedHeight = HeadingPanel.ActualHeight + StatusBox.ActualHeight + ProgressCard.ActualHeight
+            + LogHeader.ActualHeight + ActionButtons.ActualHeight + (6 * LayoutRoot.RowSpacing);
+        // MinHeight follows the page viewport (MainWindow binds it); the page's
+        // own size is not used because it grows when the rows leave the viewport.
+        var available = MinHeight - fixedHeight;
+        var panes = Math.Max(panesMinimum, available * 2 / 3);
+        var log = Math.Max(logMinimum, available - panes);
+        if (PanesRow.Height.Value != panes)
+        {
+            PanesRow.Height = new GridLength(panes);
+        }
+
+        if (LogRow.Height.Value != log)
+        {
+            LogRow.Height = new GridLength(log);
+        }
+    }
+
+    private void OnLayoutSizeChanged(object sender, SizeChangedEventArgs e) => SizeFlexibleRows();
+
+    private void OnFixedElementSizeChanged(object sender, SizeChangedEventArgs e) => SizeFlexibleRows();
+
+    private void OnPageLoaded(object sender, RoutedEventArgs e) => SizeFlexibleRows();
 
     /// <summary>Releases the cancellation source owned by this page.</summary>
     public void Dispose()

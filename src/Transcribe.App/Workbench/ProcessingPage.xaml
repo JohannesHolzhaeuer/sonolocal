@@ -3,28 +3,38 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:wb="using:Transcribe.App.Workbench">
-    <!-- The page fills the page area (MainWindow binds its Height to the page
-         viewport's height): the transcript/summary panes (two shares) and the
-         run log (one share) take the remaining height and scroll themselves,
-         so a maximized window shows every element without scrolling. Below
-         the MinHeight (small window / minimum window size) the page grows
-         beyond the viewport and the window scrolls instead. -->
-    <Grid x:Name="LayoutRoot" RowSpacing="12" MinHeight="560">
+    <!-- The page is at least as tall as the page viewport (MainWindow binds its
+         MinHeight to it), so a maximized window shows every element. The
+         transcript/summary panes (two shares) and the run log (one share) take
+         the height the fixed elements leave; OnLayoutSizeChanged sizes those
+         two rows from the height actually available. When the window is too
+         small for the fixed elements plus the rows' minimums, the page grows
+         beyond the viewport and the window scrolls instead of clipping. -->
+    <Grid x:Name="LayoutRoot" RowSpacing="8" SizeChanged="OnLayoutSizeChanged">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="2*" MinHeight="190" />
+            <RowDefinition x:Name="PanesRow" Height="150" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" MinHeight="80" />
+            <RowDefinition x:Name="LogRow" Height="60" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10">
+        <StackPanel Grid.Row="0" x:Name="HeadingPanel" Orientation="Horizontal" Spacing="10">
             <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
             <TextBlock Text="Processing" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
-        <TextBlock Grid.Row="1" x:Name="StatusText" TextWrapping="Wrap" FontSize="14" />
-        <Border Grid.Row="2" Padding="14" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+        <!-- A long status (a failure quoting the tool's output tail) must not
+             push the buttons out of the window: it is capped and scrolls. -->
+        <ScrollViewer
+            Grid.Row="1"
+            x:Name="StatusBox"
+            MaxHeight="72"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="14" />
+        </ScrollViewer>
+        <Border Grid.Row="2" x:Name="ProgressCard" Padding="10" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
             <StackPanel Spacing="8">
                 <TextBlock x:Name="WhisperEta" FontSize="13" Opacity="0.85" TextWrapping="Wrap" />
                 <TextBlock x:Name="LlamaEta" FontSize="13" Opacity="0.85" TextWrapping="Wrap" />
@@ -39,14 +49,14 @@
                 <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
-        <Grid Grid.Row="3" ColumnSpacing="12">
+        <!-- a grid, not a stack panel, inside each pane: the live view takes
+             the height the row leaves after the heading -->
+        <Grid Grid.Row="3" x:Name="Panes" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
             <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
-                <!-- a grid, not a stack panel: the live view takes the height
-                     the page row leaves after the heading -->
                 <Grid RowSpacing="8">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -59,7 +69,6 @@
                     <ScrollViewer
                         Grid.Row="1"
                         x:Name="TranscriptScroll"
-                        MinHeight="120"
                         VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
                         <TextBlock
@@ -85,7 +94,6 @@
                     <ScrollViewer
                         Grid.Row="1"
                         x:Name="SummaryScroll"
-                        MinHeight="120"
                         VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
                         <TextBlock
@@ -99,14 +107,13 @@
                 </Grid>
             </Border>
         </Grid>
-        <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6">
+        <StackPanel Grid.Row="4" x:Name="LogHeader" Orientation="Horizontal" Spacing="6">
             <SymbolIcon Symbol="List" VerticalAlignment="Center" />
             <TextBlock Text="Run log" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <ScrollViewer
             Grid.Row="5"
             x:Name="LogScroll"
-            MinHeight="70"
             VerticalScrollBarVisibility="Auto"
             HorizontalScrollBarVisibility="Disabled">
             <TextBlock
@@ -118,7 +125,7 @@
         <!-- "open the recordings folder" lives in the window header (always
              visible); naming the speakers and restarting are the run-specific
              actions -->
-        <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="8">
+        <StackPanel Grid.Row="6" x:Name="ActionButtons" Orientation="Horizontal" Spacing="8">
             <Button x:Name="HomeButton" Click="OnHome">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="Home" />
