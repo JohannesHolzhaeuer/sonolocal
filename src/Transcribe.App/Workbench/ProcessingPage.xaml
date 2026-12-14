@@ -96,13 +96,24 @@
                         x:Name="SummaryScroll"
                         VerticalScrollBarVisibility="Auto"
                         HorizontalScrollBarVisibility="Disabled">
-                        <TextBlock
-                            x:Name="SummaryText"
-                            FontFamily="Cascadia Mono"
-                            FontSize="12"
-                            TextWrapping="Wrap"
-                            IsTextSelectionEnabled="True"
-                            AutomationProperties.Name="live summary output" />
+                        <StackPanel>
+                            <TextBlock
+                                x:Name="SummaryText"
+                                FontFamily="Cascadia Mono"
+                                FontSize="12"
+                                TextWrapping="Wrap"
+                                IsTextSelectionEnabled="True"
+                                AutomationProperties.Name="live summary output" />
+                            <!-- the rendered card (summary.png) of the finished recording; shown once the run is done -->
+                            <Image
+                                x:Name="SummaryImage"
+                                Visibility="Collapsed"
+                                Margin="0,12,0,0"
+                                MaxWidth="720"
+                                HorizontalAlignment="Left"
+                                Stretch="Uniform"
+                                AutomationProperties.Name="summary card image" />
+                        </StackPanel>
                     </ScrollViewer>
                 </Grid>
             </Border>

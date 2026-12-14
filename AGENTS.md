@@ -87,7 +87,9 @@ packaging are part of this tree.
 │   ├── Summarizer.cs                # llama-cli invocation + prompt build + output extraction
 │   ├── SummaryCard.cs              # the structured summary card: model, lenient JSON parser, markdown rendering
 │   ├── SummaryCardPrompt.cs        # the card schema instructions (+ optional additional instructions)
-│   ├── SummaryCardHtml.cs         # self-contained HTML card (OneNote share + the image template)
+│   ├── SummaryCardHtml.cs         # self-contained HTML card (OneNote share + the image/PDF template)
+│   ├── SummaryCardPptx.cs        # the card as native shapes on an editable 16:9 PowerPoint slide
+│   ├── SummaryCardPptxParts.cs    # the fixed OOXML parts (content types, rels, master/layout/theme)
 │   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize → card
 │   ├── RecordingDeleter.cs         # moves a recording to the (injected) trash + forgets its settings
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
@@ -104,7 +106,7 @@ packaging are part of this tree.
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
-│   ├── CardImageRenderer.cs        # summary.json → summary.png via an off-screen WebView2 (own STA thread)
+│   ├── CardImageRenderer.cs        # summary.json → summary.png + summary.pdf via an off-screen WebView2 (own STA thread)
 │   ├── NativeTrash.cs             # WinRT StorageFolder delete = Recycle Bin (the deleter's trash seam)
 │   ├── Settings/                    # non-modal settings pages shown over the current page:
 │   │                                #   environment check + setup, profiles (SettingsPage base)

@@ -88,13 +88,14 @@ public sealed class RecordingService
 
     /// <summary>
     /// Renders the summary card image (<c>summary.png</c>, see
-    /// <see cref="Recordings.SummaryImagePath"/>) from the card file
-    /// (<c>summary.json</c>) right after a summary produced a card. The
-    /// arguments are the card path and the image path. <see langword="null"/>
-    /// when nobody renders it. A failure is reported as a milestone and never
-    /// fails the summary itself.
+    /// <see cref="Recordings.SummaryImagePath"/>) and the PDF
+    /// (<c>summary.pdf</c>, see <see cref="Recordings.SummaryPdfPath"/>) from
+    /// the card file (<c>summary.json</c>) right after a summary produced a
+    /// card. The arguments are the card path, the image path and the PDF
+    /// path. <see langword="null"/> when nobody renders them. A failure is
+    /// reported as a milestone and never fails the summary itself.
     /// </summary>
-    public Func<string, string, Task>? CardImageRenderer { get; }
+    public Func<string, string, string, Task>? CardImageRenderer { get; }
 
     private readonly ProcessRunner.StreamingRunner _streaming;
 
@@ -147,7 +148,7 @@ public sealed class RecordingService
         RecordingServiceSeams? seams = null,
         Action<ModelDownloadProgress>? modelDownloadProgress = null,
         Action<LiveOutputUpdate>? liveOutput = null,
-        Func<string, string, Task>? cardImageRenderer = null)
+        Func<string, string, string, Task>? cardImageRenderer = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
@@ -405,7 +406,7 @@ public sealed class RecordingService
         catch (OperationCanceledException)
         {
             Provisioner.TryDelete(outPath);
-            Provisioner.TryDelete(Recordings.SummaryCardPath(RecordingsDir, id));
+            RemoveCardOutputs(id);
             throw;
         }
     }
@@ -414,9 +415,10 @@ public sealed class RecordingService
     /// Turns a finished summary into the card outputs: when the generation
     /// parses as a <see cref="SummaryCard"/>, the readable summary is re-rendered
     /// from it and the card is kept as <c>summary.json</c> (the source of the
-    /// HTML export and the card image), which <see cref="CardImageRenderer"/>
-    /// then turns into <c>summary.png</c>; otherwise the plain text stays and a
-    /// stale card from an earlier run is removed.
+    /// HTML export and the card image), the editable slide <c>summary.pptx</c>
+    /// is written from it and <see cref="CardImageRenderer"/> turns it into
+    /// <c>summary.png</c> and <c>summary.pdf</c>; otherwise the plain text
+    /// stays and stale card outputs from an earlier run are removed.
     /// </summary>
     private async Task FinalizeSummaryCardAsync(string id, string summaryPath)
     {
@@ -424,28 +426,40 @@ public sealed class RecordingService
         var card = SummaryCardParser.Parse(File.ReadAllText(summaryPath));
         if (card is null)
         {
-            Provisioner.TryDelete(cardPath);
+            RemoveCardOutputs(id);
             return;
         }
 
         File.WriteAllText(summaryPath, SummaryCardMarkdown.Render(card) + "\n", System.Text.Encoding.UTF8);
         File.WriteAllText(cardPath, SummaryCardParser.ToJson(card), System.Text.Encoding.UTF8);
+        File.WriteAllBytes(Recordings.SummarySlidePath(RecordingsDir, id), SummaryCardPptx.Render(card));
         if (CardImageRenderer is not { } render)
         {
             return;
         }
 
         var imagePath = Recordings.SummaryImagePath(RecordingsDir, id);
+        var pdfPath = Recordings.SummaryPdfPath(RecordingsDir, id);
         try
         {
-            await render(cardPath, imagePath).ConfigureAwait(false);
+            await render(cardPath, imagePath, pdfPath).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
-            // the image is a bonus: the summary stays valid without it
+            // the image and the PDF are a bonus: the summary stays valid without them
             Provisioner.TryDelete(imagePath);
-            Milestone($"{id}: summary card image skipped: {exc.Message}");
+            Provisioner.TryDelete(pdfPath);
+            Milestone($"{id}: summary card image/PDF skipped: {exc.Message}");
         }
+    }
+
+    /// <summary>Removes every card output of the recording (JSON, slide, image, PDF) of an earlier run.</summary>
+    private void RemoveCardOutputs(string id)
+    {
+        Provisioner.TryDelete(Recordings.SummaryCardPath(RecordingsDir, id));
+        Provisioner.TryDelete(Recordings.SummarySlidePath(RecordingsDir, id));
+        Provisioner.TryDelete(Recordings.SummaryImagePath(RecordingsDir, id));
+        Provisioner.TryDelete(Recordings.SummaryPdfPath(RecordingsDir, id));
     }
 
     /// <summary>Sends a summary prompt to the configured OpenAI-compatible chat endpoint.</summary>
@@ -473,7 +487,7 @@ public sealed class RecordingService
         catch (OperationCanceledException)
         {
             Provisioner.TryDelete(outPath);
-            Provisioner.TryDelete(Recordings.SummaryCardPath(RecordingsDir, id));
+            RemoveCardOutputs(id);
             throw;
         }
     }

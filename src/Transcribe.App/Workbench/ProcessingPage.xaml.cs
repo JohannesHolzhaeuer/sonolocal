@@ -3,7 +3,9 @@ using System.Text;
 using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Transcribe.Core;
+using Windows.Storage.Streams;
 
 namespace Transcribe.App.Workbench;
 
@@ -129,6 +131,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         SummaryTitle.Text = "Summary";
         TranscriptText.Text = "";
         SummaryText.Text = "";
+        SummaryImage.Source = null;
+        SummaryImage.Visibility = Visibility.Collapsed;
         _liveRecordingId = null;
         lock (_logLock)
         {
@@ -225,6 +229,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             ProgressBar.IsIndeterminate = false;
             ProgressBar.Value = 100;
             ProgressText.Text = "100%";
+            await ShowSummaryImageAsync(context);
         }
         catch (OperationCanceledException)
         {
@@ -264,6 +269,45 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 _running = false;
                 SetButtons();
             }
+        }
+    }
+
+    /// <summary>
+    /// Shows the rendered summary card (<c>summary.png</c>) under the summary
+    /// text once the run is done: the card of the recording whose live output
+    /// was shown last (or the last item when nothing was streamed), when it
+    /// has one. The image is decoded from memory so the file stays writable
+    /// for the next run.
+    /// </summary>
+    private async Task ShowSummaryImageAsync(WorkbenchContext context)
+    {
+        try
+        {
+            SummaryImage.Source = null;
+            SummaryImage.Visibility = Visibility.Collapsed;
+            var id = _liveRecordingId ?? (context.Items.Count > 0 ? context.Items[^1].Item.Id : null);
+            var imagePath = id is null ? null : Recordings.SummaryImagePath(context.RecordingsDir, id);
+            if (imagePath is null || !File.Exists(imagePath))
+            {
+                return;
+            }
+
+            using var memory = new InMemoryRandomAccessStream();
+            using (var file = File.OpenRead(imagePath))
+            {
+                await file.CopyToAsync(memory.AsStreamForWrite());
+            }
+
+            memory.Seek(0);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(memory);
+            SummaryImage.Source = bitmap;
+            SummaryImage.Visibility = Visibility.Visible;
+            SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+        }
+        catch (Exception)
+        {
+            // the picture is a bonus: a run that is done stays done
         }
     }
 
@@ -377,6 +421,9 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 SummaryTitle.Text = $"Summary — {id}";
                 TranscriptText.Text = "";
                 SummaryText.Text = "";
+                // the card of the previous recording must not show under this one's summary
+                SummaryImage.Source = null;
+                SummaryImage.Visibility = Visibility.Collapsed;
             }
 
             foreach (var update in batch)

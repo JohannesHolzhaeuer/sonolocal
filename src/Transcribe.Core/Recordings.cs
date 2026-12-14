@@ -121,6 +121,24 @@ public static class Recordings
     public static string SummaryImagePath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.png");
 
+    /// <summary>
+    /// Path of the summary card as an editable PowerPoint slide
+    /// (<c>summary.pptx</c>): the card as native shapes on a 16:9 slide,
+    /// written from <c>summary.json</c> right after the summary; absent for
+    /// a plain text summary.
+    /// </summary>
+    public static string SummarySlidePath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.pptx");
+
+    /// <summary>
+    /// Path of the summary card as a PDF (<c>summary.pdf</c>): the HTML card
+    /// printed by the renderer next to the image (see
+    /// <c>RecordingService.CardImageRenderer</c>); absent when the card could
+    /// not be rendered.
+    /// </summary>
+    public static string SummaryPdfPath(string recordingsDir, string recordingId) =>
+        Path.Combine(RecordingDir(recordingsDir, recordingId), "summary.pdf");
+
     /// <summary>True when the recording was fully processed already (transcript + summary exist).</summary>
     public static bool IsImported(string recordingsDir, string recordingId) =>
         File.Exists(TranscriptPath(recordingsDir, recordingId))

@@ -8,25 +8,32 @@ using Windows.Storage.Streams;
 namespace Transcribe.App;
 
 /// <summary>
-/// Renders the summary card (<c>summary.json</c>) to a PNG image offline with
-/// WebView2: an off-screen controller on a hidden window, on a dedicated STA
-/// thread with its own message pump, so it can be awaited from any thread.
-/// The card page is self-contained (no network). Throws when the image could
-/// not be rendered; the caller reports that as a milestone.
+/// Renders the summary card (<c>summary.json</c>) offline with WebView2 to a
+/// PNG image and a PDF of the same page: an off-screen controller on a hidden
+/// window, on a dedicated STA thread with its own message pump, so it can be
+/// awaited from any thread. The card page is self-contained (no network).
+/// Throws when the outputs could not be rendered; the caller reports that as
+/// a milestone.
 /// </summary>
 internal static class CardImageRenderer
 {
     private const string MessageFilter = "document.documentElement.scrollHeight";
 
-    /// <summary>Renders the card file <paramref name="cardPath"/> to <paramref name="imagePath"/>.</summary>
-    public static Task RenderAsync(string cardPath, string imagePath)
+    /// <summary>CSS pixels per inch: the print page size is given in inches.</summary>
+    private const double CssPixelsPerInch = 96d;
+
+    /// <summary>
+    /// Renders the card file <paramref name="cardPath"/> to the image
+    /// <paramref name="imagePath"/> (PNG) and the PDF <paramref name="pdfPath"/>.
+    /// </summary>
+    public static Task RenderAsync(string cardPath, string imagePath, string pdfPath)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                Render(cardPath, imagePath);
+                Render(cardPath, imagePath, pdfPath);
                 completion.TrySetResult();
             }
             catch (Exception exc)
@@ -43,7 +50,7 @@ internal static class CardImageRenderer
         return completion.Task;
     }
 
-    private static void Render(string cardPath, string imagePath)
+    private static void Render(string cardPath, string imagePath, string pdfPath)
     {
         var card = SummaryCardParser.Parse(File.ReadAllText(cardPath))
             ?? throw new InvalidOperationException("the summary card is not readable");
@@ -83,6 +90,23 @@ internal static class CardImageRenderer
             using var stream = File.Create(imagePath);
             Pump(controller.CoreWebView2.CapturePreviewAsync(
                 CoreWebView2CapturePreviewImageFormat.Png, stream.AsRandomAccessStream()));
+
+            // The PDF prints the same loaded page: one page exactly the card's
+            // size (no margins, no header/footer) with the tinted panels, so the
+            // text stays selectable and the card is not split across pages.
+            var print = environment.CreatePrintSettings();
+            print.ShouldPrintBackgrounds = true;
+            print.ShouldPrintHeaderAndFooter = false;
+            print.PageWidth = SummaryCardHtml.Width / CssPixelsPerInch;
+            print.PageHeight = Math.Max(height, 1) / CssPixelsPerInch + 0.05; // a little air: no sliver on a second page
+            print.MarginTop = 0;
+            print.MarginBottom = 0;
+            print.MarginLeft = 0;
+            print.MarginRight = 0;
+            if (!Pump(controller.CoreWebView2.PrintToPdfAsync(pdfPath, print)))
+            {
+                throw new InvalidOperationException("the card page could not be printed to PDF");
+            }
         }
         finally
         {

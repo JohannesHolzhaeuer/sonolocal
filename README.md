@@ -197,6 +197,12 @@ summary; rendered again on demand when it is missing). When the WebView2
 runtime is not installed, the summary stays valid without the image and the
 milestone log reports the skipped image.
 
+The card is also written as **`summary.pptx`** (an editable PowerPoint slide:
+every element is a native shape, no picture) and **`summary.pdf`** (the same
+page as the picture, printed with selectable text, one page the size of the
+card). The processing page shows the card picture under the summary once a
+run is done.
+
 Example output layout:
 
 ```text
@@ -210,7 +216,9 @@ Example output layout:
 │   ├── speakers.rttm
 │   ├── summary.json
 │   ├── summary.md
-│   └── summary.png
+│   ├── summary.png
+│   ├── summary.pptx
+│   └── summary.pdf
 └── interview/
     ├── interview.flac
     ├── transcript.txt
