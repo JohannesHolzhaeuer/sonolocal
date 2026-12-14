@@ -284,6 +284,40 @@ public class AppStateTests
     }
 
     [Fact]
+    public void DeleteFileSettings_RemovesOnlyThatRecording()
+    {
+        using var dir = new TempDir();
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles = [new Profile("A"), new Profile("B")],
+        }, dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
+        AppState.SaveFileSettings("rec2", new FileSettings(), dir.Path);
+
+        AppState.DeleteFileSettings("rec1", dir.Path);
+
+        var loaded = AppState.Load(dir.Path)!;
+        Assert.Equal(@"D:\recordings", loaded.RecordingsDir); // the other settings survive
+        Assert.Single(loaded.Files);
+        Assert.False(loaded.Files.ContainsKey("rec1"));
+        Assert.True(loaded.Files.ContainsKey("rec2"));
+    }
+
+    [Fact]
+    public void DeleteFileSettings_IsANoOpWithoutAStateFileOrEntry()
+    {
+        using var dir = new TempDir();
+        AppState.DeleteFileSettings("rec1", dir.Path); // no state file yet
+        Assert.Null(AppState.Load(dir.Path));
+
+        AppState.SaveFileSettings("rec1", new FileSettings(), dir.Path);
+        var before = File.ReadAllText(Path.Combine(dir.Path, AppState.FileName));
+        AppState.DeleteFileSettings("other", dir.Path); // no entry for this id
+        Assert.Equal(before, File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        Assert.NotNull(AppState.LoadFileSettings("rec1", dir.Path));
+    }
+
+    [Fact]
     public void Load_IgnoresTheLegacyPerFileLanguageAndVad()
     {
         // files written before the per-file language / VAD moved into the

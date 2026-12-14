@@ -169,6 +169,35 @@ public sealed partial class SourcePage : WorkbenchPage
         }
     }
 
+    private async void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var row = (LibraryRow)((Button)sender).Tag;
+        LibraryStatusText.Text = "Moving to the Recycle Bin ...";
+        var deleter = new RecordingDeleter(NativeTrash.MoveToTrashAsync);
+        try
+        {
+            var error = await deleter.DeleteAsync(context.RecordingsDir, row.Id, context.BaseDir);
+            if (error is not null)
+            {
+                LibraryStatusText.Text = "Could not delete the recording: " + error.Message;
+                return;
+            }
+        }
+        catch (Exception exc)
+        {
+            LibraryStatusText.Text = "Could not delete the recording: " + exc.Message;
+            return;
+        }
+
+        await RefreshLibraryAsync();
+        LibraryStatusText.Text = $"Moved {row.DisplayName} to the Recycle Bin.";
+    }
+
     private void OnPick(object sender, RoutedEventArgs e)
     {
         ImportRequested?.Invoke(this, "local");

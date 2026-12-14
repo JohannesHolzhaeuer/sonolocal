@@ -35,6 +35,7 @@
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DisplayName}" FontSize="13" TextWrapping="Wrap" />
@@ -68,6 +69,13 @@
                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                     <SymbolIcon Symbol="Share" />
                                     <TextBlock Text="OneNote" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="5" Click="OnDelete" Tag="{Binding}"
+                                    ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin">
+                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                    <SymbolIcon Symbol="Delete" />
+                                    <TextBlock Text="Delete" FontSize="12" />
                                 </StackPanel>
                             </Button>
                         </Grid>
