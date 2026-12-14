@@ -124,6 +124,50 @@ public static class SummaryCardHtml
             builder.AppendLine("</div>");
         }
 
+        if (card.NextSteps.Count > 0)
+        {
+            builder.Append("<div class=\"panel success next-steps\">");
+            if (card.NextStepsHeading is { Length: > 0 } stepsHeading)
+            {
+                builder.Append("<h2><span class=\"icon\">&#10148;</span>") // arrow
+                    .Append(Esc(stepsHeading)).AppendLine("</h2>");
+            }
+
+            builder.Append("<ol class=\"steps\">");
+            foreach (var step in card.NextSteps)
+            {
+                builder.Append("<li>").Append(Esc(step.Text));
+                if (step.When is { Length: > 0 })
+                {
+                    builder.Append(" <span class=\"when\">").Append(Esc(step.When)).Append("</span>");
+                }
+
+                builder.AppendLine("</li>");
+            }
+
+            builder.AppendLine("</ol>");
+            builder.AppendLine("</div>");
+        }
+
+        if (card.OpenPoints.Count > 0)
+        {
+            builder.Append("<div class=\"panel warn open-points\">");
+            if (card.OpenPointsHeading is { Length: > 0 } openHeading)
+            {
+                builder.Append("<h2><span class=\"icon\">&#10067;</span>") // question mark
+                    .Append(Esc(openHeading)).AppendLine("</h2>");
+            }
+
+            builder.Append("<ul class=\"open-points\">");
+            foreach (var point in card.OpenPoints)
+            {
+                builder.Append("<li>").Append(Esc(point)).AppendLine("</li>");
+            }
+
+            builder.AppendLine("</ul>");
+            builder.AppendLine("</div>");
+        }
+
         builder.Append("</div>");
         return builder.ToString();
     }
@@ -188,5 +232,12 @@ public static class SummaryCardHtml
         ".avatar { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; background: #1f2430; color: #ffffff;" +
         "  display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }" +
         ".task-body .assignee { font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }" +
-        ".task-body p { font-size: 13px; margin: 0; }";
+        ".task-body p { font-size: 13px; margin: 0; }" +
+        ".steps { margin: 0; padding-left: 22px; }" +
+        ".steps li { font-size: 13.5px; line-height: 1.5; margin: 0 0 6px; }" +
+        ".steps li:last-child { margin-bottom: 0; }" +
+        ".when { display: inline-block; background: #ffffff; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: #333846; }" +
+        ".open-points { margin: 0; padding-left: 22px; }" +
+        ".open-points li { font-size: 13.5px; line-height: 1.5; margin: 0 0 6px; }" +
+        ".open-points li:last-child { margin-bottom: 0; }";
 }

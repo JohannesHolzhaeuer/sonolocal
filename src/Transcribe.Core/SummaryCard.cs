@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -32,10 +33,15 @@ public sealed record CardStat(string Value, string Label, string? Note);
 /// <summary>An open task and who does it.</summary>
 public sealed record CardTask(string Assignee, string Text);
 
+/// <summary>A next step in the order things happen, with an optional time.</summary>
+public sealed record CardStep(string Text, string? When);
+
 /// <summary>
 /// The structured summary card the LLM produces for a summary: a title, an
 /// overview, tinted sections (with optional badges and inner items), key
-/// figures, and open tasks. It is the single source of truth for the derived
+/// figures, open tasks, the next steps (in order) and the open points. The
+/// headings of the last two blocks come from the model in the transcript's
+/// language. The card is the single source of truth for the derived
 /// <c>summary.md</c>, the HTML export and the rendered card image.
 /// </summary>
 public sealed record SummaryCard(
@@ -44,7 +50,11 @@ public sealed record SummaryCard(
     string Overview,
     IReadOnlyList<CardSection> Sections,
     IReadOnlyList<CardStat> Stats,
-    IReadOnlyList<CardTask> Tasks);
+    IReadOnlyList<CardTask> Tasks,
+    [property: JsonPropertyName("next_steps_heading")] string? NextStepsHeading,
+    [property: JsonPropertyName("next_steps")] IReadOnlyList<CardStep> NextSteps,
+    [property: JsonPropertyName("open_points_heading")] string? OpenPointsHeading,
+    [property: JsonPropertyName("open_points")] IReadOnlyList<string> OpenPoints);
 
 /// <summary>
 /// Parses the LLM's card JSON into a <see cref="SummaryCard"/>, tolerating the
@@ -62,6 +72,12 @@ public static class SummaryCardParser
 
     /// <summary>Maximum number of tasks kept.</summary>
     public const int MaxTasks = 8;
+
+    /// <summary>Maximum number of next steps kept.</summary>
+    public const int MaxSteps = 8;
+
+    /// <summary>Maximum number of open points kept.</summary>
+    public const int MaxOpenPoints = 8;
 
     /// <summary>Maximum badges per section.</summary>
     public const int MaxBadges = 4;
@@ -112,9 +128,12 @@ public static class SummaryCardParser
         var sections = GetSections(root);
         var stats = GetStats(root);
         var tasks = GetTasks(root);
+        var nextSteps = GetSteps(root);
+        var openPoints = GetStrings(root, "open_points", MaxOpenPoints);
 
         // a card without anything to show is not a card (the plain summary is kept)
-        if (title is null && sections.Count == 0 && stats.Count == 0 && tasks.Count == 0)
+        if (title is null && sections.Count == 0 && stats.Count == 0 && tasks.Count == 0
+            && nextSteps.Count == 0 && openPoints.Count == 0)
         {
             return null;
         }
@@ -125,7 +144,11 @@ public static class SummaryCardParser
             overview ?? string.Empty,
             sections,
             stats,
-            tasks);
+            tasks,
+            GetString(root, "next_steps_heading"),
+            nextSteps,
+            GetString(root, "open_points_heading"),
+            openPoints);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -290,6 +313,31 @@ public static class SummaryCardParser
 
         return result;
     }
+
+    private static List<CardStep> GetSteps(JsonElement root)
+    {
+        var result = new List<CardStep>();
+        if (root.TryGetProperty("next_steps", out var value) && value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in value.EnumerateArray().Take(MaxSteps))
+            {
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var text = GetString(entry, "text");
+                if (text is null)
+                {
+                    continue;
+                }
+
+                result.Add(new CardStep(text, GetString(entry, "when")));
+            }
+        }
+
+        return result;
+    }
 }
 
 /// <summary>Renders a summary card as the readable <c>summary.md</c> text.</summary>
@@ -377,6 +425,41 @@ public static class SummaryCardMarkdown
                 }
 
                 builder.AppendLine(task.Text);
+            }
+        }
+
+        if (card.NextSteps.Count > 0)
+        {
+            builder.AppendLine("---");
+            if (card.NextStepsHeading is { Length: > 0 } stepsHeading)
+            {
+                builder.AppendLine(stepsHeading);
+            }
+
+            var number = 1;
+            foreach (var step in card.NextSteps)
+            {
+                builder.Append(number++.ToString(CultureInfo.InvariantCulture)).Append(". ").Append(step.Text);
+                if (step.When is { Length: > 0 })
+                {
+                    builder.Append(" (").Append(step.When).Append(')');
+                }
+
+                builder.AppendLine();
+            }
+        }
+
+        if (card.OpenPoints.Count > 0)
+        {
+            builder.AppendLine("---");
+            if (card.OpenPointsHeading is { Length: > 0 } openHeading)
+            {
+                builder.AppendLine(openHeading);
+            }
+
+            foreach (var point in card.OpenPoints)
+            {
+                builder.Append("- ").AppendLine(point);
             }
         }
 
