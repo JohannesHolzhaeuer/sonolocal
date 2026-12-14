@@ -86,6 +86,16 @@ public sealed partial class MainWindow : Window
         ];
         ((ProcessingPage)_workbenchPages[2]).RestartRequested += OnRestartRequested;
         ((ProcessingPage)_workbenchPages[2]).HomeRequested += OnRestartRequested;
+        // The processing page fills the page area: its Height follows the page
+        // viewport, so the transcript/summary panes and the run log take the
+        // remaining height instead of fixed heights. A maximized window shows
+        // every element without scrolling; below the page's own MinHeight the
+        // window scrolls as before.
+        ((ProcessingPage)_workbenchPages[2]).SetBinding(FrameworkElement.HeightProperty, new Microsoft.UI.Xaml.Data.Binding
+        {
+            Source = PageScroll,
+            Path = new PropertyPath(nameof(ScrollViewer.ViewportHeight)),
+        });
         var library = (SourcePage)_workbenchPages[0];
         library.ImportRequested += (_, _) =>
         {

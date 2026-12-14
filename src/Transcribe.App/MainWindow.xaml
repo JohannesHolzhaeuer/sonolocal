@@ -61,6 +61,7 @@
                  overflowing. The full-width stretching happens one level down
                  (the PageHost's HorizontalContentAlignment, see below). -->
             <ScrollViewer
+                x:Name="PageScroll"
                 VerticalScrollBarVisibility="Auto"
                 HorizontalScrollBarVisibility="Disabled">
                 <!-- HorizontalContentAlignment must be Stretch: a ContentControl's

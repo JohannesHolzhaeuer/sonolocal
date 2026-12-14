@@ -76,7 +76,7 @@ internal static class CardImageRenderer
             }
 
             // Size the viewport to the document so the capture shows the whole card.
-            var height = JsonDocument.Parse(Pump(controller.CoreWebView2.ExecuteScriptAsync(MessageFilter))).RootElement.GetInt32();
+            var height = JsonElement.Parse(Pump(controller.CoreWebView2.ExecuteScriptAsync(MessageFilter))).GetInt32();
             controller.Bounds = new Rect(0, 0, SummaryCardHtml.Width, Math.Max(height, 1));
             Pump(Task.Delay(150)); // let the resized viewport re-layout before the capture
 
@@ -106,7 +106,9 @@ internal static class CardImageRenderer
             }
             else
             {
-                MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 50, QsAllInput, MwmoInputAvailable);
+                // waits for input or 50 ms (the result is irrelevant: the loop
+                // only needs the thread to yield while it keeps pumping)
+                _ = MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 50, QsAllInput, MwmoInputAvailable);
             }
         }
 
