@@ -173,9 +173,12 @@ public abstract class WorkbenchPage : UserControl
 
     /// <summary>
     /// Applies a saved profile list to the page (after the profiles page);
-    /// the file-list pages update the rows' profile boxes.
+    /// the file-list pages update the rows' profile boxes. A rename
+    /// (<paramref name="renamedFrom"/> → <paramref name="renamedTo"/>) re-points
+    /// the rows' in-memory selections to the new name.
     /// </summary>
-    public virtual void RefreshProfiles(IReadOnlyList<Profile> profiles) { }
+    public virtual void RefreshProfiles(
+        IReadOnlyList<Profile> profiles, string? renamedFrom = null, string? renamedTo = null) { }
 
     /// <summary>
     /// Applies the page's choice when the run goes on with it (the source

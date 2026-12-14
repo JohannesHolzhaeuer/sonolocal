@@ -328,6 +328,53 @@ public class AppStateTests
     }
 
     [Fact]
+    public void SaveProfiles_ARenameRePointsTheRecordingsReferences()
+    {
+        using var dir = new TempDir();
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null)
+        {
+            Profiles = [new Profile("Mitja"), new Profile("Doctor")],
+        }, dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "Mitja"), dir.Path);
+        AppState.SaveFileSettings("rec2", new FileSettings(Profile: "Doctor"), dir.Path);
+        AppState.SaveFileSettings("rec3", new FileSettings(), dir.Path);
+
+        AppState.SaveProfiles(
+            [new Profile("Mirja"), new Profile("Doctor")], dir.Path, renamedFrom: "Mitja", renamedTo: "Mirja");
+
+        var loaded = AppState.Load(dir.Path)!;
+        Assert.Equal(["Mirja", "Doctor"], loaded.Profiles.Select(p => p.Name));
+        Assert.Equal("Mirja", loaded.Files["rec1"].Profile); // re-pointed
+        Assert.Equal("Doctor", loaded.Files["rec2"].Profile); // untouched
+        Assert.Null(loaded.Files["rec3"].Profile); // still no profile
+        Assert.Equal(@"D:\recordings", loaded.RecordingsDir); // the other settings survive
+    }
+
+    [Theory]
+    [InlineData(null, "x")]
+    [InlineData("x", null)]
+    [InlineData("same", "same")]
+    public void SaveProfiles_WithoutARenameLeavesTheReferencesAlone(string? from, string? to)
+    {
+        using var dir = new TempDir();
+        // the profile must exist before a recording can reference it
+        AppState.SaveProfiles([new Profile("A")], dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
+
+        AppState.SaveProfiles([new Profile("A")], dir.Path, renamedFrom: from, renamedTo: to);
+
+        Assert.Equal("A", AppState.LoadFileSettings("rec1", dir.Path)!.Profile);
+    }
+
+    [Fact]
+    public void SaveProfiles_CreatesTheStateFileWhenMissing()
+    {
+        using var dir = new TempDir();
+        AppState.SaveProfiles([new Profile("A")], dir.Path);
+        Assert.Equal("A", Assert.Single(AppState.Load(dir.Path)!.Profiles).Name);
+    }
+
+    [Fact]
     public void DeleteFileSettings_IsANoOpWithoutAStateFileOrEntry()
     {
         using var dir = new TempDir();

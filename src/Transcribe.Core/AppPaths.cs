@@ -443,6 +443,36 @@ public static class AppState
         Save(current with { Files = files }, baseDir);
     }
 
+    /// <summary>
+    /// Saves the profiles and, when the profile <paramref name="renamedFrom"/>
+    /// was renamed to <paramref name="renamedTo"/>, re-points every recording's
+    /// saved profile reference (keyed by name) to the new name in the same
+    /// write, so no recording loses its profile through a rename.
+    /// </summary>
+    public static void SaveProfiles(
+        IReadOnlyList<Profile> profiles, string baseDir,
+        string? renamedFrom = null, string? renamedTo = null)
+    {
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
+        var files = current.Files;
+        if (renamedFrom is not null && renamedTo is not null && renamedFrom != renamedTo)
+        {
+            var renamed = new Dictionary<string, FileSettings>(current.Files, StringComparer.Ordinal);
+            foreach (var (id, settings) in current.Files)
+            {
+                if (settings.Profile == renamedFrom)
+                {
+                    renamed[id] = settings with { Profile = renamedTo };
+                }
+            }
+
+            files = renamed;
+        }
+
+        Save(current with { Files = files, Profiles = profiles }, baseDir);
+    }
+
     private static FileSettings ParseFileSettings(JsonElement element)
     {
         // the per-file language and VAD settings moved into the profile;

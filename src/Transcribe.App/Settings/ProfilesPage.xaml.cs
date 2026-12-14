@@ -26,7 +26,11 @@ public sealed partial class ProfilesPage : SettingsPage
     private Profile? _selected;
 
     /// <summary>Raised on save with the saved list.</summary>
-    public event EventHandler<IReadOnlyList<Profile>>? ProfilesSaved;
+    /// <summary>The saved profiles; <see cref="RenamedFrom"/>/<see cref="RenamedTo"/> name a rename (null when none).</summary>
+    public sealed record SavedProfiles(
+        IReadOnlyList<Profile> Profiles, string? RenamedFrom, string? RenamedTo);
+
+    public event EventHandler<SavedProfiles>? ProfilesSaved;
 
     public ProfilesPage()
     {
@@ -262,14 +266,17 @@ public sealed partial class ProfilesPage : SettingsPage
             double.IsNaN(SpeakerCountBox.Value) ? null : (int)SpeakerCountBox.Value);
 
         var index = _profiles.IndexOf(_selected);
+        var renamedFrom = _selected.Name; // the recordings reference their profile by name
         _profiles[index] = profile;
         _selected = profile;
 
-        var settings = AppState.Load(_baseDir)
-            ?? new AppSettings(AppPaths.DefaultRecordingsDir, "ble", null, null, null);
-        AppState.Save(settings with { Profiles = _profiles }, _baseDir);
+        // a rename re-points every recording's saved reference in the same write
+        AppState.SaveProfiles(_profiles, _baseDir, renamedFrom, profile.Name);
 
-        ProfilesSaved?.Invoke(this, _profiles);
+        ProfilesSaved?.Invoke(this, new SavedProfiles(
+            _profiles,
+            renamedFrom == profile.Name ? null : renamedFrom,
+            renamedFrom == profile.Name ? null : profile.Name));
     }
 
     private void ShowError(string message)
