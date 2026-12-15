@@ -59,7 +59,7 @@ The first start checks the environment and provisions missing components:
 2. **Tools** installs whisper.cpp and llama.cpp from matching prebuilt binaries
    or builds them from source with a self-provisioned toolchain. Tool builds
    are tied to their backend. Local Qwen4 requires **llama.cpp b12969 / v1.1.1
-   or newer**; the environment page offers a targeted update when necessary.
+   or newer**; the Llama section of the settings offers a targeted update when necessary.
 3. **Models & inference** selects the local Whisper and Llama/Qwen models and
    quantizations, sets the local model directory and the language the summary
    is written in (the operating system's language by default). The language of
@@ -75,8 +75,9 @@ The first start checks the environment and provisions missing components:
 
 Later starts check installed whisper.cpp and llama.cpp releases in the background.
 A dialog offers each available update with its installed and latest versions;
-**Update now** uses the tool's existing backend and shows progress in Environment,
-while **Not now** leaves the offer available there. The startup check never blocks
+**Update now** uses the tool's existing backend and shows progress in the tool's
+section of the settings, while **Not now** leaves the offer available there
+(the gear button's dot). The startup check never blocks
 the library and does not offer updates during inference. The pinned ffmpeg and
 speaker-attribution dependencies are not moved to unverified upstream versions.
 
@@ -121,8 +122,33 @@ with - completed steps are kept. A resumed run does not ask for speaker names
 again when every speaker is already named; the saved names are kept, and the
 spelling correction already made for them is kept too (only changed names
 correct the relabeled transcript again). If CPU
-memory is also insufficient, return to the library and use **Check environment**
-to choose a smaller IQ2 quantization.
+memory is also insufficient, open **Settings** (the gear button), go to the
+Llama section and choose a smaller IQ2 quantization.
+
+## Settings
+
+The gear button in the title bar opens the settings, laid out like the Windows
+Settings app: the sections in a list on the left, each with its icon, and the
+selected section's content on the right.
+
+* **Info**: the transcribe version and its folders, the detected hardware with
+  the compute backends picked for it, and every installed component (whisper.cpp,
+  llama.cpp, ffmpeg, the speaker attribution) with the selected models. **Run the
+  setup wizard again** restarts the first-start setup.
+* **Directories**: the recordings directory (the imported audio and everything
+  made from it) and the models directory, each with a folder picker and Save.
+* **Whisper** / **Llama**: the status of the tool (version, backend, folder), the
+  model to use (saved with the selection; the machine's recommendation is
+  preselected), **Set up / update whisper.cpp** or **llama.cpp** (offered when
+  the tool is missing or a newer release is available), **Download model** for
+  the selected model and **Test model**, which runs the model once where it
+  will run (whisper transcribes a few seconds of silence, llama answers a
+  one-line prompt) and reports how long it took.
+* **Huggingface**: the access token the speaker attribution needs to download
+  pyannote's models (shown masked once saved).
+* **Pyannote**: the status of the speaker attribution, whether recordings
+  without a profile get speaker labels, and **Set up / update pyannote**.
+* **Profiles**: the profile selection and management (see below).
 
 ## Local recordings workbench
 
@@ -278,8 +304,10 @@ Example output layout:
 
 Profiles can select the recording language, Whisper prompt hints, local speaker
 attribution, optional audio enhancement, optional spelling correction, custom
-summary instructions and Voice Activity Detection (VAD) settings. Model and
-provider selection remains environment-wide rather than profile-specific.
+summary instructions and Voice Activity Detection (VAD) settings. Model
+selection remains environment-wide rather than profile-specific (the Whisper
+and Llama sections of the settings). Profiles are managed in the Profiles
+section of the settings, which the file list's **Profiles** button opens.
 
 Audio enhancement applies a high-pass filter and loudness normalization and
 writes an enhanced 16 kHz / 16-bit FLAC next to the original. VAD uses the small

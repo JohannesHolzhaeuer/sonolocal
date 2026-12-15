@@ -246,6 +246,64 @@ public class SetupServiceTests
         Assert.Equal(tool == "llama" ? "b520" : "b1", statuses.Single(s => s.Spec.Name == "llama").Version);
     }
 
+    [Fact]
+    public async Task EnsureToolAsync_InstallsOnlyTheNamedTool()
+    {
+        using var dir = new TempDir();
+        var milestones = new List<string>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: _ => Task.FromResult(CpuAndCudaReleaseJson),
+            downloadFile: (uri, dest, _, _) =>
+            {
+                using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("whisper-cli.exe").Open().Close();
+                zip.CreateEntry("llama-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            },
+            milestone: milestones.Add);
+        var service = new SetupService(dir.Path);
+
+        var status = await service.EnsureToolAsync("llama", "cuda", Machine(), milestone: milestones.Add, provisioner: provisioner);
+
+        Assert.Equal("llama", status.Spec.Name);
+        Assert.True(status.Ok);
+        Assert.Equal("b520", status.Version);
+        Assert.Contains("checking llama (cuda) ...", milestones);
+        Assert.DoesNotContain(milestones, m => m.Contains("whisper"));
+        Assert.False(File.Exists(Path.Combine(dir.Path, "tools/whisper/manifest.json")));
+        Assert.Contains(
+            "\"backend\": \"cuda\"", File.ReadAllText(Path.Combine(dir.Path, "tools/llama/manifest.json")));
+    }
+
+    [Fact]
+    public async Task EnsureToolAsync_ForcesTheNamedToolsUpdate()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/bin/whisper-cli.exe");
+        dir.CreateFile("tools/whisper/manifest.json", """{"version": "b1", "backend": "cpu"}""");
+        var urls = new List<Uri>();
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: _ => Task.FromResult(CpuAndCudaReleaseJson),
+            downloadFile: (uri, dest, _, _) =>
+            {
+                urls.Add(uri);
+                using var zip = System.IO.Compression.ZipFile.Open(dest, System.IO.Compression.ZipArchiveMode.Create);
+                zip.CreateEntry("whisper-cli.exe").Open().Close();
+                return Task.FromResult("sha");
+            });
+        var service = new SetupService(dir.Path);
+
+        var status = await service.EnsureToolAsync("whisper", "cpu", Machine(), provisioner: provisioner, force: true);
+
+        Assert.True(status.Ok);
+        Assert.Equal("b520", status.Version);
+        Assert.Equal("https://example.org/w-cpu.zip", Assert.Single(urls).ToString());
+    }
+
     // No injected Provisioner: the default wiring is created, and the already
     // installed tools short-circuit before any network access.
     [Fact]
@@ -259,6 +317,20 @@ public class SetupServiceTests
         var service = new SetupService(dir.Path);
         var statuses = await service.EnsureToolsAsync(new Dictionary<string, string>(), Machine());
         Assert.All(statuses, s => Assert.True(s.Ok));
+    }
+
+    [Fact]
+    public async Task EnsureToolAsync_WithoutInjectedProvisioner_UsesDefaultWiring()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("tools/whisper/manifest.json", "{\"version\": \"1\"}");
+        dir.CreateFile("tools/whisper/main.exe");
+        var service = new SetupService(dir.Path);
+
+        var status = await service.EnsureToolAsync("whisper", "cpu", Machine());
+
+        Assert.True(status.Ok);
+        Assert.Equal("whisper", status.Spec.Name);
     }
 
     [Fact]

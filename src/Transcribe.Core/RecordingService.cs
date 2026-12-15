@@ -550,7 +550,7 @@ public sealed class RecordingService
             {
                 throw new ProcessingException(
                     $"Qwen4 requires llama.cpp {LlamaRuntime.MinimumQwen4Build} or v1.1.1+ (installed: {version ?? "unknown"})",
-                    "update llama.cpp in Check environment");
+                    "update llama.cpp in the settings (the Llama section)");
             }
         }
 

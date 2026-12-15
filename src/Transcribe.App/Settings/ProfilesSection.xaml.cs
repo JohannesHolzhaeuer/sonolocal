@@ -6,59 +6,52 @@ using Transcribe.Core;
 namespace Transcribe.App.Settings;
 
 /// <summary>
-/// The profile management: named settings bundles (language, recording type,
-/// dictionary, the VAD settings, speaker attribution, the pool of speaker
-/// names (the suggestions the naming dialog offers), the audio enhancement
-/// toggle (On by default), the optional spelling correction, and the
-/// summarization instructions. Models are selected in
-/// environment setup and are not profile settings.
-/// A page in the main window (not a modal dialog): the page the user came
-/// from stays alive underneath. "Save" persists the list to
-/// <c>transcribe.json</c> and raises <see cref="ProfilesSaved"/> with the new
-/// list (the host then returns to the page below); "Back" in the nav bar
-/// discards the changes. The in-memory list is the single source of truth
-/// while the page is shown.
+/// The profiles section of the settings page: named settings bundles
+/// (language, recording type, dictionary, the VAD settings, speaker
+/// attribution, the pool of speaker names (the suggestions the naming dialog
+/// offers), the audio enhancement toggle (On by default), the optional
+/// spelling correction, and the summarization instructions). Models are
+/// selected on the whisper and llama sections and are not profile settings.
+/// The in-memory list is the single source of truth while the settings are
+/// shown; "Save profile" validates the editor, persists the list to
+/// <c>transcribe.json</c> and raises <see cref="ProfilesSaved"/> (the host
+/// updates the pages below); leaving the settings discards unsaved changes.
 /// </summary>
-public sealed partial class ProfilesPage : SettingsPage
+public sealed partial class ProfilesSection : SettingsSection
 {
+    private readonly SettingsPage _hub;
     private string _baseDir = AppPaths.BaseDir;
     private readonly List<Profile> _profiles = [];
     private Profile? _selected;
 
-    /// <summary>Raised on save with the saved list.</summary>
     /// <summary>The saved profiles; <see cref="RenamedFrom"/>/<see cref="RenamedTo"/> name a rename (null when none).</summary>
     public sealed record SavedProfiles(
         IReadOnlyList<Profile> Profiles, string? RenamedFrom, string? RenamedTo);
 
-    public event EventHandler<SavedProfiles>? ProfilesSaved;
-
-    public ProfilesPage()
+    public ProfilesSection(SettingsPage hub)
     {
         InitializeComponent();
-
+        _hub = hub;
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
     }
 
     public override string Title => "Profiles";
 
-    /// <summary>The nav bar's action button is the save (pinned at the window's bottom).</summary>
-    public override string ActionLabel => "Save";
+    public override string Glyph => "\uE77B";
 
-    public override Task InvokeActionAsync()
-    {
-        SaveChanges();
-        return Task.CompletedTask;
-    }
-
+    /// <summary>
+    /// Every show starts from the saved list: unsaved edits of an earlier
+    /// visit are discarded (like "Back" did when this was a page of its own).
+    /// </summary>
     public override Task LoadAsync(WorkbenchContext context)
     {
-        // every open starts from the saved list; "Back" discards the changes
         _baseDir = context.BaseDir;
         _profiles.Clear();
         _profiles.AddRange(context.Profiles);
         _selected = null;
         ErrorText.Visibility = Visibility.Collapsed;
+        SavedText.Text = "";
         DeleteButton.IsEnabled = false;
         ProfileList.ItemsSource = null;
         ProfileList.ItemsSource = _profiles;
@@ -87,6 +80,7 @@ public sealed partial class ProfilesPage : SettingsPage
     private void SeedPanel(Profile profile)
     {
         ErrorText.Visibility = Visibility.Collapsed;
+        SavedText.Text = "";
         NameBox.Text = profile.Name;
         LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == profile.Language)
             ?? Models.Languages[0];
@@ -127,7 +121,7 @@ public sealed partial class ProfilesPage : SettingsPage
 
     // -- the speaker name pool --------------------------------------------------------
 
-    /// <summary>Fills the name list with the profile's pool (the page's add/remove edit it).</summary>
+    /// <summary>Fills the name list with the profile's pool (the section's add/remove edit it).</summary>
     private void SeedSpeakers(IReadOnlyList<string>? speakers)
     {
         SpeakersList.Items.Clear();
@@ -217,9 +211,9 @@ public sealed partial class ProfilesPage : SettingsPage
         }
     }
 
-    // the nav bar's "Save": validates the edit panel, persists the list and
-    // raises ProfilesSaved (the host returns to the page below)
-    private void SaveChanges()
+    // "Save profile": validates the edit panel, persists the list and raises
+    // ProfilesSaved (the host updates the pages below; the settings stay open)
+    private void OnSave(object sender, RoutedEventArgs e)
     {
         if (_selected is null)
         {
@@ -272,8 +266,13 @@ public sealed partial class ProfilesPage : SettingsPage
 
         // a rename re-points every recording's saved reference in the same write
         AppState.SaveProfiles(_profiles, _baseDir, renamedFrom, profile.Name);
+        ErrorText.Visibility = Visibility.Collapsed;
+        RefreshList();
+        // after the refresh: it re-selects the profile, which reseeds the panel
+        // (and clears the confirmation)
+        SavedText.Text = $"Saved \"{profile.Name}\".";
 
-        ProfilesSaved?.Invoke(this, new SavedProfiles(
+        _hub.OnProfilesSaved(new SavedProfiles(
             _profiles,
             renamedFrom == profile.Name ? null : renamedFrom,
             renamedFrom == profile.Name ? null : profile.Name));

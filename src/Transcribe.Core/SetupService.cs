@@ -68,14 +68,42 @@ public sealed class SetupService
         foreach (var spec in Tools.All)
         {
             var backend = backendsByTool.TryGetValue(spec.Name, out var b) ? b : "cpu";
-            milestone($"checking {spec.Name} ({backend}) ...");
-            statuses.Add(
-                await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun,
-                        force: forceToolUpdates?.Contains(spec.Name) == true)
-                    .ConfigureAwait(false));
+            statuses.Add(await EnsureAsync(spec, backend, system, dryRun, milestone, provisioner,
+                    force: forceToolUpdates?.Contains(spec.Name) == true)
+                .ConfigureAwait(false));
         }
 
         return statuses;
+    }
+
+    /// <summary>
+    /// Ensures one tool (<paramref name="tool"/>: "whisper" or "llama") is
+    /// installed for <paramref name="backend"/>: the settings page's
+    /// per-tool action. <paramref name="force"/> replaces an installed tool
+    /// with the newest usable release (an update).
+    /// </summary>
+    public async Task<ToolStatus> EnsureToolAsync(
+        string tool,
+        string backend,
+        SystemInfo system,
+        bool dryRun = false,
+        Action<string>? milestone = null,
+        Action<long>? downloadProgress = null,
+        Provisioner? provisioner = null,
+        bool force = false)
+    {
+        milestone ??= _ => { };
+        provisioner ??= CreateProvisioner(milestone, downloadProgress);
+        return await EnsureAsync(Tools.ByName(tool), backend, system, dryRun, milestone, provisioner, force)
+            .ConfigureAwait(false);
+    }
+
+    private static Task<ToolStatus> EnsureAsync(
+        ToolSpec spec, string backend, SystemInfo system, bool dryRun,
+        Action<string> milestone, Provisioner provisioner, bool force)
+    {
+        milestone($"checking {spec.Name} ({backend}) ...");
+        return provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun, force);
     }
 
     [ExcludeFromCodeCoverage] // default wiring around the network seams; covered via injected Provisioner

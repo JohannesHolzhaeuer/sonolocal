@@ -17,9 +17,9 @@ namespace Transcribe.App;
 /// The main window. Two modes share the page host and the navigation bar:
 /// the setup wizard (first start / environment problems) and the workbench
 /// (the recordings library, the audio file list, the processing run and a
-/// recording's details). The settings pages (the profiles, the environment
-/// check) are non-modal: they are shown over the current page, which stays
-/// alive underneath. "Check environment" in the header is always available.
+/// recording's details). The settings page is non-modal: it is shown over the
+/// current page, which stays alive underneath. The gear button in the header
+/// is always available.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
@@ -38,18 +38,16 @@ public sealed partial class MainWindow : Window
 
     private readonly WizardPage[] _wizardPages;
     private readonly WorkbenchPage[] _workbenchPages;
-    private readonly EnvironmentPage _environmentPage;
-    private readonly ProfilesPage _profilesPage;
+    private readonly SettingsPage _settingsPage;
     private Mode _mode;
     private int _wizardIndex;
     private WizardPage? _wizardCurrent;
     private int _workbenchIndex;
     private WorkbenchPage? _workbenchCurrent;
 
-    // the settings page currently shown (over the mode's page), and the
-    // mode/page it returns to (recorded once, so switching between the two
-    // settings pages keeps the original return target)
-    private SettingsPage? _settingsCurrent;
+    // whether the settings page is shown (over the mode's page), and the
+    // mode/page it returns to
+    private bool _settingsOpen;
     private (Mode Mode, int Index)? _settingsReturn;
 
     public MainWindow()
@@ -139,10 +137,10 @@ public sealed partial class MainWindow : Window
             _ = EnterWorkbench(DetailIndex);
         };
         ((DetailPage)_workbenchPages[DetailIndex]).BackRequested += (_, _) => _ = EnterWorkbench(LibraryIndex);
-        _environmentPage = new EnvironmentPage(_service);
-        _profilesPage = new ProfilesPage();
-        _environmentPage.WizardRequested += OnEnvironmentWizardRequested;
-        _profilesPage.ProfilesSaved += OnProfilesSaved;
+        _settingsPage = new SettingsPage(this, _service);
+        _settingsPage.ProfilesSaved += OnProfilesSaved;
+        _settingsPage.WizardRequested += OnSettingsWizardRequested;
+        _settingsPage.DirectoriesChanged += OnDirectoriesChanged;
         foreach (var page in _workbenchPages)
         {
             page.NewProfileRequested += OnNewProfileRequested;
@@ -178,19 +176,19 @@ public sealed partial class MainWindow : Window
         {
             var updates = await Task.Run(() =>
                 new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync());
-            _environmentPage.SetAvailableUpdates(updates);
+            _settingsPage.SetAvailableUpdates(updates);
             if (updates.Count == 0)
             {
                 ToolUpdateIndicator.Visibility = Visibility.Collapsed;
-                ToolTipService.SetToolTip(CheckEnvironmentButton, "Check the environment");
+                ToolTipService.SetToolTip(SettingsButton, "Settings");
                 return;
             }
 
             ToolUpdateIndicator.Visibility = Visibility.Visible;
             var versions = string.Join("\n", updates.Select(u => $"{u.Spec.Name}: {u.InstalledVersion} → {u.LatestVersion}"));
             ToolTipService.SetToolTip(
-                CheckEnvironmentButton,
-                $"Tool updates available: {versions.Replace("\n", ", ")}. Check the environment.");
+                SettingsButton,
+                $"Tool updates available: {versions.Replace("\n", ", ")}. Open the settings.");
             var processing = (ProcessingPage)_workbenchPages[2];
             if (!offerUpdates || processing.IsRunning)
             {
@@ -216,8 +214,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            await OpenSettingsAsync(_environmentPage);
-            await _environmentPage.ApplyAvailableUpdatesAsync();
+            await OpenSettingsAsync();
+            await _settingsPage.ApplyAvailableUpdatesAsync();
             await CheckToolUpdatesAsync(offerUpdates: false);
         }
         catch (Exception)
@@ -257,8 +255,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWizardNav()
     {
-        // a settings page is over the wizard: its nav (Back only) is up
-        if (_settingsCurrent is not null)
+        // the settings page is over the wizard: its nav (Back only) is up
+        if (_settingsOpen)
         {
             return;
         }
@@ -363,8 +361,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWorkbenchNav()
     {
-        // a settings page is over the workbench: its nav (Back only) is up
-        if (_settingsCurrent is not null)
+        // the settings page is over the workbench: its nav (Back only) is up
+        if (_settingsOpen)
         {
             return;
         }
@@ -567,9 +565,9 @@ public sealed partial class MainWindow : Window
 
     private void OnBack(object sender, RoutedEventArgs e)
     {
-        // a settings page: Back returns to the page it came from (discarding
-        // any changes the user made on it)
-        if (_settingsCurrent is not null)
+        // the settings page: Back returns to the page it came from
+        // (discarding any unsaved changes made on the profiles section)
+        if (_settingsOpen)
         {
             _ = CloseSettingsAsync();
             return;
@@ -590,14 +588,6 @@ public sealed partial class MainWindow : Window
 
     private async void OnNext(object sender, RoutedEventArgs e)
     {
-        // the settings page's action button (the profiles' "Save"); the page's
-        // event handler updates the context and returns to the page below
-        if (_settingsCurrent is { } settingsPage)
-        {
-            await settingsPage.InvokeActionAsync();
-            return;
-        }
-
         if (_mode == Mode.Wizard)
         {
             if (_wizardIndex == _wizardPages.Length - 1)
@@ -640,56 +630,40 @@ public sealed partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
     }
 
-    // -- settings pages (profiles, environment) --------------------------------------
+    // -- settings page -------------------------------------------------------------
 
-    private async void OnCheckEnvironment(object sender, RoutedEventArgs e)
-    {
-        // the environment check is a page over the current one (not a modal
-        // dialog), so the page below stays alive: a workbench's file rows and
-        // a run in progress survive the detour and keep reporting
-        await OpenSettingsAsync(_environmentPage);
-    }
+    private async void OnOpenSettings(object sender, RoutedEventArgs e) => await OpenSettingsAsync();
 
     /// <summary>
-    /// Shows <paramref name="page"/> in the settings card over the current
-    /// page. The current page is not left (no LoadAsync re-run, no state
-    /// loss); "Back" in the nav bar returns to it.
+    /// Shows the settings page over the current page. The current page is not
+    /// left (no LoadAsync re-run, no state loss); "Back" in the nav bar returns
+    /// to it.
     /// </summary>
-    private async Task OpenSettingsAsync(SettingsPage page)
+    private async Task OpenSettingsAsync()
     {
         _settingsReturn ??= _mode == Mode.Wizard
             ? (Mode.Wizard, _wizardIndex)
             : (Mode.Workbench, _workbenchIndex);
-        _settingsCurrent = page;
-        SettingsHost.Content = page;
+        _settingsOpen = true;
+        SettingsHost.Content = _settingsPage;
         SettingsCard.Visibility = Visibility.Visible;
         // the page below stays alive (its run keeps reporting into it) but
         // is not shown while the settings page is up
         PageCard.Visibility = Visibility.Collapsed;
         NavBar.Visibility = Visibility.Visible;
-        StepText.Text = page.Title;
+        BackButton.Visibility = Visibility.Visible;
+        StepText.Text = SettingsPage.Title;
         BackButton.IsEnabled = true;
-        // the page's action (the profiles' "Save") replaces "Next": pinned at
-        // the window's bottom while the page content scrolls
-        if (page.ActionLabel is { } label)
-        {
-            NextButton.Visibility = Visibility.Visible;
-            SetNextAction(label, Symbol.Save);
-            NextButton.IsEnabled = true;
-        }
-        else
-        {
-            NextButton.Visibility = Visibility.Collapsed;
-        }
+        NextButton.Visibility = Visibility.Collapsed;
 
-        await page.LoadAsync(_workbenchContext);
+        await _settingsPage.LoadAsync(_workbenchContext);
     }
 
     private Task CloseSettingsAsync()
     {
         var target = _settingsReturn;
         _settingsReturn = null;
-        _settingsCurrent = null;
+        _settingsOpen = false;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
         PageCard.Visibility = Visibility.Visible;
@@ -698,23 +672,34 @@ public sealed partial class MainWindow : Window
             : Task.CompletedTask;
     }
 
-    private void OnNewProfileRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync(_profilesPage);
-
-    private async void OnProfilesSaved(object? sender, ProfilesPage.SavedProfiles e)
+    private async void OnNewProfileRequested(object? sender, EventArgs e)
     {
+        _settingsPage.ShowProfiles();
+        await OpenSettingsAsync();
+    }
+
+    private void OnProfilesSaved(object? sender, ProfilesSection.SavedProfiles e)
+    {
+        // the settings stay open; the page below kept its rows (the settings
+        // page is an overlay): update their profile boxes to the saved list
+        // (and a rename's new name)
         _workbenchContext.Profiles = e.Profiles;
-        await CloseSettingsAsync();
-        // the page below kept its rows (the settings page is an overlay);
-        // update their profile boxes to the saved list (and a rename's new name)
         _workbenchCurrent?.RefreshProfiles(e.Profiles, e.RenamedFrom, e.RenamedTo);
     }
 
-    private async void OnEnvironmentWizardRequested(object? sender, EventArgs e)
+    private void OnDirectoriesChanged(object? sender, EventArgs e)
+    {
+        // the run works with the service's folders: they follow the context
+        _recordings.RecordingsDir = _workbenchContext.RecordingsDir;
+        _recordings.ModelsDir = _workbenchContext.ModelsDir;
+    }
+
+    private async void OnSettingsWizardRequested(object? sender, EventArgs e)
     {
         // into the wizard: the settings page (and its return target) is
         // dropped, wizard Back goes to the wizard's previous page
         _settingsReturn = null;
-        _settingsCurrent = null;
+        _settingsOpen = false;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
         PageCard.Visibility = Visibility.Visible;

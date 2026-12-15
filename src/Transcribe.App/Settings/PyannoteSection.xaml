@@ -1,0 +1,39 @@
+<sec:SettingsSection
+    x:Class="Transcribe.App.Settings.PyannoteSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sec="using:Transcribe.App.Settings">
+    <StackPanel Spacing="12">
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Status" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock x:Name="StatusText" Style="{StaticResource SettingsCardNoteStyle}" IsTextSelectionEnabled="True" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Speaker attribution" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="Label the lines of the transcript with the speaker. Names are assigned to the speakers in the naming dialog after a run; a profile can set the number of speakers and the names to suggest. The models are downloaded from Hugging Face with the token of the Huggingface section." />
+                <ToggleSwitch x:Name="AttributionSwitch" OnContent="On" OffContent="Off" Toggled="OnAttributionToggled"
+                              Header="Label the lines with the speaker" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Actions" Style="{StaticResource SettingsCardTitleStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SetupButton" Click="OnSetup" Content="Set up / update pyannote" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="Sets up a pinned Python and the pyannote pipeline for this machine's device. Everything else works without it; the setup also runs on first use." />
+                <ProgressBar x:Name="BusyBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" />
+                <TextBlock x:Name="ResultText" Style="{StaticResource SettingsCardNoteStyle}" TextWrapping="Wrap" />
+                <ScrollViewer x:Name="LogScroll" MaxHeight="200" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                               TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</sec:SettingsSection>

@@ -106,7 +106,8 @@ packaging are part of this tree.
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
 │   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 19)
-│   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
+│   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning); EnsureToolAsync sets up one tool
+│   ├── ModelTest.cs                 # "Test model": a short real run of a whisper model (silent WAV) or a llama model (one-line prompt)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
@@ -114,16 +115,18 @@ packaging are part of this tree.
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
-│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
 │   ├── CardImageRenderer.cs        # summary.json → summary.png + summary.pdf via an off-screen WebView2 (own STA thread)
 │   ├── NativeTrash.cs             # WinRT StorageFolder delete = Recycle Bin (the deleter's trash seam)
-│   ├── Settings/                    # non-modal settings pages shown over the current page:
-│   │                                #   environment check + setup, profiles (SettingsPage base)
+│   ├── Settings/                    # the settings page (SettingsPage: a section list on the left like the
+│   │                                #   Windows Settings app) + SettingsSection base, SettingsState (the shared
+│   │                                #   machine/tool/settings snapshot) and the sections Info, Directories,
+│   │                                #   Whisper, Llama, HuggingFace, Pyannote, Profiles
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1296 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1310 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

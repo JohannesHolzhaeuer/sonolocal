@@ -48,11 +48,11 @@
                         Click="OnOpenRecordingsFolder">
                     <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
                 </Button>
-                <Button x:Name="CheckEnvironmentButton"
+                <Button x:Name="SettingsButton"
                         Style="{StaticResource CardButtonStyle}"
-                        AutomationProperties.Name="Check environment"
-                        ToolTipService.ToolTip="Check the environment"
-                        Click="OnCheckEnvironment">
+                        AutomationProperties.Name="Settings"
+                        ToolTipService.ToolTip="Settings"
+                        Click="OnOpenSettings">
                     <Grid Width="22" Height="22">
                         <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="16"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -84,23 +84,25 @@
             </ScrollViewer>
         </Border>
 
-        <!-- the settings pages (profiles, environment) shown over the current
-             page instead of a modal dialog: declared after the page card so
-             it renders above it. While a settings page is open the page card
-             is collapsed (see OpenSettingsAsync), so nothing of it shows
-             through; the page below stays alive (a workbench's file rows, a
-             run in progress). "Back" in the nav bar returns to it. -->
+        <!-- the settings page shown over the current page instead of a modal
+             dialog: declared after the page card so it renders above it.
+             While it is open the page card is collapsed (see
+             OpenSettingsAsync), so nothing of it shows through; the page below
+             stays alive (a workbench's file rows, a run in progress). The page
+             scrolls its own content column (its section list stays in place),
+             so there is no ScrollViewer here; "Back" in the nav bar returns to
+             the page below. -->
         <Border
             x:Name="SettingsCard"
             Grid.Row="1"
             Margin="24,8,24,0"
             Visibility="Collapsed">
-            <ScrollViewer
-                VerticalScrollBarVisibility="Auto"
-                HorizontalScrollBarVisibility="Disabled">
-                <!-- same HorizontalContentAlignment fix as the PageHost -->
-                <ContentControl x:Name="SettingsHost" HorizontalContentAlignment="Stretch" />
-            </ScrollViewer>
+            <!-- both alignments must be Stretch (a ContentControl defaults to
+                 Top/Left): the page fills the card, so its content column
+                 scrolls inside it -->
+            <ContentControl x:Name="SettingsHost"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" />
         </Border>
 
         <StackPanel
