@@ -81,7 +81,7 @@ packaging are part of this tree.
 │   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths)
 │   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
 │   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
-│   ├── Nvml.cs / Adl.cs            # GPU temperatures through the NVIDIA (NVML) and AMD (ADL) driver libraries
+│   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
 │   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis)
 │   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
 │   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from

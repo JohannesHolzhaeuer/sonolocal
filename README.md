@@ -193,7 +193,8 @@ right edge, a sample that could not be read leaving a gap. The clock line
 shows the time the run has taken so far and — as long as steps are still
 estimated — the estimated total and the time left. Where the machine
 exposes temperature sensors (the ACPI thermal zones of the CPU and the
-graphics device, or the NVIDIA/AMD driver's GPU sensor; all read without
+graphics device, or the NVIDIA/AMD driver's GPU sensor, which also covers
+integrated AMD graphics; all read without
 administrator rights) the temperatures join the CPU and GPU readings, and a
 **temperature limit** can be set: when the hottest sensor reaches it, the
 tool of the current step pauses until the temperature dropped a few degrees

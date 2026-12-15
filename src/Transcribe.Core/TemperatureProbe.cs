@@ -51,10 +51,10 @@ public static class ProcessControl
 /// the CPU's from the ACPI thermal zones (the "Thermal Zone Information"
 /// performance counters of Windows, readable without administrator rights
 /// where the firmware exposes them), the GPU's from the vendor driver's
-/// library (NVIDIA's NVML or AMD's ADL, both shipped with the driver and
-/// read without administrator rights) or, without one, from the thermal zone
-/// of the graphics device. A sensor that is missing or unreadable yields
-/// <see langword="null"/>. Every probe is an OS seam.
+/// library (NVIDIA's NVML or AMD's ADLX and ADL, all shipped with the
+/// driver and read without administrator rights) or, without one, from the
+/// thermal zone of the graphics device. A sensor that is missing or
+/// unreadable yields <see langword="null"/>. Every probe is an OS seam.
 /// </summary>
 public static class TemperatureProbe
 {
@@ -68,11 +68,12 @@ public static class TemperatureProbe
 
     /// <summary>
     /// The temperature of the graphics device from its driver's library
-    /// (NVIDIA, then AMD), or from its thermal zone when the driver exposes
-    /// none: <see langword="null"/> when nothing is readable.
+    /// (NVIDIA, then AMD's ADLX and its older ADL), or from its thermal
+    /// zone when the driver exposes none: <see langword="null"/> when
+    /// nothing is readable.
     /// </summary>
     [ExcludeFromCodeCoverage] // OS seams: the vendor libraries and the PDH library
-    public static double? ReadGpu() => Nvml.Read() ?? Adl.Read() ?? Read(ThermalZoneCounters.Gpu);
+    public static double? ReadGpu() => Nvml.Read() ?? Adlx.Read() ?? Adl.Read() ?? Read(ThermalZoneCounters.Gpu);
 
     private static double? Read(Func<IReadOnlyList<(string Zone, double Celsius)>?, double?> pick) =>
         pick(ThermalZoneCounters.Read());

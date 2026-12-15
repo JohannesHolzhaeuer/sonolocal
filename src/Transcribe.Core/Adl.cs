@@ -7,8 +7,9 @@ namespace Transcribe.Core;
 /// The GPU temperature through AMD's ADL (<c>atiadlxx.dll</c>, installed
 /// with the AMD driver into System32): the hottest present AMD adapter
 /// that reports a temperature (integrated AMD graphics devices often have
-/// no thermal sensor). <see langword="null"/> when there is no AMD driver,
-/// no adapter reports a temperature, or the library could not be loaded.
+/// no thermal sensor here - ADLX, tried first, reports them). <see
+/// langword="null"/> when there is no AMD driver, no adapter reports a
+/// temperature, or the library could not be loaded.
 /// </summary>
 public static class Adl
 {
