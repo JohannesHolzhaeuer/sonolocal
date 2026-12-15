@@ -483,6 +483,51 @@ public class AppStateTests
     }
 
     [Fact]
+    public void SaveFileSettings_KeepsThePickedDate()
+    {
+        using var dir = new TempDir();
+        var picked = new DateTime(2026, 12, 15, 10, 32, 0);
+        AppState.SaveFileSettings("rec1", new FileSettings(Date: picked), dir.Path);
+
+        Assert.Equal(picked, AppState.LoadFileSettings("rec1", dir.Path)!.Date);
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path)!.Profile);
+        Assert.Contains("2026-12-15T10:32:00", File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+    }
+
+    [Fact]
+    public void SaveFileSettings_WithoutADateDropsIt()
+    {
+        using var dir = new TempDir();
+        AppState.SaveFileSettings("rec1", new FileSettings(Date: new DateTime(2026, 12, 15)), dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
+
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path)!.Date);
+        Assert.DoesNotContain("\"date\"", File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+    }
+
+    [Fact]
+    public void Load_FileSettingsParseTheDate()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """
+            {"schema": 18, "recordings_dir": "D:\\recordings", "profiles": [{"name": "p"}], "files": {
+                "dated": {"date": "2026-12-15T10:32:00", "profile": "p"},
+                "dateonly": {"date": "2026-12-15"},
+                "number": {"date": 20261215},
+                "none": {}
+            }}
+            """);
+        var loaded = AppState.Load(dir.Path)!;
+        Assert.Equal(new DateTime(2026, 12, 15, 10, 32, 0), loaded.Files["dated"].Date);
+        Assert.Equal("p", loaded.Files["dated"].Profile); // the other settings survive
+        Assert.Null(loaded.Files["dateonly"].Date); // not the saved format
+        Assert.Null(loaded.Files["number"].Date);
+        Assert.Null(loaded.Files["none"].Date);
+    }
+
+    [Fact]
     public void Load_Schema7HasNoProfiles()
     {
         using var dir = new TempDir();
@@ -651,6 +696,63 @@ public class AppStateTests
         Assert.Null(forgotten.InputDir);
         Assert.Null(AppState.LoadInputDir(dir.Path));
         Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
+    }
+
+    [Fact]
+    public void Load_ReadsTheTemperatureLimitAndIgnoresNonsense()
+    {
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, AppState.FileName);
+        File.WriteAllText(path, """{"schema": 18, "recordings_dir": "D:\\recordings", "max_temperature": 75}""");
+        Assert.Equal(75, AppState.Load(dir.Path)!.MaxTemperature);
+
+        // missing, not a whole number, or out of range: no limit
+        foreach (var json in new[] { "\"max_temperature\": 0", "\"max_temperature\": 151", "\"max_temperature\": -5", "\"max_temperature\": 75.5", "\"max_temperature\": \"hot\"" })
+        {
+            File.WriteAllText(path, $$"""{"schema": 18, "recordings_dir": "D:\\recordings", {{json}}}""");
+            Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+        }
+
+        File.WriteAllText(path, """{"schema": 18, "recordings_dir": "D:\\recordings"}""");
+        Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+    }
+
+    [Fact]
+    public void SaveMaxTemperature_RemembersAndClearsKeepingTheOtherSettings()
+    {
+        using var dir = new TempDir();
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        AppState.SaveMaxTemperature(80, dir.Path);
+
+        var saved = AppState.Load(dir.Path)!;
+        Assert.Equal(80, saved.MaxTemperature);
+        Assert.Equal(@"D:\recordings", saved.RecordingsDir);
+
+        AppState.SaveMaxTemperature(null, dir.Path);
+        Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+        Assert.Equal(@"D:\recordings", AppState.Load(dir.Path)!.RecordingsDir);
+    }
+
+    [Fact]
+    public void SaveMaxTemperature_WithoutASettingsFileStartsFromTheDefaults()
+    {
+        using var dir = new TempDir();
+        Assert.Null(AppState.Load(dir.Path)); // no transcribe.json yet
+
+        AppState.SaveMaxTemperature(70, dir.Path);
+
+        var saved = AppState.Load(dir.Path)!;
+        Assert.Equal(70, saved.MaxTemperature);
+        Assert.Equal(AppPaths.DefaultRecordingsDir, saved.RecordingsDir);
+    }
+
+    [Fact]
+    public void Save_RoundTripsTheTemperatureLimit()
+    {
+        using var dir = new TempDir();
+        var settings = new AppSettings(@"D:\recordings", "cpu", null, null, null) with { MaxTemperature = 70 };
+        AppState.Save(settings, dir.Path);
+        Assert.Equal(70, AppState.Load(dir.Path)!.MaxTemperature);
     }
 
     [Fact]

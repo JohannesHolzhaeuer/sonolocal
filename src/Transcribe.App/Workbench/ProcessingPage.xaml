@@ -50,6 +50,11 @@
                     <ProgressBar x:Name="ProgressBar" Height="4" IsIndeterminate="True" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" x:Name="ProgressText" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
                 </Grid>
+                <!-- the run's clock: the time elapsed and the estimate of the
+                     whole run and of what is left (from the steps still to do
+                     and their audio length; nothing when that is unknown) -->
+                <TextBlock x:Name="ClockText" FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                           AutomationProperties.Name="elapsed time" />
                 <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 <!-- the machine's usage while processing: the current value and
                      the last two minutes of each (CPU, RAM, GPU, GPU memory) as
@@ -70,7 +75,9 @@
                             BorderThickness="1">
                         <StackPanel Spacing="4">
                             <TextBlock x:Name="CpuLabel" FontSize="12" TextWrapping="Wrap" />
- <Canvas x:Name="CpuBarsStrip" Height="20"> <Path x:Name="CpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                            <Canvas x:Name="CpuBarsStrip" Height="20">
+                                <Path x:Name="CpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                            </Canvas>
                         </StackPanel>
                     </Border>
                     <Border Grid.Column="1" Padding="8,6" CornerRadius="4"
@@ -101,6 +108,21 @@
                         </StackPanel>
                     </Border>
                 </Grid>
+                <!-- the temperature limit: the hottest sensor (CPU or GPU) may
+                     not exceed it - above it the tool pauses until it cooled
+                     down; empty = no limit -->
+                <Grid x:Name="ThermalRow" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Temperature limit (°C), empty = none" FontSize="12" VerticalAlignment="Center" />
+                    <NumberBox Grid.Column="1" x:Name="LimitBox" Minimum="1" Maximum="150" Width="120" SpinButtonPlacementMode="Compact"
+                               ValueChanged="OnLimitChanged" AutomationProperties.Name="maximum temperature in degrees Celsius" />
+                    <TextBlock Grid.Column="2" x:Name="ThermalText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" VerticalAlignment="Center"
+                               AutomationProperties.Name="temperatures and cooling" />
+                </Grid>
             </StackPanel>
         </Border>
         <Border Grid.Row="3" x:Name="OutputCard" Padding="12" CornerRadius="8"
@@ -115,6 +137,23 @@
                 <StackPanel Grid.Row="0" Spacing="2">
                     <TextBlock x:Name="StepTitle" Text="Output" FontSize="13" FontWeight="SemiBold" />
                     <TextBlock x:Name="StepDetail" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
+                    <!-- the spelling errors the correction found so far (the spelling
+                         correction step only): one line per error, the transcript's
+                         text and its correction -->
+                    <Border x:Name="ErrorsBox" CornerRadius="4" Padding="8,6" Margin="0,4,0,0"
+                            MaxHeight="150"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="ErrorsTitle" FontSize="11" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ErrorsText" FontSize="11" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                           AutomationProperties.Name="spelling errors found so far" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
                 </StackPanel>
                 <ScrollViewer
                     Grid.Row="1"

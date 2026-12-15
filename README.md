@@ -127,7 +127,9 @@ The recordings library is the start view. It lists every imported recording
 as a tile: the rendered summary card as its picture (an audio glyph until
 there is one), the title (the summary card's title once there is a card, else
 the recording id), the audio file's name, the date and the status — the next
-pending step, or "Imported". Finished recordings are light green, the others
+pending step, or "Imported". The date is the recording's start; a date picker
+in the details view sets another day (the recording keeps its time of day),
+and the library is sorted by that date, newest first. Finished recordings are light green, the others
 grey. Clicking anywhere on a tile opens its details; each tile also carries
 three icon-only buttons (tooltips and screen reader names describe them):
 **Details**, **Open folder** and **Resume processing** (see below; the recording
@@ -184,14 +186,25 @@ page is open: CPU and GPU utilization, RAM in use and total, and the GPU
 memory (dedicated VRAM with its capacity, or the shared system memory an
 integrated GPU uses). Each value is shown with its current reading and as a
 bar strip of its last two minutes — one bar per sample, the newest at the
-right edge, a sample that could not be read leaving a gap. A progress
+right edge, a sample that could not be read leaving a gap. The clock line
+shows the time the run has taken so far and — as long as steps are still
+estimated — the estimated total and the time left. Where the machine
+exposes temperature sensors (the ACPI thermal zones of the CPU and the
+graphics device, or the NVIDIA/AMD driver's GPU sensor; all read without
+administrator rights) the temperatures join the CPU and GPU readings, and a
+**temperature limit** can be set: when the hottest sensor reaches it, the
+tool of the current step pauses until the temperature dropped a few degrees
+below the limit again, so the machine stays below it while a long
+transcription runs. Without a readable sensor the limit says so. A progress
 percentage is shown for every step that can be measured: ffmpeg conversion
 and enhancement report the encoded position over the source's duration,
 Whisper reports its own percentage, and the spelling correction counts the
 corrected characters against the transcript's length. While the spelling
 correction runs, the corrected part of the transcript is highlighted in light
 green and the not yet corrected rest follows below it; the pane keeps that
-boundary in view while the model writes. Steps without a
+boundary in view while the model writes, and the errors found so far (the
+transcript's text and its correction, one line per error) are listed above
+the transcript. Steps without a
 measurable total (speaker attribution and summarization)
 show an indeterminate bar while their output still streams live: local Whisper
 adds each completed segment and local llama adds tokens without waiting for a
@@ -279,9 +292,10 @@ Speaker attribution (pyannote) guesses the number of speakers by default. A
 profile can set the expected **number of speakers** instead: the clustering
 then looks for exactly that many, which keeps it from merging acoustically
 similar voices into one speaker. The progress bar follows the pipeline's
-stages: it is indeterminate while the audio is segmented (the longest step),
-then shows the stage boundaries — embeddings, clustering, the speaker
-timeline — as the run advances.
+stages: it advances while the audio is segmented (the longest step) and while
+the speaker embeddings are computed (one pass per speech chunk and speaker
+candidate; without a count from the pipeline it stays at the stage boundary),
+then shows the clustering and the speaker timeline as the run advances.
 
 Every processing step is idempotent. Existing non-empty outputs are skipped,
 and transcripts older than a speaker relabel are corrected again when needed.

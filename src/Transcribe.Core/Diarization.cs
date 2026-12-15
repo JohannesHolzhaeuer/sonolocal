@@ -76,6 +76,7 @@ public static class Diarization
         "\n" +
         "audio, rttm = sys.argv[1], sys.argv[2]\n" +
         "requested_device = os.environ.get(\"PYANNOTE_DEVICE\", \"cpu\")\n" +
+        "embedding_counter = None  # the run's embedding pass counter (create_pipeline sets it)\n" +
         "\n" +
         "def model_path(repo):\n" +
         "    return hf_hub_download(repo_id=repo, filename=\"onnx/model.onnx\")\n" +
@@ -113,12 +114,47 @@ public static class Diarization
         "        model_path(\"onnx-community/wespeaker-voxceleb-resnet34-LM\"), options, providers=providers)\n" +
         "    if device != \"cpu\" and segmentation.get_providers()[0] != provider:\n" +
         "        raise RuntimeError(f\"ONNX Runtime could not enable {provider}\")\n" +
-        "    return ONNXSpeakerDiarization(seg_session=segmentation, emb_session=embedding, providers=[provider])\n" +
+        "    global embedding_counter\n" +
+        "    embedding_counter = EmbeddingCounter(embedding)\n" +
+        "    return ONNXSpeakerDiarization(seg_session=segmentation, emb_session=embedding_counter, providers=[provider])\n" +
+        "\n" +
+        "class EmbeddingCounter:\n" +
+        "    # The embedding pass runs once per (chunk, speaker) mask - the longest\n" +
+        "    # stage. It counts its passes against the mask count (set once the\n" +
+        "    # segmentation is done) and prints the progress for the app (see\n" +
+        "    # Diarization.ParseEmbeddingProgress): 'pyannote embedding: done/total'.\n" +
+        "    def __init__(self, session):\n" +
+        "        self.session = session\n" +
+        "        self.total = 0\n" +
+        "        self.done = 0\n" +
+        "        self.every = 1\n" +
+        "\n" +
+        "    def set_total(self, chunks):\n" +
+        "        try:\n" +
+        "            from pyannote_onnx_community._pipeline import binarize_per_chunk, _ONSET, _OFFSET\n" +
+        "            masks = binarize_per_chunk(chunks, onset=_ONSET, offset=_OFFSET)\n" +
+        "            self.total = max(1, len(masks))\n" +
+        "            self.every = max(1, self.total // 100)\n" +
+        "        except Exception:\n" +
+        "            self.total = 0  # no mask count: no progress inside the stage\n" +
+        "\n" +
+        "    def run(self, *args, **kwargs):\n" +
+        "        result = self.session.run(*args, **kwargs)\n" +
+        "        if self.total:\n" +
+        "            self.done += 1\n" +
+        "            if self.done % self.every == 0 or self.done >= self.total:\n" +
+        "                print(f'pyannote embedding: {self.done}/{self.total}', file=sys.stderr, flush=True)\n" +
+        "        return result\n" +
+        "\n" +
+        "    def __getattr__(self, name):\n" +
+        "        return getattr(self.session, name)\n" +
         "\n" +
         "def stage_hook(step, artifact=None):\n" +
         "    # the pipeline calls this at every stage boundary; the app maps the\n" +
         "    # stages to the progress bar (see Diarization.ProgressFor)\n" +
         "    print(f\"pyannote stage: {step}\", file=sys.stderr, flush=True)\n" +
+        "    if step == \"segmentation\" and artifact is not None and embedding_counter is not None:\n" +
+        "        embedding_counter.set_total(artifact)\n" +
         "\n" +
         "try:\n" +
         "    pipeline = create_pipeline(requested_device)\n" +
@@ -206,6 +242,35 @@ public static class Diarization
     /// <summary>What the pyannote driver prints on stderr at every stage boundary.</summary>
     public const string StageMarker = "pyannote stage: ";
 
+    /// <summary>What the pyannote driver prints on stderr while the embedding passes run.</summary>
+    public const string EmbeddingMarker = "pyannote embedding: ";
+
+    /// <summary>The embedding passes made so far and the total expected (one per chunk and speaker mask).</summary>
+    public readonly record struct EmbeddingProgress(int Done, int Total);
+
+    /// <summary>
+    /// The embedding pass count a driver stderr line reports ("pyannote
+    /// embedding: 12/1500"); <see langword="null"/> when it is not such a
+    /// line or malformed (no two counts, a done count below one, a total
+    /// below the done count).
+    /// </summary>
+    public static EmbeddingProgress? ParseEmbeddingProgress(string line)
+    {
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith(EmbeddingMarker, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var parts = trimmed[EmbeddingMarker.Length..].Split('/');
+        return parts.Length == 2
+            && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var done)
+            && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var total)
+            && done > 0 && total >= done
+            ? new EmbeddingProgress(done, total)
+            : null;
+    }
+
     /// <summary>The progress after a diarization stage finished, and the stage that starts then.</summary>
     public sealed record StageProgress(double Percent, string? Next);
 
@@ -261,7 +326,15 @@ public static class Diarization
         {
             void OnStderrLine(string line)
             {
-                if (ParseStage(line) is { } stage && ProgressFor(stage) is { } progress)
+                if (ParseEmbeddingProgress(line) is { } embedding)
+                {
+                    // the embedding passes move the bar from the segmentation's
+                    // end to the embedding stage's end (no new status text)
+                    var from = Stages["segmentation"].Percent;
+                    var to = Stages["embeddings"].Percent;
+                    onProgress?.Invoke(new StageProgress(from + (to - from) * embedding.Done / embedding.Total, null));
+                }
+                else if (ParseStage(line) is { } stage && ProgressFor(stage) is { } progress)
                 {
                     onProgress?.Invoke(progress);
                 }

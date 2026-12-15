@@ -3,9 +3,10 @@ namespace Transcribe.Core;
 /// <summary>
 /// One recording of the library as the start page lists it: the display
 /// title (the summary card's title once there is a card, else the recording
-/// id), the audio file's name, the next pending step (or "Imported"), and
-/// the paths of the files the page opens. A finished recording (its summary
-/// exists) is <see cref="IsComplete"/>.
+/// id), the audio file's name, the next pending step (or "Imported"), the
+/// recording date (the one the user picked, else the audio file's, else the
+/// recording id's), and the paths of the files the page opens. A finished
+/// recording (its summary exists) is <see cref="IsComplete"/>.
 /// </summary>
 public sealed record LibraryEntry(
     string Id,
@@ -49,9 +50,30 @@ public static class RecordingLibrary
     {
         profiles ??= [];
         return Recordings.ListLocal(recordingsDir)
-            .OrderByDescending(r => r.StartedAt)
             .Select(recording => Entry(recording, recordingsDir, baseDir, profiles, audioEnhance, speakerAttribution))
+            .OrderByDescending(entry => entry.StartedAt) // the date shown, picked or not
             .ToList();
+    }
+
+    /// <summary>
+    /// Which optional outputs of a recording exist: the improved audio, the
+    /// transcript's per-line timing (the TSV sidecar of the transcription),
+    /// the speaker diarization (<c>speakers.rttm</c>) and whether the
+    /// transcript was corrected already (it is no newer than its uncorrected
+    /// copy). The same files decide the next step (<see cref="Entry"/>) and
+    /// the estimate of the steps left (<see cref="ProcessingEstimate"/>).
+    /// </summary>
+    internal static (bool Enhanced, bool Timings, bool Diarization, bool Corrected) OutputsOf(
+        string recordingsDir, string id)
+    {
+        var transcript = Recordings.TranscriptPath(recordingsDir, id);
+        var tsv = Path.ChangeExtension(transcript, null) + ".tsv";
+        var raw = Recordings.RawTranscriptPath(recordingsDir, id);
+        return (
+            NonEmpty(Recordings.EnhancedAudioPath(recordingsDir, id)),
+            NonEmpty(tsv) && Diarization.ParseTsv(File.ReadAllText(tsv)).Count > 0,
+            NonEmpty(Diarization.RtFileFor(recordingsDir, id)),
+            NonEmpty(raw) && File.GetLastWriteTimeUtc(transcript) <= File.GetLastWriteTimeUtc(raw));
     }
 
     /// <summary>
@@ -75,22 +97,16 @@ public static class RecordingLibrary
         var profile = saved?.Profile is { } name
             ? profiles.FirstOrDefault(p => p.Name == name)
             : null;
-        var enhanced = Recordings.EnhancedAudioPath(recordingsDir, id);
-        var transcript = Recordings.TranscriptPath(recordingsDir, id);
-        var tsv = Path.ChangeExtension(transcript, null) + ".tsv";
-        var raw = Recordings.RawTranscriptPath(recordingsDir, id);
-        // a transcript no newer than its uncorrected copy has been corrected
-        var corrected = NonEmpty(raw)
-            && File.GetLastWriteTimeUtc(transcript) <= File.GetLastWriteTimeUtc(raw);
+        var (enhanced, timings, diarization, corrected) = OutputsOf(recordingsDir, id);
         var summary = Recordings.SummaryPath(recordingsDir, id);
         var hasSummary = NonEmpty(summary);
         var status = TranscriptionProgress.DescribeNext(
             recording with { HasSummary = hasSummary },
             profile?.AudioEnhance ?? audioEnhance,
-            NonEmpty(enhanced),
+            enhanced,
             profile?.SpeakerAttribution ?? speakerAttribution,
-            NonEmpty(tsv) && Diarization.ParseTsv(File.ReadAllText(tsv)).Count > 0,
-            NonEmpty(Diarization.RtFileFor(recordingsDir, id)),
+            timings,
+            diarization,
             profile?.SpellingCorrection ?? false,
             corrected);
 
@@ -101,7 +117,7 @@ public static class RecordingLibrary
         var image = Recordings.SummaryImagePath(recordingsDir, id);
         return new LibraryEntry(
             id,
-            recording.StartedAt,
+            saved?.Date ?? recording.StartedAt, // the date the user picked, else the audio's (or the id's)
             string.IsNullOrWhiteSpace(title) ? id : title!,
             audio is null ? id : Path.GetFileName(audio),
             status,
@@ -118,5 +134,5 @@ public static class RecordingLibrary
     }
 
     /// <summary>True when the file exists and is not empty.</summary>
-    private static bool NonEmpty(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
+    internal static bool NonEmpty(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
 }

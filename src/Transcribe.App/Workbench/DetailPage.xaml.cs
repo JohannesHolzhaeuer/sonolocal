@@ -14,6 +14,9 @@ public sealed partial class DetailPage : WorkbenchPage
     private WorkbenchContext? _context;
     private LibraryEntry? _entry;
 
+    // the date picker is being set to the shown recording's date (its change is no user pick)
+    private bool _showingDate;
+
     /// <summary>Raised when the user returns to the recordings library.</summary>
     public event EventHandler? BackRequested;
 
@@ -45,6 +48,9 @@ public sealed partial class DetailPage : WorkbenchPage
     private async Task DisplayAsync(LibraryEntry entry)
     {
         HeadingText.Text = entry.Title;
+        _showingDate = true;
+        DatePick.Date = new DateTimeOffset(entry.StartedAt.Date);
+        _showingDate = false;
         SummaryText.Text = entry.HasSummary
             ? await File.ReadAllTextAsync(entry.SummaryPath)
             : $"No summary yet - {entry.Status}.";
@@ -97,6 +103,24 @@ public sealed partial class DetailPage : WorkbenchPage
     // -- actions -----------------------------------------------------------------------
 
     private void OnBack(object sender, RoutedEventArgs e) => BackRequested?.Invoke(this, EventArgs.Empty);
+
+    /// <summary>
+    /// Saves the date the user picked for the recording: the picked day with
+    /// the recording's time of day (recordings of one day keep their order in
+    /// the library); the start page's tile shows it.
+    /// </summary>
+    private void OnDateChanged(object sender, DatePickerValueChangedEventArgs e)
+    {
+        if (_showingDate || _context is not { } context || _entry is not { } entry)
+        {
+            return;
+        }
+
+        var date = e.NewDate.Date + entry.StartedAt.TimeOfDay;
+        FileList.SaveDate(context, entry.Id, date);
+        _entry = entry with { StartedAt = date };
+        StatusText.Text = "The date is saved for this recording.";
+    }
 
     private void OnResume(object sender, RoutedEventArgs e)
     {

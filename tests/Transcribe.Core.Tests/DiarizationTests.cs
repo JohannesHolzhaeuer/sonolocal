@@ -167,6 +167,87 @@ public class DiarizationTests
         Assert.Null(Diarization.ProgressFor("unknown"));
     }
 
+    [Theory]
+    [InlineData("pyannote embedding: 12/1500", 12, 1500)]
+    [InlineData("  pyannote embedding: 1500/1500\r", 1500, 1500)] // the last pass: done reaches the total
+    public void ParseEmbeddingProgress_ReadsThePassesOfADriverLine(string line, int done, int total)
+    {
+        Assert.Equal(new Diarization.EmbeddingProgress(done, total), Diarization.ParseEmbeddingProgress(line));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("pyannote stage: embeddings")]
+    [InlineData("pyannote embedding:")]
+    [InlineData("pyannote embedding: 12")] // no total
+    [InlineData("pyannote embedding: 12/15/0")] // one count too many
+    [InlineData("pyannote embedding: x/1500")] // the done count is not a number
+    [InlineData("pyannote embedding: 12/x")] // the total is not a number
+    [InlineData("pyannote embedding: 0/1500")] // no pass made yet
+    [InlineData("pyannote embedding: 1501/1500")] // more passes than masks
+    public void ParseEmbeddingProgress_ReturnsNullForOtherLines(string line)
+    {
+        Assert.Null(Diarization.ParseEmbeddingProgress(line));
+    }
+
+    [Fact]
+    public void Run_ReportsTheEmbeddingPassesBetweenTheStages()
+    {
+        var reported = new List<Diarization.StageProgress>();
+        var (rc, output) = Diarization.Run(
+            "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
+            (_, _, _) => (0, ""),
+            streaming: (_, _, _, onStderrLine, _) =>
+            {
+                onStderrLine!("pyannote stage: segmentation\n");
+                onStderrLine!("pyannote embedding: 1/4\n");
+                onStderrLine!("pyannote embedding: bogus\n"); // ignored
+                onStderrLine!("pyannote embedding: 3/4\n");
+                onStderrLine!("pyannote embedding: 4/4\n");
+                onStderrLine!("pyannote stage: embeddings\n");
+                return (0, "", "");
+            },
+            onProgress: p => reported.Add(p),
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, rc);
+        // the passes move the bar from the segmentation's end (45 %) to the
+        // embedding stage's end (90 %) without a status text of their own
+        Assert.Equal(
+            new[]
+            {
+                new Diarization.StageProgress(45, "computing speaker embeddings ..."),
+                new Diarization.StageProgress(45 + 45.0 / 4, null),
+                new Diarization.StageProgress(45 + 3 * 45.0 / 4, null),
+                new Diarization.StageProgress(90, null),
+                new Diarization.StageProgress(90, "clustering speakers ..."),
+            },
+            reported);
+    }
+
+    [Fact]
+    public void Run_ReportedEmbeddingPassesNeedNoListener()
+    {
+        // a cancellable token forces the streaming seam; without a progress
+        // listener the embedding passes (and the stages) are parsed and dropped
+        using var cts = new CancellationTokenSource();
+        var (rc, output) = Diarization.Run(
+            "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
+            (_, _, _) => (0, ""),
+            streaming: (_, _, _, onStderrLine, _) =>
+            {
+                onStderrLine!("pyannote embedding: 1/4\n");
+                onStderrLine!("pyannote stage: embeddings\n");
+                return (0, "out", "err");
+            },
+            cancellationToken: cts.Token);
+
+        Assert.Equal(0, rc);
+        Assert.Equal("out\nerr", output);
+    }
+
+    private static readonly string[] Stages = ["segmentation", "embeddings", "clustering", "bogus", "diarization"];
+
     [Fact]
     public void Run_ReportsEveryStageTheDriverPrints()
     {
@@ -179,7 +260,7 @@ public class DiarizationTests
             (_, _, _) => { plainRunnerCalls++; return (0, ""); },
             streaming: (_, _, _, onStderrLine, _) =>
             {
-                foreach (var stage in new[] { "segmentation", "embeddings", "clustering", "bogus", "diarization" })
+                foreach (var stage in Stages)
                 {
                     onStderrLine!($"pyannote stage: {stage}\n");
                 }
@@ -187,7 +268,8 @@ public class DiarizationTests
                 onStderrLine!("pyannote device: cpu\n"); // not a stage line
                 return (0, "", "pyannote stage: diarization");
             },
-            onProgress: reported.Add);
+            onProgress: reported.Add,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.Equal(0, rc);
         Assert.Equal(0, plainRunnerCalls);
@@ -202,7 +284,8 @@ public class DiarizationTests
         var (rc, output) = Diarization.Run(
             "python", "diarize.py", "a.flac", "out.rttm", "base", "hf",
             (_, _, _) => (0, "plain"),
-            streaming: (_, _, _, _, _) => { streamingCalls++; return (0, "", ""); });
+            streaming: (_, _, _, _, _) => { streamingCalls++; return (0, "", ""); },
+            cancellationToken: CancellationToken.None); // not cancellable: the plain runner's path
 
         Assert.Equal(0, rc);
         Assert.Equal("plain", output);

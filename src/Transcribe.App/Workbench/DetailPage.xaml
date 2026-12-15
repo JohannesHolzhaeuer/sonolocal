@@ -14,11 +14,22 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10">
-            <SymbolIcon Symbol="View" VerticalAlignment="Center" />
-            <TextBlock x:Name="HeadingText" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        <Grid Grid.Row="0" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                <SymbolIcon Symbol="View" VerticalAlignment="Center" />
+                <TextBlock x:Name="HeadingText" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <!-- the recording's date (the audio file's until the user picks one); saved per recording -->
+            <DatePicker x:Name="DatePick" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        DateChanged="OnDateChanged"
+                        ToolTipService.ToolTip="The recording's date (the audio file's date until you pick one)"
+                        AutomationProperties.Name="recording date" />
+        </Grid>
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
             <Button Click="OnBack"
                     ToolTipService.ToolTip="Back to the recordings"

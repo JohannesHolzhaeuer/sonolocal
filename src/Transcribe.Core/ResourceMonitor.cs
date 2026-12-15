@@ -42,16 +42,22 @@ public sealed record ResourceUsage(
     double? GpuPercent,
     long? VramUsedBytes,
     long? VramTotalBytes,
-    long? SharedGpuBytes)
+    long? SharedGpuBytes,
+    double? CpuTemperature = null,
+    double? GpuTemperature = null)
 {
     /// <summary>Below this a GPU's dedicated memory is a token amount (an integrated GPU); the shared memory is its real store.</summary>
     public const long MinDedicatedBytes = 1024L * 1024 * 1024;
 
+    /// <summary>The two temperatures of the sample (for the thermal throttle).</summary>
+    public Temperatures Temperatures => new(CpuTemperature, GpuTemperature);
+
     /// <summary>
     /// One line for the processing view, invariant formatting, e.g.
-    /// "CPU 37 % · RAM 12.5 / 32.0 GB · GPU 68 % · VRAM 5.0 / 8.0 GB + 512 MB shared".
+    /// "CPU 37 % (62 °C) · RAM 12.5 / 32.0 GB · GPU 68 % (55 °C) · VRAM 5.0 / 8.0 GB + 512 MB shared".
     /// A GPU without its own memory shows its shared memory instead ("VRAM
-    /// 3.0 GB (shared)"); what could not be read is "—".
+    /// 3.0 GB (shared)"); what could not be read is "—". A temperature that
+    /// was read follows its utilization in parentheses.
     /// </summary>
     public string Describe() => $"CPU {Cpu()} · RAM {Ram()} · GPU {Gpu()} · {Vram()}";
 
@@ -76,10 +82,14 @@ public sealed record ResourceUsage(
         used is { } u && total is { } t && t > 0 ? Math.Clamp(u / t, 0, 1) : null;
 
     /// <summary>The CPU utilization, "37 %" or "—" (not read).</summary>
-    public string Cpu() => Percent(CpuPercent);
+    public string Cpu() => Percent(CpuPercent) + Degrees(CpuTemperature);
 
     /// <summary>The GPU utilization, "68 %" or "—" (not read).</summary>
-    public string Gpu() => Percent(GpuPercent);
+    public string Gpu() => Percent(GpuPercent) + Degrees(GpuTemperature);
+
+    /// <summary>A temperature that was read as " (62 °C)", or nothing.</summary>
+    private static string Degrees(double? celsius) =>
+        celsius is { } value ? $" ({Math.Round(value).ToString("0", CultureInfo.InvariantCulture)} °C)" : "";
 
     private static string Percent(double? value) =>
         value is { } v ? Math.Round(v).ToString("0", CultureInfo.InvariantCulture) + " %" : "—";
@@ -205,12 +215,20 @@ public sealed class ResourceMonitor
 
         /// <summary>The largest dedicated memory capacity of the display adapters in bytes, <see langword="null"/> when unknown.</summary>
         public Func<long?>? DedicatedGpuMemory { get; init; }
+
+        /// <summary>The CPU temperature in °C (the thermal zone of the processor), <see langword="null"/> when the machine has none.</summary>
+        public Func<double?>? CpuTemperature { get; init; }
+
+        /// <summary>The GPU temperature in °C (the vendor driver's sensor), <see langword="null"/> when the machine has none.</summary>
+        public Func<double?>? GpuTemperature { get; init; }
     }
 
     private readonly Func<(ulong Total, ulong Available)> _memory;
     private readonly Func<(long Idle, long Kernel, long User)> _systemTimes;
     private readonly Func<GpuCounterSamples?> _gpu;
     private readonly Func<long?> _dedicatedGpuMemory;
+    private readonly Func<double?> _cpuTemperature;
+    private readonly Func<double?> _gpuTemperature;
     private (long Idle, long Total)? _previousTimes;
 
     public ResourceMonitor(Seams? seams = null)
@@ -220,6 +238,8 @@ public sealed class ResourceMonitor
         _systemTimes = seams.SystemTimes ?? WindowsSystemTimes;
         _gpu = seams.Gpu ?? GpuPerformanceCounters.Read;
         _dedicatedGpuMemory = seams.DedicatedGpuMemory ?? WindowsDedicatedGpuMemory;
+        _cpuTemperature = seams.CpuTemperature ?? TemperatureProbe.ReadCpu;
+        _gpuTemperature = seams.GpuTemperature ?? TemperatureProbe.ReadGpu;
     }
 
     /// <summary>
@@ -239,7 +259,25 @@ public sealed class ResourceMonitor
             gpu?.BusyPercent,
             gpu?.DedicatedBytes,
             gpu is null ? null : ReadDedicatedTotal(),
-            gpu?.SharedBytes);
+            gpu?.SharedBytes,
+            ReadTemperature(_cpuTemperature),
+            ReadTemperature(_gpuTemperature));
+    }
+
+    /// <summary>
+    /// A temperature probe's value in °C, or <see langword="null"/> when it
+    /// failed or reported an impossible value (a sensor that is not there).
+    /// </summary>
+    private static double? ReadTemperature(Func<double?> probe)
+    {
+        try
+        {
+            return probe() is { } celsius && celsius is >= 0 and <= 150 ? Math.Round(celsius, 1) : null;
+        }
+        catch (Exception)
+        {
+            return null; // unknown
+        }
     }
 
     private (long Used, long Total) ReadMemory()
@@ -397,6 +435,11 @@ public sealed class ResourceMonitor
     [ExcludeFromCodeCoverage] // registry I/O
     private static long? WindowsDedicatedGpuMemory()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null; // the registry is Windows-only: no dedicated memory is known elsewhere
+        }
+
         using var adapters = Registry.LocalMachine.OpenSubKey(DisplayAdapterClassKey);
         if (adapters is null)
         {
@@ -482,7 +525,7 @@ public sealed class GpuPerformanceCounters
                 || PdhAddEnglishCounterW(query, DedicatedCounter, IntPtr.Zero, out var dedicated) != ErrorSuccess
                 || PdhAddEnglishCounterW(query, SharedCounter, IntPtr.Zero, out var shared) != ErrorSuccess)
             {
-                PdhCloseQuery(query);
+                _ = PdhCloseQuery(query); // the handle is released whatever the close reports
                 return null;
             }
 

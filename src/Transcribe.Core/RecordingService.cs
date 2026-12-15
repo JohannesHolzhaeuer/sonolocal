@@ -17,6 +17,13 @@ public sealed record LiveOutputUpdate(string RecordingId, LiveOutputKind Kind, s
     /// highlights it). <see langword="null"/> = nothing is highlighted.
     /// </summary>
     public int? FinishedLength { get; init; }
+
+    /// <summary>
+    /// The spelling errors the spelling correction found so far, in the
+    /// order of the transcript (<see cref="TranscriptCorrector.Corrections"/>):
+    /// <see langword="null"/> = the update reports none (every other step).
+    /// </summary>
+    public IReadOnlyList<SpellingCorrection>? Corrections { get; init; }
 }
 
 /// <summary>
@@ -133,8 +140,10 @@ public sealed class RecordingService
     // LogLine) ever invoke this, so the invocation itself cannot miss.
     private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
 
-    private void PublishLiveOutput(string id, LiveOutputKind kind, string text, int? finishedLength = null) =>
-        LiveOutput?.Invoke(new LiveOutputUpdate(id, kind, text) { FinishedLength = finishedLength });
+    private void PublishLiveOutput(
+        string id, LiveOutputKind kind, string text, int? finishedLength = null,
+        IReadOnlyList<SpellingCorrection>? corrections = null) =>
+        LiveOutput?.Invoke(new LiveOutputUpdate(id, kind, text) { FinishedLength = finishedLength, Corrections = corrections });
 
     /// <summary>
     /// The transcript as shown while the spelling correction of <paramref
@@ -145,7 +154,8 @@ public sealed class RecordingService
     private void PublishCorrection(string id, string input, string corrected)
     {
         var (text, finished) = TranscriptCorrector.LivePreview(input, corrected);
-        PublishLiveOutput(id, LiveOutputKind.Transcript, text, finished);
+        var errors = TranscriptCorrector.Corrections(input, corrected, complete: false);
+        PublishLiveOutput(id, LiveOutputKind.Transcript, text, finished, errors);
     }
 
     private void PublishStep(string id, ProcessingStep step) =>
@@ -368,8 +378,8 @@ public sealed class RecordingService
     /// operating system's language).
     /// </summary>
     public async Task<string> SummarizeAsync(
-        string id, ModelInfo model, string? summaryPrompt = null, CancellationToken cancellationToken = default,
-        string? summaryLanguage = null)
+        string id, ModelInfo model, string? summaryPrompt = null, string? summaryLanguage = null,
+        CancellationToken cancellationToken = default)
     {
         var transcript = Recordings.TranscriptPath(RecordingsDir, id);
         if (!File.Exists(transcript))
@@ -593,13 +603,14 @@ public sealed class RecordingService
         // the transcript being corrected is shown from the start; the
         // corrected part grows over it while the model writes
         PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
+        // the uncorrected text the model re-emits: the preview shows the
+        // corrected part of it and the rest of it after that, and the errors
+        // are the words it changed
+        var input = File.ReadAllText(raw);
         try
         {
             var llama = FindLlama(model);
             var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
-            // the uncorrected text the model re-emits: the preview shows the
-            // corrected part of it and the rest of it after that
-            var input = File.ReadAllText(raw);
             await Task.Run(
                 () => TranscriptCorrector.Correct(
                     llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
@@ -624,7 +635,9 @@ public sealed class RecordingService
         Milestone($"{id}: transcript corrected");
         // the whole transcript is corrected now: shown as finished
         var correctedText = File.ReadAllText(transcript);
-        PublishLiveOutput(id, LiveOutputKind.Transcript, correctedText, correctedText.Length);
+        PublishLiveOutput(
+            id, LiveOutputKind.Transcript, correctedText, correctedText.Length,
+            TranscriptCorrector.Corrections(input, correctedText, complete: true));
         return transcript;
     }
 
@@ -1023,7 +1036,7 @@ public sealed class RecordingService
             PublishStep(id, ProcessingStep.Summarize);
             await SummarizeAsync(
                 id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend),
-                item.SummaryPrompt, cancellationToken, item.SummaryLanguage).ConfigureAwait(false);
+                item.SummaryPrompt, item.SummaryLanguage, cancellationToken).ConfigureAwait(false);
             Milestone($"{id}: done");
             done++;
         }

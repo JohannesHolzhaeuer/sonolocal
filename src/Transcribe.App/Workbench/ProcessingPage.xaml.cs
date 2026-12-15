@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -23,6 +24,17 @@ namespace Transcribe.App.Workbench;
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
+
+    // the thermal throttle: above the temperature limit (LimitBox, saved in
+    // transcribe.json) it pauses the tool process of the current step (see
+    // ProcessControl) until the hottest sensor cooled down; it is driven by
+    // the resource samples (RefreshResourcesAsync)
+    private readonly ThermalThrottle _throttle = new();
+    private bool _suppressLimitEvents;
+
+    // the throttle's hooks into the process runner (kept for the comparison on unloading)
+    private readonly Action<Process> _onToolStarted;
+    private readonly Action _onToolExited;
 
     // the machine's usage in the progress card (ResourceBars): read off the
     // UI thread every two seconds while the page is shown; every value's
@@ -59,6 +71,11 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private Dictionary<LiveOutputKind, LiveOutputUpdate> _liveLast = [];
     private Dictionary<ProcessingStep, string> _estimates = [];
 
+    // the run's clock (elapsed time, the estimate of the whole run and of what
+    // is left), created when a run starts (UI thread only)
+    private RunTimer? _runTimer;
+    private readonly DispatcherTimer _clockTimer;
+
     private WorkbenchContext? _context;
     private bool _started;
     private bool _running;
@@ -76,6 +93,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         InitializeComponent();
         _recordings = recordings;
+        _onToolStarted = _throttle.Attach;
+        _onToolExited = _throttle.Detach;
         _cpuBars = new UsageBars(CpuBarsStrip, CpuBars);
         _ramBars = new UsageBars(RamBarsStrip, RamBars);
         _gpuBars = new UsageBars(GpuBarsStrip, GpuBars);
@@ -89,6 +108,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         Unloaded += OnPageUnloaded;
         _resourceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _resourceTimer.Tick += (_, _) => _ = RefreshResourcesAsync();
+        // the clock ticks every second (the usage probes are the expensive part
+        // and keep their two-second rhythm)
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => RefreshClock();
     }
 
     public override string Title => "Processing";
@@ -101,6 +124,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
+        // the saved limit (once): the box applies it to the throttle itself
+        if (!_suppressLimitEvents && double.IsNaN(LimitBox.Value))
+        {
+            _suppressLimitEvents = true;
+            var saved = AppState.Load(context.BaseDir)?.MaxTemperature;
+            LimitBox.Value = saved is { } limit ? limit : double.NaN;
+            _suppressLimitEvents = false;
+        }
+
         if (!_started && context.Items.Count > 0)
         {
             _started = true;
@@ -142,10 +174,61 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         // the usage line follows the processing while the page is shown; the
         // first sample starts the utilization rates (they need two samples)
         _resourceTimer.Start();
+        _clockTimer.Start();
+        // the throttle follows the tool processes while the page is shown
+        ProcessControl.Started = _onToolStarted;
+        ProcessControl.Exited = _onToolExited;
         _ = RefreshResourcesAsync();
+        RefreshClock();
     }
 
-    private void OnPageUnloaded(object sender, RoutedEventArgs e) => _resourceTimer.Stop();
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        _resourceTimer.Stop();
+        _clockTimer.Stop();
+        if (ReferenceEquals(ProcessControl.Started, _onToolStarted))
+        {
+            ProcessControl.Started = null;
+            ProcessControl.Exited = null;
+        }
+    }
+
+    /// <summary>
+    /// Applies the temperature limit the user entered: the throttle compares
+    /// the hottest sensor with it (a paused tool runs again without a
+    /// limit), and it is saved in transcribe.json.
+    /// </summary>
+    private void OnLimitChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        var limit = double.IsNaN(sender.Value) ? (int?)null : (int)sender.Value;
+        _throttle.Limit = limit;
+        if (_suppressLimitEvents || _context is not { } context)
+        {
+            return; // the saved value is only applied, not saved again
+        }
+
+        AppState.SaveMaxTemperature(limit, context.BaseDir);
+    }
+
+    /// <summary>
+    /// Shows the run's clock: the time elapsed since the run started and - as
+    /// long as a step is still estimated - the estimated complete duration of
+    /// the run and the time left. A finished run shows its elapsed time.
+    /// </summary>
+    private void RefreshClock()
+    {
+        if (_runTimer is not { } timer || !timer.IsStarted)
+        {
+            ClockText.Text = "";
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var elapsed = "Elapsed " + RunTimer.Format(timer.ElapsedSeconds(now));
+        ClockText.Text = timer.HasEstimate
+            ? $"{elapsed} — total ≈ {RunTimer.Format(timer.TotalSeconds(now))} — left ≈ {RunTimer.Format(timer.RemainingSeconds(now))}"
+            : elapsed;
+    }
 
     /// <summary>
     /// Refreshes the usage bars (CPU, RAM, GPU, GPU memory): the probes run
@@ -176,6 +259,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             GpuLabel.Text = "GPU " + usage.Gpu();
             VramLabel.Text = usage.Vram();
             ResourceBars.Visibility = Visibility.Visible;
+            // the throttle decides with this sample and reports the temperatures
+            var thermal = _throttle.Tick(usage.Temperatures);
+            ThermalText.Text = thermal.Describe();
+            ThermalRow.Visibility = Visibility.Visible;
         }
         finally
         {
@@ -194,12 +281,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _ramBars.Show([]);
         _gpuBars.Show([]);
         _vramBars.Show([]);
+        ThermalText.Text = "";
         ResourceBars.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Releases the cancellation source owned by this page.</summary>
     public void Dispose()
     {
+        _throttle.Dispose();
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
@@ -223,10 +312,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         OutputText.Text = "";
         FinishedText.Text = "";
         FinishedBox.Visibility = Visibility.Collapsed;
+        ErrorsTitle.Text = "";
+        ErrorsText.Text = "";
+        ErrorsBox.Visibility = Visibility.Collapsed;
         SummaryImage.Source = null;
         SummaryImage.Visibility = Visibility.Collapsed;
         _step = null;
         _stepRecordingId = null;
+        _runTimer = null;
+        ClockText.Text = "";
         _liveLast = [];
         lock (_logLock)
         {
@@ -267,6 +361,17 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
         };
         RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
+
+        // the run's clock: the steps still to do with their estimates (the
+        // audio length comes from the recordings directory, or for a file the
+        // run imports from that file)
+        _runTimer = new RunTimer(ProcessingEstimate.ForRun(
+            context.Items.Select(i => (
+                i.Item.Id, i.Item.SourceFile, i.Item.AudioEnhance,
+                i.Item.AttributeSpeakers ?? context.SpeakerAttribution, i.Item.Spelling is not null)),
+            context.RecordingsDir, whisper, llama, context.WhisperBackend, context.LlamaBackend));
+        _runTimer.Start(DateTimeOffset.UtcNow);
+        RefreshClock();
 
         _retryAvailable = false;
         _running = true;
@@ -358,6 +463,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
         finally
         {
+            _runTimer?.Finish();
+            RefreshClock();
             cts.Dispose();
             if (ReferenceEquals(_cts, cts))
             {
@@ -465,6 +572,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         _step = update.Step;
         _stepRecordingId = update.RecordingId;
+        _runTimer?.StepStarted(update.Step, DateTimeOffset.UtcNow);
+        RefreshClock();
         StepTitle.Text = $"{label} — {update.RecordingId}";
         StepDetail.Text = _estimates.TryGetValue(update.Step, out var estimate) ? estimate : "";
         SummaryImage.Source = null;
@@ -486,6 +595,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// </summary>
     private void ShowOutput(LiveOutputUpdate update)
     {
+        ShowErrors(update);
         var finished = update.FinishedLength is { } length ? Math.Clamp(length, 0, update.Text.Length) : 0;
         if (finished > 0)
         {
@@ -506,6 +616,40 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         FinishedBox.Visibility = Visibility.Collapsed;
         OutputText.Text = update.Text;
         OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+    }
+
+    /// <summary>
+    /// Shows the spelling errors the update reports (the spelling correction
+    /// step) above the transcript - one line per error, the transcript's text
+    /// and its correction - or hides the list when the update reports none.
+    /// The list grows while the correction writes; once the whole transcript
+    /// is corrected the title says so.
+    /// </summary>
+    private void ShowErrors(LiveOutputUpdate update)
+    {
+        if (update.Corrections is not { } errors)
+        {
+            ErrorsBox.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var done = update.FinishedLength >= update.Text.Length;
+        if (errors.Count == 0)
+        {
+            ErrorsTitle.Text = done ? "Spelling errors found: none" : "Spelling errors found so far: none";
+            ErrorsText.Text = "";
+        }
+        else
+        {
+            ErrorsTitle.Text = done
+                ? $"Spelling errors found: {errors.Count}"
+                : $"Spelling errors found so far: {errors.Count}";
+            // an empty side is a word the correction inserted or removed
+            ErrorsText.Text = string.Join(Environment.NewLine, errors.Select(error =>
+                $"{(error.Original is "" ? "(nothing)" : error.Original)} → {(error.Corrected is "" ? "(nothing)" : error.Corrected)}"));
+        }
+
+        ErrorsBox.Visibility = Visibility.Visible;
     }
 
     /// <summary>The newest milestone is the status line; a step without a text output shows it in the pane too.</summary>

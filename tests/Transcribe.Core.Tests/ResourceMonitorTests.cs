@@ -177,6 +177,8 @@ public class ResourceMonitorTests
             SystemTimes = () => throw new InvalidOperationException("no system times"),
             Gpu = () => throw new InvalidOperationException("no counters"),
             DedicatedGpuMemory = () => throw new InvalidOperationException("no registry"),
+            CpuTemperature = () => throw new InvalidOperationException("no sensor"),
+            GpuTemperature = () => null,
         });
 
         var usage = monitor.Read();
@@ -227,6 +229,74 @@ public class ResourceMonitorTests
         Assert.Equal("512 MB", ResourceUsage.Size(512 * Mib));
         Assert.Equal("1.0 GB", ResourceUsage.Size(Gib));
         Assert.Equal("12.5 GB", ResourceUsage.Size(25 * Gib / 2));
+    }
+
+    [Fact]
+    public void Read_ReportsTheTemperaturesThatWereRead()
+    {
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            CpuTemperature = () => 62.46,
+            GpuTemperature = () => 0.0,
+        });
+
+        var usage = monitor.Read();
+
+        Assert.Equal(62.5, usage.CpuTemperature); // one decimal
+        Assert.Equal(0.0, usage.GpuTemperature);
+        Assert.Equal((62.5, 0.0, 62.5, "CPU"), (usage.Temperatures.Cpu, usage.Temperatures.Gpu, usage.Temperatures.Hottest, usage.Temperatures.HottestSensor));
+        Assert.Contains("CPU — (62 °C)", usage.Describe());
+        Assert.Contains("(0 °C)", usage.Describe());
+    }
+
+    [Theory]
+    [InlineData(-0.5)]
+    [InlineData(150.1)]
+    public void Read_IgnoresAnImpossibleTemperature(double celsius)
+    {
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams { CpuTemperature = () => celsius });
+
+        Assert.Null(monitor.Read().CpuTemperature);
+    }
+
+    [Fact]
+    public void Read_LeavesATemperatureUnreadWhenItsProbeFailsOrHasNoValue()
+    {
+        var calls = 0;
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            CpuTemperature = () => ++calls == 1 ? null : throw new InvalidOperationException("no sensor"),
+        });
+
+        var first = monitor.Read();
+        var second = monitor.Read();
+
+        Assert.Null(first.CpuTemperature);
+        Assert.Null(second.CpuTemperature);
+    }
+
+    [Fact]
+    public void Read_UsesTheRealTemperatureProbesByDefault()
+    {
+        // the real probes on this host: a value or null, never an exception
+        var cpu = TemperatureProbe.ReadCpu();
+        var gpu = TemperatureProbe.ReadGpu();
+        Assert.True(cpu is null || cpu is >= 0 and <= 150);
+        Assert.True(gpu is null || gpu is >= 0 and <= 150);
+    }
+
+    [Fact]
+    public void ThermalZones_PickTheHottestZoneOfADevice()
+    {
+        (string, double)[] zones = [("\\_TZ.CPUZ", 61.8), ("\\_TZ.CPUB", 62.4), ("\\_TZ.GFXZ", 45.0), ("\\_TZ.BATZ", 40.0)];
+
+        Assert.Equal(62.4, ThermalZoneCounters.Cpu(zones));
+        Assert.Equal(45.0, ThermalZoneCounters.Gpu(zones));
+        Assert.Null(ThermalZoneCounters.Cpu(null));
+        Assert.Null(ThermalZoneCounters.Gpu(null));
+        Assert.Null(ThermalZoneCounters.Cpu([("\\_TZ.BATZ", 40.0)])); // no CPU zone
+        Assert.Null(ThermalZoneCounters.Gpu([("\\_TZ.BATZ", 40.0)])); // no graphics zone
+        Assert.Equal(41.0, ThermalZoneCounters.Gpu([("\\_TZ.GPU0", 41.0)])); // "GPU" names it too
     }
 
     // -- the usage bars ---------------------------------------------------------------------

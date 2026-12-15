@@ -610,6 +610,19 @@ public class RecordingServiceTests : IDisposable
             ],
             updates.Select(u => (u.Text, u.FinishedLength)));
         Assert.All(updates, u => Assert.Equal(LiveOutputKind.Transcript, u.Kind));
+        // the errors are the words the correction changed: none before the
+        // model writes, none while the changed word is the last one (it may
+        // still be growing), "hallo" once "Welt" follows, and all of them in
+        // the finished transcript
+        Assert.Equal(
+            [
+                null,
+                Array.Empty<SpellingCorrection>(),
+                Array.Empty<SpellingCorrection>(),
+                new[] { new SpellingCorrection("hallo", "Hello") },
+                [new SpellingCorrection("hallo", "CORRECTED"), new SpellingCorrection("welt", "TEXT")],
+            ],
+            updates.Select(u => u.Corrections));
     }
 
     [Fact]
@@ -2830,6 +2843,8 @@ public class RecordingServiceTests : IDisposable
         Assert.False(File.Exists(Diarization.RtFileFor(s.RecordingsDir, "1730000000")));
     }
 
+    private static readonly string[] DiarizationStages = ["segmentation", "embeddings", "clustering", "diarization"];
+
     [Fact]
     public async Task AttributeSpeakersAsync_ReportsTheDiarizationStagesAsProgress()
     {
@@ -2839,7 +2854,7 @@ public class RecordingServiceTests : IDisposable
             progress: progressValues.Add,
             lineStreaming: (cmd, _, _, onStderrLine, _) =>
             {
-                foreach (var stage in new[] { "segmentation", "embeddings", "clustering", "diarization" })
+                foreach (var stage in DiarizationStages)
                 {
                     onStderrLine!($"pyannote stage: {stage}\n");
                 }

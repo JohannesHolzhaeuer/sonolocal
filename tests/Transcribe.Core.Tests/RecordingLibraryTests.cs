@@ -73,6 +73,23 @@ public class RecordingLibraryTests
     }
 
     [Fact]
+    public void List_ThePickedDateNamesAndSortsTheRecording()
+    {
+        using var lib = new Library();
+        lib.RecordingFile("1730000000", "1730000000.wav");
+        lib.RecordingFile("1730000100", "1730000100.wav");
+        // the older recording is dated to today's morning: it comes first and shows that date
+        AppState.SaveFileSettings(
+            "1730000000", new FileSettings(Date: new DateTime(2026, 12, 15, 8, 30, 0)), lib.BaseDir);
+
+        var entries = RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir);
+
+        Assert.Equal(["1730000000", "1730000100"], entries.Select(e => e.Id));
+        Assert.Equal(new DateTime(2026, 12, 15, 8, 30, 0), entries[0].StartedAt);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1730000100).LocalDateTime, entries[1].StartedAt);
+    }
+
+    [Fact]
     public void Entry_AnAudioOnlyRecordingNeedsItsTranscription()
     {
         using var lib = new Library();

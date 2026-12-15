@@ -56,6 +56,13 @@ public static class FileList
         AppState.SaveFileSettings(id, settings with { Profile = profile }, context.BaseDir);
     }
 
+    /// <summary>Persists the date the user picked for a recording (keeping its other saved settings).</summary>
+    public static void SaveDate(WorkbenchContext context, string id, DateTime date)
+    {
+        var settings = AppState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+        AppState.SaveFileSettings(id, settings with { Date = date }, context.BaseDir);
+    }
+
     /// <summary>
     /// The choice object for a profile name (the "No profile" choice for
     /// <see langword="null"/>; a deleted profile falls back to it).

@@ -408,6 +408,123 @@ public class TranscriptCorrectorTests
     }
 
     [Fact]
+    public void Corrections_FindsTheChangedWordsInOrder()
+    {
+        // the model re-emits the input's words: where they stop matching,
+        // the changed words are the errors found
+        Assert.Equal(
+            [new SpellingCorrection("Tset", "Test")],
+            TranscriptCorrector.Corrections("das ist ein Tset", "das ist ein Test", complete: true));
+        Assert.Equal(
+            [new SpellingCorrection("Tset", "Test"), new SpellingCorrection("Tset", "Text")],
+            TranscriptCorrector.Corrections("Tset eins und Tset zwei", "Test eins und Text zwei", complete: true));
+        Assert.Equal(
+            [new SpellingCorrection("helo", "hello"), new SpellingCorrection("wrld", "world")],
+            TranscriptCorrector.Corrections("helo wrld", "hello world", complete: true));
+        // an error's sides: the transcript's text and its correction
+        var error = TranscriptCorrector.Corrections("helo wrld", "hello world", complete: true)[0];
+        Assert.Equal(("helo", "hello"), (error.Original, error.Corrected));
+    }
+
+    [Fact]
+    public void Corrections_IgnoresWhitespaceAndMatchingText()
+    {
+        // whitespace is not part of the words: re-wrapped text is no error
+        Assert.Empty(TranscriptCorrector.Corrections("a  b\n\nc", "a b c", complete: true));
+        Assert.Empty(TranscriptCorrector.Corrections("same text", "same text", complete: false));
+        Assert.Empty(TranscriptCorrector.Corrections("", "", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_ReportsAnInsertedAndARemovedWord()
+    {
+        // an inserted word: nothing in the input stands against it
+        Assert.Equal(
+            [new SpellingCorrection("", "big")],
+            TranscriptCorrector.Corrections("the cat sat", "the big cat sat", complete: true));
+        // a removed word: nothing corrected stands against it
+        Assert.Equal(
+            [new SpellingCorrection("big", "")],
+            TranscriptCorrector.Corrections("the big cat sat", "the cat sat", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_JoinsSplitAndMergedWordsIntoOneError()
+    {
+        // split: two words of the input against one corrected word
+        Assert.Equal(
+            [new SpellingCorrection("zu rück", "zurück")],
+            TranscriptCorrector.Corrections("komme zu rück morgen", "komme zurück morgen", complete: true));
+        // merged: one word of the input against two corrected words
+        Assert.Equal(
+            [new SpellingCorrection("zurück", "zu rück")],
+            TranscriptCorrector.Corrections("komme zurück morgen", "komme zu rück morgen", complete: true));
+        // replaced: two against one
+        Assert.Equal(
+            [new SpellingCorrection("b c", "x")],
+            TranscriptCorrector.Corrections("a b c d", "a x d", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_WaitsForTheWordAfterAnErrorWhileTheCorrectionWrites()
+    {
+        // the changed word is the last one generated: it may still be
+        // growing ("definite" of "definitely"), so it is no error yet
+        Assert.Empty(TranscriptCorrector.Corrections("I definately agree", "I definite", complete: false));
+        Assert.Empty(TranscriptCorrector.Corrections("I definately agree", "I definitely", complete: false));
+        // the next word resyncs the texts: the error is found
+        Assert.Equal(
+            [new SpellingCorrection("definately", "definitely")],
+            TranscriptCorrector.Corrections("I definately agree", "I definitely agree", complete: false));
+        // the completed correction reports the error at its end
+        Assert.Equal(
+            [new SpellingCorrection("definately", "definitely")],
+            TranscriptCorrector.Corrections("I definately", "I definitely", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_KeepsAnErrorBeforeAMatchingEnd()
+    {
+        // the texts end after a match that follows the error: the error is
+        // not the last word, it counts while the correction writes too
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c", "a x c", complete: false));
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c", "a x c", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_StopsWithTheShorterText()
+    {
+        // more corrected words than the input has: the rest is not compared
+        Assert.Empty(TranscriptCorrector.Corrections("a b", "a b c d", complete: true));
+        // an error at the input's last word against several corrected words
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b", "a x y z", complete: true));
+        // a longer input than corrected text: the uncorrected rest is no error
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c d e", "a x", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_WithoutAMatchAgainWithinTheLookaheadPairsTheWords()
+    {
+        // thirty words on either side share nothing: the lookahead finds no
+        // pair to resync on, so the words are paired one by one
+        var input = "start " + string.Join(' ', Enumerable.Range(1, 30).Select(n => $"in{n}"));
+        var corrected = "start " + string.Join(' ', Enumerable.Range(1, 30).Select(n => $"out{n}"));
+        var expected = Enumerable.Range(1, 30).Select(n => new SpellingCorrection($"in{n}", $"out{n}")).ToList();
+        Assert.Equal(expected, TranscriptCorrector.Corrections(input, corrected, complete: true));
+        // while writing, the last pair is the last generated word: it waits
+        expected.RemoveAt(expected.Count - 1);
+        Assert.Equal(expected, TranscriptCorrector.Corrections(input, corrected, complete: false));
+    }
+
+    [Fact]
     public void Correct_WithOutputStreamsTheCorrectedTextSoFar()
     {
         using var dir = new TempDir();

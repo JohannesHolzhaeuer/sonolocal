@@ -285,25 +285,36 @@ public static class Models
     }
 
     /// <summary>
-    /// Rough total estimate for one model on the selected content: whisper
-    /// scales with the audio length (the factor is minutes per 10 audio
-    /// minutes), llama assumes ~160 transcript tokens per audio minute plus a
-    /// fixed summary. <see langword="null"/> when the length is unknown (the
-    /// caller shows the per-10-minute / tok/s figure instead).
+    /// Rough total estimate for one model on the selected content (see
+    /// <see cref="EstimateMinutes"/>), formatted ("<c>≈ 8 min</c>"), or <see
+    /// langword="null"/> when the length is unknown (the caller shows the
+    /// per-10-minute / tok/s figure instead).
     /// </summary>
-    public static string? EstimateRun(ModelInfo model, double? audioMinutes, string backend)
-    {
-        if (audioMinutes is null or <= 0)
-        {
-            return null;
-        }
+    public static string? EstimateRun(ModelInfo model, double? audioMinutes, string backend) =>
+        EstimateMinutes(model, audioMinutes, backend) is { } minutes ? "≈ " + FormatMinutes(minutes) : null;
 
-        var speed = backend is "cuda" or "vulkan" or "sycl" ? model.GpuFactor : model.CpuFactor;
-        var minutes = model.Family == "whisper"
-            ? audioMinutes.Value / 10.0 * speed
-            : (audioMinutes.Value * 160.0 + 500.0) / Math.Max(speed, 0.1) / 60.0;
-        return "≈ " + FormatMinutes(minutes);
-    }
+    /// <summary>
+    /// Rough total estimate in minutes for one model on the selected content:
+    /// whisper scales with the audio length (the factor is minutes per 10
+    /// audio minutes), llama assumes ~160 transcript tokens per audio
+    /// minute plus a fixed summary of 500 tokens at the model's speed (see
+    /// <see cref="Speed"/>). <see langword="null"/> when the length is unknown.
+    /// </summary>
+    public static double? EstimateMinutes(ModelInfo model, double? audioMinutes, string backend) =>
+        audioMinutes is null or <= 0
+            ? null
+            : model.Family == "whisper"
+                ? audioMinutes.Value / 10.0 * Speed(model, backend)
+                : (audioMinutes.Value * 160.0 + 500.0) / Math.Max(Speed(model, backend), 0.1) / 60.0;
+
+    /// <summary>
+    /// How fast a model runs on a backend: whisper's factor is minutes of
+    /// processing per 10 minutes of audio, llama's is tokens per second; a
+    /// GPU backend (CUDA, Vulkan, SYCL) uses the GPU factor, anything else the
+    /// CPU factor.
+    /// </summary>
+    public static double Speed(ModelInfo model, string backend) =>
+        backend is "cuda" or "vulkan" or "sycl" ? model.GpuFactor : model.CpuFactor;
 
     /// <summary>Human-friendly length: "90 s", "8 min", "1 h 2 min".</summary>
     public static string FormatMinutes(double minutes)

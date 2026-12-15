@@ -57,7 +57,8 @@ public sealed record AppSettings(
     string? Source = null,
     string? InputDir = null,
     string? ModelsDir = null,
-    string? SummaryLanguage = null)
+    string? SummaryLanguage = null,
+    int? MaxTemperature = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -70,9 +71,11 @@ public sealed record AppSettings(
 /// <summary>
 /// The per-recording settings (saved in <c>transcribe.json</c> under <c>files</c>,
 /// keyed by the recording id): the applied profile (by name, <see
-/// langword="null"/> = none, the run-wide defaults apply) and the
+/// langword="null"/> = none, the run-wide defaults apply), the
 /// user-chosen speaker names (keyed by the raw diarization id, <see
-/// langword="null"/> = none named). The recording's language and VAD come
+/// langword="null"/> = none named) and the recording date the user picked
+/// (<see langword="null"/> = the date of the audio file, or of the recording
+/// id). The recording's language and VAD come
 /// from the profile (or the run-wide defaults without one), not from here.
 /// </summary>
 public sealed record FileSettings
@@ -81,10 +84,12 @@ public sealed record FileSettings
     // them too), so the named-argument call sites keep working.
     public FileSettings(
         IReadOnlyDictionary<string, string>? Speakers = null,
-        string? Profile = null)
+        string? Profile = null,
+        DateTime? Date = null)
     {
         this.Speakers = Speakers;
         this.Profile = Profile;
+        this.Date = Date;
     }
 
     /// <summary>The speaker names (keyed by the raw diarization id); <see langword="null"/> = none named.</summary>
@@ -92,6 +97,9 @@ public sealed record FileSettings
 
     /// <summary>The profile applied to this recording (by name); <see langword="null"/> = none.</summary>
     public string? Profile { get; set; }
+
+    /// <summary>The date the user picked for the recording (<see langword="null"/> = none picked: the audio file's date applies).</summary>
+    public DateTime? Date { get; set; }
 }
 
 /// <summary>
@@ -404,7 +412,8 @@ public static class AppState
                 source,
                 GetString(root, "input_dir"),
                 GetString(root, "models_dir"),
-                summaryLanguage)
+                summaryLanguage,
+                GetIntOrNull(root, "max_temperature") is { } max && max is > 0 and <= 150 ? max : null)
             {
                 Files = files,
                 Profiles = profiles,
@@ -503,7 +512,12 @@ public static class AppState
 
         return new FileSettings(
             speakers.Count > 0 ? speakers : null,
-            GetString(element, "profile"));
+            GetString(element, "profile"),
+            // the picked date: the local date and time of day, "2026-12-15T10:32:00"
+            element.TryGetProperty("date", out var date) && date.ValueKind == JsonValueKind.String
+            && DateTime.TryParseExact(date.GetString(), "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var picked)
+                ? picked
+                : null);
     }
 
     /// <summary>
@@ -672,6 +686,13 @@ public static class AppState
             ? value.GetDouble()
             : fallback;
 
+    /// <summary>An integer property, or <see langword="null"/> when it is missing or not a whole number.</summary>
+    private static int? GetIntOrNull(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var i)
+            ? i
+            : null;
+
     private static int GetInt(JsonElement root, string name, int fallback) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
             && value.TryGetInt32(out var i)
@@ -702,6 +723,7 @@ public static class AppState
             ["input_dir"] = settings.InputDir,
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["summary_language"] = settings.SummaryLanguage,
+            ["max_temperature"] = settings.MaxTemperature,
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
@@ -719,6 +741,11 @@ public static class AppState
                     if (f.Value.Profile is not null)
                     {
                         file["profile"] = f.Value.Profile;
+                    }
+
+                    if (f.Value.Date is { } date)
+                    {
+                        file["date"] = date.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
                     }
 
                     return file;
@@ -762,5 +789,13 @@ public static class AppState
         var current = Load(baseDir) ?? new AppSettings(
             AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         Save(current with { InputDir = inputDir }, baseDir);
+    }
+
+    /// <summary>Convenience: remembers the temperature limit (<see langword="null"/> = none), keeping the other settings.</summary>
+    public static void SaveMaxTemperature(int? maxTemperature, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
+        Save(current with { MaxTemperature = maxTemperature }, baseDir);
     }
 }

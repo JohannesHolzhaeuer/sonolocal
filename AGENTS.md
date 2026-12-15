@@ -51,8 +51,11 @@ speaker attribution/naming, spelling correction and all outputs next to the
 audio. The card is copied to OneNote as a picture and rendered to
 `summary.png`/`summary.pdf` offline with WebView2; recordings can be reset
 (from a chosen step) or deleted to the
-Recycle Bin from the library. Qwen4 split downloads and quant selection,
-cancellation/idempotence and MSI-only release
+Recycle Bin from the library. The processing page shows the machine's usage
+(CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
+clock with the estimated time left and the spelling errors found so far; an
+optional temperature limit pauses the tool above it. Qwen4 split downloads
+and quant selection, cancellation/idempotence and MSI-only release
 packaging are part of this tree.
 
 ## Repository layout
@@ -76,7 +79,12 @@ packaging are part of this tree.
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
 │   ├── Recordings.cs                # local audio input, per-recording layout and library listing
 │   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths)
-│   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU counters) + ResourceHistory for the usage bars
+│   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
+│   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
+│   ├── Nvml.cs / Adl.cs            # GPU temperatures through the NVIDIA (NVML) and AMD (ADL) driver libraries
+│   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis)
+│   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
+│   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
 │   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
@@ -115,7 +123,7 @@ packaging are part of this tree.
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1210 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1290 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

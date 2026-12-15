@@ -123,6 +123,9 @@ public static class ProcessRunner
             }
 
             process.Start();
+            ProcessControl.Started?.Invoke(process);
+            try
+            {
             // a cancellation kills the process tree; the wait below then
             // returns and ThrowIfCancellationRequested surfaces the cancellation
             using var registration = cancellationToken.Register(() =>
@@ -255,6 +258,11 @@ public static class ProcessRunner
                 process.ExitCode,
                 onStdoutLine is null ? stdoutWhole.ToString() : stdoutLined.ToString(),
                 onStderrLine is null ? stderrWhole.ToString() : stderrLined.ToString());
+            }
+            finally
+            {
+                ProcessControl.Exited?.Invoke();
+            }
         }
         catch (Exception exc) when (exc is not OperationCanceledException)
         {

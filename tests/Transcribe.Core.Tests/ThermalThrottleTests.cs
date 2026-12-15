@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class ThermalThrottleTests
+{
+    private sealed class PauseSeam
+    {
+        public List<(Process Process, bool Paused)> Calls { get; } = [];
+
+        public void SetPaused(Process process, bool paused) => Calls.Add((process, paused));
+    }
+
+    [Fact]
+    public void Hottest_IsTheHigherOfTheReadTemperatures()
+    {
+        Assert.Equal(80, new Temperatures(80, 70).Hottest);
+        Assert.Equal(75, new Temperatures(60, 75).Hottest);
+        Assert.Equal(60, new Temperatures(60, null).Hottest);
+        Assert.Equal(55, new Temperatures(null, 55).Hottest);
+        Assert.Null(new Temperatures(null, null).Hottest);
+    }
+
+    [Fact]
+    public void HottestSensor_NamesTheSensorOfTheHottestValue()
+    {
+        Assert.Equal("CPU", new Temperatures(80, 70).HottestSensor);
+        Assert.Equal("GPU", new Temperatures(60, 75).HottestSensor);
+        Assert.Equal("CPU", new Temperatures(75, 75).HottestSensor); // a tie: the CPU's
+        Assert.Equal("CPU", new Temperatures(60, null).HottestSensor);
+        Assert.Equal("GPU", new Temperatures(null, 55).HottestSensor);
+        Assert.Null(new Temperatures(null, null).HottestSensor);
+    }
+
+    [Fact]
+    public void Describe_NamesTheTemperaturesAndTheLimit()
+    {
+        Assert.Equal("no temperature sensor available", new ThrottleStatus(new(null, null), 75, ThrottleState.Off).Describe());
+        Assert.Equal("CPU 62 °C · GPU 48 °C · no limit",
+            new ThrottleStatus(new(62.4, 48.2), null, ThrottleState.Off).Describe());
+        Assert.Equal("GPU 48 °C · limit 75 °C", new ThrottleStatus(new(null, 48), 75, ThrottleState.Running).Describe());
+        Assert.Equal("CPU 62 °C · GPU 48 °C · limit 75 °C",
+            new ThrottleStatus(new(62, 48), 75, ThrottleState.Running).Describe());
+        Assert.Equal("cooling down: 78 °C (CPU) above the limit of 75 °C - resumes below 72 °C",
+            new ThrottleStatus(new(78.2, 70), 75, ThrottleState.Cooling).Describe());
+    }
+
+    [Fact]
+    public void Tick_WithoutALimitLeavesTheToolRunning()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused);
+        throttle.Attach(tool);
+
+        var status = throttle.Tick(new(95, 90));
+
+        Assert.Equal(ThrottleState.Off, status.State);
+        Assert.Null(status.Limit);
+        Assert.False(throttle.IsPaused);
+        Assert.Empty(seam.Calls);
+    }
+
+    [Fact]
+    public void Tick_WithoutASensorLeavesTheToolRunningAndResumesAPausedOne()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(tool);
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(80, null)).State);
+
+        // the sensor went away: nothing is known, so the tool runs again
+        var status = throttle.Tick(new(null, null));
+
+        Assert.Equal(ThrottleState.Off, status.State);
+        Assert.False(throttle.IsPaused);
+        Assert.Equal([(tool, true), (tool, false)], seam.Calls);
+    }
+
+    [Fact]
+    public void Tick_PausesTheToolAtTheLimitAndResumesItBelowTheResumePoint()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(tool);
+
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(74.9, 60)).State);
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(60, 70)).State);
+
+        // the limit is reached (the hotter sensor counts): the tool pauses
+        var cooling = throttle.Tick(new(60, 75));
+        Assert.Equal(ThrottleState.Cooling, cooling.State);
+        Assert.True(throttle.IsPaused);
+        Assert.Equal((tool, true), Assert.Single(seam.Calls));
+
+        // above the resume point the tool stays paused (no further call)
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(74, 60)).State);
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(72.1, 60)).State);
+        Assert.Single(seam.Calls);
+
+        // cooled down to the resume point: the tool runs again
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(72, 60)).State);
+        Assert.False(throttle.IsPaused);
+        Assert.Equal([(tool, true), (tool, false)], seam.Calls);
+
+        // below the limit a running tool is left alone
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(60, 61)).State);
+        Assert.Equal(2, seam.Calls.Count);
+    }
+
+    [Fact]
+    public void Tick_WithoutAToolProcessHasNothingToPause()
+    {
+        var seam = new PauseSeam();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+
+        var status = throttle.Tick(new(90, 80));
+
+        Assert.Equal(ThrottleState.Running, status.State);
+        Assert.False(throttle.IsPaused);
+        Assert.Empty(seam.Calls);
+    }
+
+    [Fact]
+    public void Tick_WithTheDefaultPauseSeamAndNoToolRunsNothing()
+    {
+        // the real pause seam suspends a process: nothing to do without one
+        var throttle = new ThermalThrottle { Limit = 75 };
+
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(90, 80)).State);
+        Assert.Equal(ThrottleState.Off, throttle.Tick(new(null, null)).State);
+    }
+
+    [Fact]
+    public void Tick_ARemovedLimitResumesThePausedTool()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(tool);
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(80, 70)).State);
+
+        throttle.Limit = null;
+        var status = throttle.Tick(new(95, 90));
+
+        Assert.Equal(ThrottleState.Off, status.State);
+        Assert.False(throttle.IsPaused);
+        Assert.Equal([(tool, true), (tool, false)], seam.Calls);
+    }
+
+    [Fact]
+    public void AttachAndDetach_ResumeAPausedTool()
+    {
+        var seam = new PauseSeam();
+        using var first = new Process();
+        using var second = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(first);
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(80, 70)).State);
+        Assert.Same(first, throttle.Process);
+
+        // the next tool process replaces the paused one (which runs again)
+        throttle.Attach(second);
+        Assert.Same(second, throttle.Process);
+        Assert.False(throttle.IsPaused);
+        Assert.Equal([(first, true), (first, false)], seam.Calls);
+
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(80, 70)).State);
+
+        throttle.Detach();
+        Assert.Null(throttle.Process);
+        Assert.Equal([(first, true), (first, false), (second, true), (second, false)], seam.Calls);
+    }
+
+    [Fact]
+    public void Dispose_ResumesAPausedToolOnce()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(tool);
+        Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(80, 70)).State);
+
+        throttle.Dispose();
+        throttle.Dispose();
+
+        Assert.Null(throttle.Process);
+        Assert.False(throttle.IsPaused);
+        Assert.Equal([(tool, true), (tool, false)], seam.Calls);
+    }
+}
