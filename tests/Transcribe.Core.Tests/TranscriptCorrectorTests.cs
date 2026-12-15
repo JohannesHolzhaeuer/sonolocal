@@ -156,6 +156,46 @@ public class TranscriptCorrectorTests
         Assert.Contains("exactly this spelling: Osteochondrom", seenPrompt);
     }
 
+    [Theory]
+    [InlineData("hello world", "hello world")] // no echo
+    [InlineData("  \n<<TRANSCRIPT\nhello world", "hello world")] // the echoed line, Windows or Unix line breaks
+    [InlineData("<<TRANSCRIPT\r\nhello world", "hello world")]
+    [InlineData("<<TRANSCRIPT hello world", "hello world")] // no line break after the echo
+    [InlineData("<<TRANSCRIPT", "")] // the echo alone is nothing generated yet
+    [InlineData("<<TRAN", "")] // the echo is still being written
+    [InlineData("<", "")]
+    [InlineData("", "")]
+    public void StripEcho_DropsAnEchoedTranscriptLine(string generated, string expected)
+    {
+        Assert.Equal(expected, TranscriptCorrector.StripEcho(generated));
+    }
+
+    [Fact]
+    public void Correct_DropsTheTranscriptLineTheModelEchoes()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var previews = new List<string>();
+        var echoed = RealisticStdout.Replace("hello world", "<<TRANSCRIPT\nhello world", StringComparison.Ordinal);
+
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"), _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (_, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("<<TR");
+                onStdoutChunk!("ANSCRIPT\nhello");
+                onStdoutChunk!(" world");
+                return (0, echoed, "");
+            },
+            onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+        // the echo is being written: nothing generated yet; then the corrected text
+        Assert.Equal(["", "", "hello", "hello world"], previews);
+    }
+
     [Fact]
     public void Correct_WithLogLineStreamsBothStreams()
     {
@@ -350,6 +390,80 @@ public class TranscriptCorrectorTests
 
         // the repeated 0 % is suppressed; the successful run reports 100
         Assert.Equal([0, 100], percents);
+    }
+
+    [Fact]
+    public void LivePreview_ShowsTheCorrectedPartAndTheRestOfTheInput()
+    {
+        // the generated text replaces the input from the start; what it has
+        // not reached yet follows unchanged
+        Assert.Equal(("hell wrld", 4), TranscriptCorrector.LivePreview("helo wrld", "hell"));
+        Assert.Equal(("hello wld", 7), TranscriptCorrector.LivePreview("helo wrld", "hello w"));
+        // the finished part reaches the end: nothing of the input is left
+        Assert.Equal(("hello world", 9), TranscriptCorrector.LivePreview("helo wrld", "hello world"));
+        // a generation past the input's length (the model rambles) is shown as is
+        Assert.Equal(("hello world and more", 9), TranscriptCorrector.LivePreview("helo wrld", "hello world and more"));
+        // nothing generated yet: the input, nothing finished
+        Assert.Equal(("helo wrld", 0), TranscriptCorrector.LivePreview("helo wrld", ""));
+    }
+
+    [Fact]
+    public void Correct_WithOutputStreamsTheCorrectedTextSoFar()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var previews = new List<string>();
+        var percents = new List<int>();
+        var chunks = 0;
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => (0, ""), _ => { }, 4, promptDir: dir.Path,
+            // only an output listener: the generation still streams as chunks
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                Assert.Equal("llama", cmd[0]);
+                void Chunk(string text)
+                {
+                    chunks++;
+                    onStdoutChunk!(text);
+                }
+
+                Chunk("banner\n> prompt with CORRECTION>>>");
+                Chunk("\nhello");
+                Chunk(" wo");
+                return (0, RealisticStdout, "");
+            },
+            onProgress: percents.Add, onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(3, chunks);
+        // the marker alone is an empty preview (nothing finished yet), then
+        // the generated text grows with every chunk
+        Assert.Equal(["", "hello", "hello wo"], previews);
+        // 0, 5 and 8 of 9 characters generated, then the completed run
+        Assert.Equal([0, 55, 88, 100], percents);
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+    }
+
+    [Fact]
+    public void Correct_WithOutputOnlyStreamsTheCorrectedTextWithoutProgress()
+    {
+        using var dir = new TempDir();
+        var previews = new List<string>();
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null,
+            Path.Combine(dir.Path, "o.txt"),
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"), _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("\nhello");
+                onStdoutChunk!(" world");
+                return (0, RealisticStdout, "");
+            },
+            onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(["", "hello", "hello world"], previews);
+        Assert.Equal("hello world\n", File.ReadAllText(path));
     }
 
     [Fact]

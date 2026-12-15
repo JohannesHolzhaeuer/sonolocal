@@ -45,6 +45,29 @@ public static class TranscriptCorrector
     /// <summary>End-of-transcript marker; the model output is extracted after the last occurrence.</summary>
     public const string Marker = "CORRECTION>>>";
 
+    /// <summary>The opening line of the prompt's transcript block.</summary>
+    public const string TranscriptOpen = "<<TRANSCRIPT";
+
+    /// <summary>
+    /// The model's generation without an echoed opening line of the prompt's
+    /// transcript block (<see cref="TranscriptOpen"/>): a model may answer
+    /// with that line before the corrected transcript. While the generation
+    /// is still writing it (its text so far is the start of the line),
+    /// nothing is generated yet.
+    /// </summary>
+    public static string StripEcho(string generated)
+    {
+        var text = generated.TrimStart();
+        if (TranscriptOpen.StartsWith(text, StringComparison.Ordinal))
+        {
+            return "";
+        }
+
+        return text.StartsWith(TranscriptOpen, StringComparison.Ordinal)
+            ? text[TranscriptOpen.Length..].TrimStart()
+            : text;
+    }
+
     /// <summary>
     /// Builds the correction prompt around the transcript. The leading
     /// <c>/no_think</c> line switches the Qwen3 models off their
@@ -81,7 +104,7 @@ public static class TranscriptCorrector
                 $"- These terms must appear with exactly this spelling: {dictionary.Trim()}.\n") +
             "- Output the corrected transcript only, without a preamble or a heading.\n\n" +
             "Transcript:\n" +
-            "<<TRANSCRIPT\n" +
+            TranscriptOpen + "\n" +
             text + "\n" +
             Marker + "\n";
     }
@@ -138,6 +161,20 @@ public static class TranscriptCorrector
     }
 
     /// <summary>
+    /// The transcript shown while a correction runs: the text generated so
+    /// far (<paramref name="corrected"/>, the finished part) followed by the
+    /// rest of the <paramref name="input"/> the generation has not reached
+    /// yet, plus the length of the finished part. The model re-emits the
+    /// input's text, so the generated length marks the position it has
+    /// reached (clamped to the input's length).
+    /// </summary>
+    public static (string Text, int FinishedLength) LivePreview(string input, string corrected)
+    {
+        var finished = Math.Min(corrected.Length, input.Length);
+        return (corrected + input[finished..], finished);
+    }
+
+    /// <summary>
     /// Corrects the spelling of the transcript at <paramref name="transcriptPath"/>
     /// and writes the result to <paramref name="outPath"/>; returns the output
     /// path. The prompt is written to a scratch file for the duration of the run.
@@ -153,6 +190,10 @@ public static class TranscriptCorrector
     /// estimate. It stays below 100 while generating and reports 100 only after
     /// a successful run; the model load and the prompt processing stay without
     /// a percentage (the caller shows an indeterminate bar until then).
+    /// </param>
+    /// <param name="onOutput">
+    /// Receives the corrected text generated so far (the finished part of the
+    /// transcript; see <see cref="LivePreview"/>) while the model writes it.
     /// </param>
     public static string Correct(
         string llama,
@@ -170,7 +211,8 @@ public static class TranscriptCorrector
         ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
         Action<int>? onProgress = null,
         ModelInfo? modelInfo = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? onOutput = null)
     {
         var transcript = File.ReadAllText(transcriptPath);
         if (string.IsNullOrWhiteSpace(transcript))
@@ -190,7 +232,7 @@ public static class TranscriptCorrector
             (int Rc, string Output) Run(bool cpuOnly)
             {
                 var command = BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo, cpuOnly);
-                if (onProgress is not null)
+                if (onProgress is not null || onOutput is not null)
                 {
                     // The corrected text mirrors the input's length, so the
                     // generated character count over the (clipped) input
@@ -207,6 +249,13 @@ public static class TranscriptCorrector
                             stdoutSoFar.Append(chunk);
                             var preview = Summarizer.ExtractLiveAfterMarker(stdoutSoFar.ToString(), Marker);
                             if (preview is null)
+                            {
+                                return;
+                            }
+
+                            preview = StripEcho(preview);
+                            onOutput?.Invoke(preview);
+                            if (onProgress is null)
                             {
                                 return;
                             }
@@ -242,7 +291,7 @@ public static class TranscriptCorrector
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");
             }
 
-            var corrected = Summarizer.ExtractAfterMarker(output, Marker);
+            var corrected = StripEcho(Summarizer.ExtractAfterMarker(output, Marker));
             if (string.IsNullOrWhiteSpace(corrected))
             {
                 throw new ProcessingException("llama finished, but produced no corrected transcript");

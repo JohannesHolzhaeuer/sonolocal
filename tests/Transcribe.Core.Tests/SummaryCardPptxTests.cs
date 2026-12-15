@@ -74,6 +74,24 @@ public class SummaryCardPptxTests
     }
 
     [Fact]
+    public void Render_NamesThePersonResponsibleForANextStep()
+    {
+        var slide = LoadSlide(new SummaryCard(
+            "Arztgespräch", null, "", [],
+            [], [],
+            "Nächste Schritte",
+            [new CardStep("Blutabnahme im Labor", "diese Woche", "Labor"), new CardStep("Kontrolle der Werte", null)],
+            null, []));
+
+        // the person in charge comes before the step (bold), the step alone when nobody is named
+        var runs = slide.Descendants().Where(e => e.Name.LocalName == "t").Select(e => e.Value).ToList();
+        Assert.Contains("1. ", runs);
+        Assert.Contains("Labor: ", runs);
+        Assert.Contains("Blutabnahme im Labor", runs);
+        Assert.Contains("2. Kontrolle der Werte", runs);
+    }
+
+    [Fact]
     public void Render_ShapesThePanelsAfterTheCardTones()
     {
         var slide = LoadSlide(FullCard);

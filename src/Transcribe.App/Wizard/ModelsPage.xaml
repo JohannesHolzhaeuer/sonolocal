@@ -8,7 +8,10 @@
             <SymbolIcon Symbol="List" VerticalAlignment="Center" />
             <TextBlock Text="Models &amp; inference" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
-        <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+        <Border Padding="16" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
             <StackPanel Spacing="12">
                 <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                            Text="The RAM-based local recommendation is preselected. Qwen4 quantizations include room for context; their large n-gram table stays on SSD. Alternatively, choose an OpenAI-compatible API separately for whisper and the LLM (base URL normally ends in /v1)." />

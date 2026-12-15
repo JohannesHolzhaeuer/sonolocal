@@ -33,8 +33,8 @@ public sealed record CardStat(string Value, string Label, string? Note);
 /// <summary>An open task and who does it.</summary>
 public sealed record CardTask(string Assignee, string Text);
 
-/// <summary>A next step in the order things happen, with an optional time.</summary>
-public sealed record CardStep(string Text, string? When);
+/// <summary>A next step in the order things happen, with an optional time and the person responsible for it ("" when the transcript names none).</summary>
+public sealed record CardStep(string Text, string? When, string Assignee = "");
 
 /// <summary>
 /// The structured summary card the LLM produces for a summary: a title, an
@@ -88,40 +88,34 @@ public static class SummaryCardParser
     /// <summary>Longest string kept from the model output (defends against runaway generations).</summary>
     public const int MaxTextLength = 2000;
 
-    public static SummaryCard? Parse(string raw)
+    public static SummaryCard? Parse(string raw) => Parse(raw, out _);
+
+    /// <summary>
+    /// Parses the LLM's card JSON (see <see cref="Parse(string)"/>);
+    /// <paramref name="truncated"/> tells whether the generation was cut off
+    /// (it ran out of tokens): a JSON that does not parse as it is is
+    /// completed from its longest start that is complete (see <see
+    /// cref="Complete"/>), so the card the model produced up to then is
+    /// kept instead of nothing.
+    /// </summary>
+    public static SummaryCard? Parse(string raw, out bool truncated)
     {
-        var text = raw.Trim();
-
-        // the model may wrap the JSON in a markdown fence despite the instruction
-        if (text.StartsWith("```", StringComparison.Ordinal))
+        truncated = false;
+        var text = Unfenced(raw);
+        var parsed = ParseJson(text);
+        if (parsed is null)
         {
-            var open = text.IndexOf('\n');
-            var close = text.LastIndexOf("```", StringComparison.Ordinal);
-            if (open >= 0 && close > open)
+            // the generation was cut off: the complete part of it
+            parsed = Complete(text);
+            if (parsed is null)
             {
-                text = text[(open + 1)..close].Trim();
+                return null;
             }
+
+            truncated = true;
         }
 
-        var first = text.IndexOf('{');
-        var last = text.LastIndexOf('}');
-        if (first < 0 || last <= first)
-        {
-            return null;
-        }
-
-        JsonElement root;
-        try
-        {
-            root = JsonElement.Parse(text[first..(last + 1)]);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-
-        // A slice from the first `{` to the last `}` that parses is always an
-        // object, so no root kind check is needed.
+        var root = parsed.Value;
         var title = GetString(root, "title");
         var subtitle = GetString(root, "subtitle");
         var overview = GetString(root, "overview");
@@ -149,6 +143,219 @@ public static class SummaryCardParser
             nextSteps,
             GetString(root, "open_points_heading"),
             openPoints);
+    }
+
+    /// <summary>
+    /// Whether the text looks like a card's JSON (it starts with a JSON
+    /// object, with or without a markdown fence around it): the model answered
+    /// in the requested format, so a text that looks like a card but does not
+    /// parse even leniently was cut off before anything usable — the caller
+    /// summarizes again instead of keeping it.
+    /// </summary>
+    public static bool IsJson(string raw) => Unfenced(raw).StartsWith('{');
+
+    /// <summary>
+    /// The model output without a markdown fence around the JSON. The opening
+    /// fence (with an optional language tag) is dropped when a line break or
+    /// the JSON's brace follows it, and so is the closing fence; a fence the
+    /// model did not close ends with the text. A text that does not start
+    /// with a fence is kept as it is.
+    /// </summary>
+    private static string Unfenced(string raw)
+    {
+        var text = raw.Trim();
+        if (!text.StartsWith("```", StringComparison.Ordinal))
+        {
+            return text;
+        }
+
+        var start = 3;
+        while (start < text.Length && char.IsLetterOrDigit(text[start]))
+        {
+            start++; // the language tag (json)
+        }
+
+        if (start >= text.Length || (text[start] != '\n' && text[start] != '{'))
+        {
+            return text;
+        }
+
+        var body = text[start] == '\n' ? start + 1 : start;
+        var close = text.LastIndexOf("```", StringComparison.Ordinal);
+        return (close > start ? text[body..close] : text[body..]).Trim();
+    }
+
+    /// <summary>
+    /// The JSON object of the text (from its first <c>{</c> to its last
+    /// <c>}</c> — a slice that parses is always an object, so no root kind
+    /// check is needed), or <see langword="null"/> when there is none that
+    /// parses.
+    /// </summary>
+    private static JsonElement? ParseJson(string text)
+    {
+        var first = text.IndexOf('{');
+        var last = text.LastIndexOf('}');
+        if (first < 0 || last <= first)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonElement.Parse(text[first..(last + 1)]);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The JSON object built from the longest start of the text that is
+    /// complete once the containers the model left open are closed: for a
+    /// generation that ran out of tokens, which stops anywhere — after a
+    /// value, after a comma, inside a string, a number or a word. Every
+    /// position after a complete value and after an opening bracket is a
+    /// candidate (the comma of a list the model did not finish is dropped
+    /// with the rest); the longest candidate that parses wins. The start
+    /// right after the root brace is not a candidate: an empty object is no
+    /// card. <see langword="null"/> when nothing of the text is complete.
+    /// </summary>
+    private static JsonElement? Complete(string text)
+    {
+        var first = text.IndexOf('{');
+        if (first < 0)
+        {
+            return null;
+        }
+
+        // the end of a complete start and the containers to close after it,
+        // innermost first; sorted by end as the scan moves forward
+        var candidates = new List<(int End, string Closers)>();
+        var open = new StringBuilder();
+        var literalEnd = -1; // the end of the number/keyword in progress; -1 when there is none
+        void Add(int end)
+        {
+            if (candidates.Count > 0 && candidates[^1].End >= end)
+            {
+                return;
+            }
+
+            var closers = new StringBuilder(open.Length);
+            for (var j = open.Length - 1; j >= 0; j--)
+            {
+                closers.Append(open[j] == '{' ? '}' : ']');
+            }
+
+            candidates.Add((end, closers.ToString()));
+        }
+
+        for (var i = first; i < text.Length; i++)
+        {
+            var c = text[i];
+            switch (c)
+            {
+                case '"':
+                    // a string's braces and commas are content, not structure
+                    var end = StringEnd(text, i + 1);
+                    if (end < 0)
+                    {
+                        // the generation stopped inside the string: nothing after it
+                        i = text.Length;
+                        break;
+                    }
+
+                    i = end;
+                    // a value, unless a colon follows (then it was a key)
+                    var next = end + 1;
+                    while (next < text.Length && char.IsWhiteSpace(text[next]))
+                    {
+                        next++;
+                    }
+
+                    if (next >= text.Length || text[next] != ':')
+                    {
+                        Add(end + 1);
+                    }
+
+                    literalEnd = -1;
+                    break;
+                case '{':
+                case '[':
+                    open.Append(c);
+                    if (i > first)
+                    {
+                        Add(i + 1); // the empty container (not the root: an empty object is no card)
+                    }
+
+                    literalEnd = -1;
+                    break;
+                case '}':
+                case ']':
+                    if (open.Length > 0)
+                    {
+                        open.Length--;
+                    }
+
+                    Add(i + 1); // the finished container
+                    literalEnd = -1;
+                    break;
+                case ',':
+                    Add(i); // before the comma of a list the model did not finish
+                    literalEnd = -1;
+                    break;
+                default:
+                    if (char.IsLetterOrDigit(c) || c == '-' || c == '+' || c == '.')
+                    {
+                        // part of a number or a keyword (true, false, null)
+                        literalEnd = i + 1;
+                    }
+                    else if (!char.IsWhiteSpace(c))
+                    {
+                        literalEnd = -1;
+                    }
+
+                    break;
+            }
+        }
+
+        if (literalEnd >= 0)
+        {
+            Add(literalEnd); // the number/keyword at the end of the text
+        }
+
+        for (var k = candidates.Count - 1; k >= 0; k--)
+        {
+            var (end, closers) = candidates[k];
+            if (ParseJson(text[first..end] + closers) is { } completed)
+            {
+                return completed;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The index of the closing quote of the string that starts at <paramref
+    /// name="start"/> (right after its opening quote), or -1 when the text
+    /// ends inside it. Escaped quotes are content.
+    /// </summary>
+    private static int StringEnd(string text, int start)
+    {
+        for (var i = start; i < text.Length; i++)
+        {
+            if (text[i] == '\\')
+            {
+                i++; // the escaped character is not a quote
+            }
+            else if (text[i] == '"')
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -332,7 +539,7 @@ public static class SummaryCardParser
                     continue;
                 }
 
-                result.Add(new CardStep(text, GetString(entry, "when")));
+                result.Add(new CardStep(text, GetString(entry, "when"), GetString(entry, "assignee") ?? ""));
             }
         }
 
@@ -439,7 +646,13 @@ public static class SummaryCardMarkdown
             var number = 1;
             foreach (var step in card.NextSteps)
             {
-                builder.Append(number++.ToString(CultureInfo.InvariantCulture)).Append(". ").Append(step.Text);
+                builder.Append(number++.ToString(CultureInfo.InvariantCulture)).Append(". ");
+                if (step.Assignee.Length > 0)
+                {
+                    builder.Append("**").Append(step.Assignee).Append("**: ");
+                }
+
+                builder.Append(step.Text);
                 if (step.When is { Length: > 0 })
                 {
                     builder.Append(" (").Append(step.When).Append(')');

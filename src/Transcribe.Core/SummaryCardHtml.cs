@@ -137,6 +137,11 @@ public static class SummaryCardHtml
             foreach (var step in card.NextSteps)
             {
                 builder.Append("<li>").Append(Esc(step.Text));
+                if (step.Assignee.Length > 0)
+                {
+                    builder.Append(" <span class=\"who\">").Append(Esc(step.Assignee)).Append("</span>");
+                }
+
                 if (step.When is { Length: > 0 })
                 {
                     builder.Append(" <span class=\"when\">").Append(Esc(step.When)).Append("</span>");
@@ -237,6 +242,7 @@ public static class SummaryCardHtml
         ".steps li { font-size: 13.5px; line-height: 1.5; margin: 0 0 6px; }" +
         ".steps li:last-child { margin-bottom: 0; }" +
         ".when { display: inline-block; background: #ffffff; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: #333846; }" +
+        ".who { display: inline-block; background: #333846; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; color: #ffffff; }" +
         ".open-points { margin: 0; padding-left: 22px; }" +
         ".open-points li { font-size: 13.5px; line-height: 1.5; margin: 0 0 6px; }" +
         ".open-points li:last-child { margin-bottom: 0; }";

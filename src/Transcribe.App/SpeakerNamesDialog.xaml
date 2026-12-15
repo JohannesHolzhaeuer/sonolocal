@@ -17,7 +17,9 @@
             <StackPanel x:Name="SectionsPanel" Spacing="20" />
         </ScrollViewer>
         <Border Grid.Column="1" Padding="16" CornerRadius="8"
-                Background="{ThemeResource SubtleFillColorSecondary}">
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
             <StackPanel Spacing="8">
                 <TextBlock Text="Playback" FontWeight="SemiBold" />
                 <StackPanel x:Name="PlaybackSidePanel" Spacing="10" />

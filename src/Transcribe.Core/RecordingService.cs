@@ -8,7 +8,36 @@ public enum LiveOutputKind
 }
 
 /// <summary>A full snapshot of one growing output file, safe to replace in the live view.</summary>
-public sealed record LiveOutputUpdate(string RecordingId, LiveOutputKind Kind, string Text);
+public sealed record LiveOutputUpdate(string RecordingId, LiveOutputKind Kind, string Text)
+{
+    /// <summary>
+    /// The number of leading characters of <see cref="Text"/> that are
+    /// finished while the file is still being written: the corrected part
+    /// of a transcript while the spelling correction runs (the view
+    /// highlights it). <see langword="null"/> = nothing is highlighted.
+    /// </summary>
+    public int? FinishedLength { get; init; }
+}
+
+/// <summary>
+/// A pipeline step of one recording in the order the run executes them
+/// (<see cref="RecordingService.ProcessItemsAsync"/>): the optional import
+/// of a file still outside the recordings directory, the optional audio
+/// enhancement, the transcription, the optional speaker attribution, the
+/// optional spelling correction and the summarization.
+/// </summary>
+public enum ProcessingStep
+{
+    Import,
+    Enhance,
+    Transcribe,
+    Attribute,
+    Correct,
+    Summarize,
+}
+
+/// <summary>The pipeline step of one recording that is about to run.</summary>
+public sealed record ProcessingStepUpdate(string RecordingId, ProcessingStep Step);
 
 /// <summary>
 /// Drives the recordings workbench. Recordings are local audio: either already
@@ -97,14 +126,38 @@ public sealed class RecordingService
     /// </summary>
     public Func<string, string, string, Task>? CardImageRenderer { get; }
 
+    /// <summary>
+    /// The pipeline step (<see cref="ProcessingStep"/>) that is about to run
+    /// for one recording, reported once before each step starts (after the
+    /// recording's import, so a step's id is the recording's), so the UI can
+    /// show the output of the current step only. <see langword="null"/> when
+    /// no one listens.
+    /// </summary>
+    public Action<ProcessingStepUpdate>? StepStarted { get; }
+
     private readonly ProcessRunner.StreamingRunner _streaming;
 
     // Only the callers that created their log line callback (a non-null
     // LogLine) ever invoke this, so the invocation itself cannot miss.
     private void LogTool(string tool, string line) => LogLine!.Invoke($"[{tool}] {line}");
 
-    private void PublishLiveOutput(string id, LiveOutputKind kind, string text) =>
-        LiveOutput?.Invoke(new LiveOutputUpdate(id, kind, text));
+    private void PublishLiveOutput(string id, LiveOutputKind kind, string text, int? finishedLength = null) =>
+        LiveOutput?.Invoke(new LiveOutputUpdate(id, kind, text) { FinishedLength = finishedLength });
+
+    /// <summary>
+    /// The transcript as shown while the spelling correction of <paramref
+    /// name="id"/> runs: the corrected text generated so far (<paramref
+    /// name="corrected"/>) followed by the not yet corrected remainder of the
+    /// <paramref name="input"/>, with the finished part marked for the view.
+    /// </summary>
+    private void PublishCorrection(string id, string input, string corrected)
+    {
+        var (text, finished) = TranscriptCorrector.LivePreview(input, corrected);
+        PublishLiveOutput(id, LiveOutputKind.Transcript, text, finished);
+    }
+
+    private void PublishStep(string id, ProcessingStep step) =>
+        StepStarted?.Invoke(new ProcessingStepUpdate(id, step));
 
     private void PublishLiveFile(string id, LiveOutputKind kind, string path)
     {
@@ -148,7 +201,8 @@ public sealed class RecordingService
         RecordingServiceSeams? seams = null,
         Action<ModelDownloadProgress>? modelDownloadProgress = null,
         Action<LiveOutputUpdate>? liveOutput = null,
-        Func<string, string, string, Task>? cardImageRenderer = null)
+        Func<string, string, string, Task>? cardImageRenderer = null,
+        Action<ProcessingStepUpdate>? stepStarted = null)
     {
         BaseDir = baseDir;
         RecordingsDir = recordingsDir;
@@ -159,6 +213,7 @@ public sealed class RecordingService
         LogLine = logLine;
         LiveOutput = liveOutput;
         CardImageRenderer = cardImageRenderer;
+        StepStarted = stepStarted;
         _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
         _lineStreaming = seams?.LineStreaming;
         _chunkStreaming = seams?.ChunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama");
@@ -373,11 +428,14 @@ public sealed class RecordingService
         var outPath = Recordings.SummaryPath(RecordingsDir, id);
         PublishLiveOutput(id, LiveOutputKind.Summary,
             File.Exists(outPath) ? File.ReadAllText(outPath) : "");
-        if (File.Exists(outPath) && new FileInfo(outPath).Length > 0)
+        if (File.Exists(outPath) && new FileInfo(outPath).Length > 0
+            && await CompleteSummaryAsync(id, outPath).ConfigureAwait(false))
         {
-            Milestone($"{id}: summary already exists");
             return outPath;
         }
+
+        // an existing summary that is not finished (an incomplete card) is
+        // summarized again below
 
         // The card schema (in the summary language) plus the caller's free-form
         // instructions (profile summary prompt).
@@ -419,26 +477,85 @@ public sealed class RecordingService
 
     /// <summary>
     /// Turns a finished summary into the card outputs: when the generation
-    /// parses as a <see cref="SummaryCard"/>, the readable summary is re-rendered
-    /// from it and the card is kept as <c>summary.json</c> (the source of the
-    /// HTML export and the card image), the editable slide <c>summary.pptx</c>
-    /// is written from it and <see cref="CardImageRenderer"/> turns it into
-    /// <c>summary.png</c> and <c>summary.pdf</c>; otherwise the plain text
-    /// stays and stale card outputs from an earlier run are removed.
+    /// parses as a <see cref="SummaryCard"/> (a generation that ran out of
+    /// tokens is kept up to its last complete part), the readable summary is
+    /// re-rendered from it and the card is kept as <c>summary.json</c> (the
+    /// source of the HTML export and the card image), the editable slide
+    /// <c>summary.pptx</c> is written from it and <see cref="CardImageRenderer"/>
+    /// turns it into <c>summary.png</c> and <c>summary.pdf</c>; otherwise the
+    /// plain text stays and stale card outputs from an earlier run are
+    /// removed.
     /// </summary>
     private async Task FinalizeSummaryCardAsync(string id, string summaryPath)
     {
         var cardPath = Recordings.SummaryCardPath(RecordingsDir, id);
-        var card = SummaryCardParser.Parse(File.ReadAllText(summaryPath));
+        var card = SummaryCardParser.Parse(File.ReadAllText(summaryPath), out var truncated);
         if (card is null)
         {
             RemoveCardOutputs(id);
             return;
         }
 
+        if (truncated)
+        {
+            Milestone($"{id}: the summary card was cut off - keeping its complete part");
+        }
+
+        WriteCardFiles(id, summaryPath, cardPath, card);
+        await RenderCardImageAsync(id).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the existing summary at <paramref name="summaryPath"/> is
+    /// finished, so the summary step is done. A summary whose text is a
+    /// complete card (the model's JSON, see <see cref="SummaryCardParser.Parse(string, out bool)"/>)
+    /// without its card outputs is completed now: the readable summary, the
+    /// card file, the slide and (through <see cref="CardImageRenderer"/>) the
+    /// image and the PDF are written from it — the state a run leaves that
+    /// stopped between the generation and the rendering, or an older
+    /// version that could not render the card. A summary that looks like a
+    /// card but was cut off (it does not parse, or only leniently) is not
+    /// finished and is summarized again. Plain text is a finished summary.
+    /// </summary>
+    private async Task<bool> CompleteSummaryAsync(string id, string summaryPath)
+    {
+        var text = File.ReadAllText(summaryPath);
+        var card = SummaryCardParser.Parse(text, out var truncated);
+        if (card is not null && !truncated)
+        {
+            Milestone($"{id}: completing the summary card outputs");
+            WriteCardFiles(id, summaryPath, Recordings.SummaryCardPath(RecordingsDir, id), card);
+            await RenderCardImageAsync(id).ConfigureAwait(false);
+            return true;
+        }
+
+        if (!SummaryCardParser.IsJson(text))
+        {
+            Milestone($"{id}: summary already exists");
+            return true;
+        }
+
+        // the generation was cut off (before anything usable, or inside the
+        // card): summarized again, now with room for the whole card
+        Milestone($"{id}: the existing summary is an incomplete card - summarizing again");
+        return false;
+    }
+
+    /// <summary>The card's files from a parsed card: the readable summary, the card file and the slide.</summary>
+    private void WriteCardFiles(string id, string summaryPath, string cardPath, SummaryCard card)
+    {
         File.WriteAllText(summaryPath, SummaryCardMarkdown.Render(card) + "\n", System.Text.Encoding.UTF8);
         File.WriteAllText(cardPath, SummaryCardParser.ToJson(card), System.Text.Encoding.UTF8);
         File.WriteAllBytes(Recordings.SummarySlidePath(RecordingsDir, id), SummaryCardPptx.Render(card));
+    }
+
+    /// <summary>
+    /// Renders the card image and the PDF through <see cref="CardImageRenderer"/>
+    /// from the card file. A failure is reported as a milestone and never
+    /// fails the summary itself.
+    /// </summary>
+    private async Task RenderCardImageAsync(string id)
+    {
         if (CardImageRenderer is not { } render)
         {
             return;
@@ -448,7 +565,8 @@ public sealed class RecordingService
         var pdfPath = Recordings.SummaryPdfPath(RecordingsDir, id);
         try
         {
-            await render(cardPath, imagePath, pdfPath).ConfigureAwait(false);
+            await render(Recordings.SummaryCardPath(RecordingsDir, id), imagePath, pdfPath).ConfigureAwait(false);
+            Milestone($"{id}: summary card image and PDF written (summary.png, summary.pdf)");
         }
         catch (Exception exc)
         {
@@ -524,8 +642,8 @@ public sealed class RecordingService
     /// speaker labels stay untouched. Idempotent via the uncorrected copy
     /// (<c>transcript.raw.txt</c>): the raw copy is captured the first time
     /// and on every run where the transcript changed since (a
-    /// re-transcription, or a speaker re-label from the uncorrected TSV),
-    /// and is kept no older than the corrected transcript after a
+    /// re-transcription, or a speaker re-label with changed names - see
+    /// <see cref="WriteAttributedTranscript"/>), and is kept no older than the corrected transcript after a
     /// successful correction - a transcript no newer than its raw copy is
     /// already corrected and the run is a cheap no-op. Returns the
     /// transcript path.
@@ -556,9 +674,12 @@ public sealed class RecordingService
         }
 
         // first correction, or the transcript changed since the raw copy
-        // (re-transcription, or a speaker re-label - see RelabelSpeakers)
+        // (re-transcription, or a speaker re-label with changed names - see RelabelSpeakers)
         File.Copy(transcript, raw, overwrite: true);
         Progress?.Invoke(null); // indeterminate while the model loads, then the corrected characters are counted
+        // the transcript being corrected is shown from the start; the
+        // corrected part grows over it while the model writes
+        PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         try
         {
             if (LlamaApi.Enabled)
@@ -574,13 +695,17 @@ public sealed class RecordingService
             {
                 var llama = FindLlama(model);
                 var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+                // the uncorrected text the model re-emits: the preview shows the
+                // corrected part of it and the rest of it after that
+                var input = File.ReadAllText(raw);
                 await Task.Run(
                     () => TranscriptCorrector.Correct(
                         llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
                         onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
                         streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
                         onProgress: Progress is not null ? percent => Progress(percent) : null,
-                        cancellationToken: cancellationToken, modelInfo: model),
+                        cancellationToken: cancellationToken, modelInfo: model,
+                        onOutput: LiveOutput is null ? null : corrected => PublishCorrection(id, input, corrected)),
                     cancellationToken).ConfigureAwait(false);
             }
         }
@@ -596,7 +721,9 @@ public sealed class RecordingService
         // transcript newer than the raw copy, triggering the re-correction)
         File.SetLastWriteTimeUtc(raw, new FileInfo(transcript).LastWriteTimeUtc);
         Milestone($"{id}: transcript corrected");
-        PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
+        // the whole transcript is corrected now: shown as finished
+        var correctedText = File.ReadAllText(transcript);
+        PublishLiveOutput(id, LiveOutputKind.Transcript, correctedText, correctedText.Length);
         return transcript;
     }
 
@@ -710,10 +837,35 @@ public sealed class RecordingService
 
         var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
         var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
-        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
+        WriteAttributedTranscript(
+            transcript, Recordings.RawTranscriptPath(RecordingsDir, id),
+            Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
         Milestone($"{id}: speakers attributed");
         PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         return transcript;
+    }
+
+    /// <summary>
+    /// Writes the attributed transcript (<paramref name="attributed"/>) to the
+    /// transcript file — unless it is the very text a finished spelling
+    /// correction started from (the recording's raw copy, see <see
+    /// cref="CorrectTranscriptAsync"/>): the corrected transcript is then the
+    /// newer version of it and stays. A resumed run so keeps the correction
+    /// it already made (the names, the lines and the segments are the ones
+    /// the transcript was corrected for); changed names still rewrite the
+    /// transcript, and the next run corrects the relabeled text again.
+    /// </summary>
+    private static void WriteAttributedTranscript(string transcript, string raw, string attributed)
+    {
+        // a transcript no newer than its raw copy was corrected from it
+        var corrected = File.Exists(raw) && File.Exists(transcript)
+            && File.GetLastWriteTimeUtc(transcript) <= File.GetLastWriteTimeUtc(raw);
+        if (corrected && File.ReadAllText(raw) == attributed)
+        {
+            return;
+        }
+
+        File.WriteAllText(transcript, attributed);
     }
 
     /// <summary>
@@ -767,10 +919,11 @@ public sealed class RecordingService
     /// Re-labels an already-attributed transcript with the saved speaker
     /// names (cheap: re-reads the TSV + RTTM sidecars, rewrites the
     /// transcript, no model involved). Returns the transcript path. The
-    /// lines come from the (uncorrected) TSV, so for a transcript that was
-    /// spelling-corrected this rewrites the uncorrected text - the next
-    /// processing run notices the transcript is newer than its raw copy and
-    /// corrects it again (see <see cref="CorrectTranscriptAsync"/>).
+    /// lines come from the (uncorrected) TSV, so changed names rewrite the
+    /// uncorrected text with them — the next processing run notices the
+    /// transcript is newer than its raw copy and corrects it again (see
+    /// <see cref="CorrectTranscriptAsync"/>); the names the transcript was
+    /// corrected for leave a corrected transcript as it is.
     /// </summary>
     public string RelabelSpeakers(string id)
     {
@@ -786,7 +939,9 @@ public sealed class RecordingService
 
         var lines = Diarization.ParseTsv(File.ReadAllText(tsv));
         var segments = Diarization.ParseRttm(File.ReadAllText(rttm));
-        File.WriteAllText(transcript, Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
+        WriteAttributedTranscript(
+            transcript, Recordings.RawTranscriptPath(RecordingsDir, id),
+            Diarization.AttributeTranscript(lines, segments, SpeakerNames(id)));
         PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         return transcript;
     }
@@ -914,6 +1069,7 @@ public sealed class RecordingService
             {
                 // the import owns the id (SanitizeId of the file name); for an
                 // empty stem it differs from the precomputed one
+                PublishStep(id, ProcessingStep.Import);
                 var audio = await ImportAsync(item.SourceFile, cancellationToken).ConfigureAwait(false);
                 id = Path.GetFileNameWithoutExtension(audio);
             }
@@ -923,15 +1079,18 @@ public sealed class RecordingService
             var itemPrompt = item.InitialPrompt ?? initialPrompt;
             if (item.AudioEnhance)
             {
+                PublishStep(id, ProcessingStep.Enhance);
                 await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
             }
 
+            PublishStep(id, ProcessingStep.Transcribe);
             await TranscribeAsync(
                 id, itemWhisper, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance,
                 cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             if (item.AttributeSpeakers ?? attributeSpeakers)
             {
+                PublishStep(id, ProcessingStep.Attribute);
                 await AttributeSpeakersAsync(
                     id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
                     preferEnhanced: item.AudioEnhance, pyannoteDevice: Diarization.PickDevice(system),
@@ -955,10 +1114,12 @@ public sealed class RecordingService
 
             if (item.Spelling is { } spelling)
             {
+                PublishStep(id, ProcessingStep.Correct);
                 await CorrectTranscriptAsync(id, spelling.Model, spelling.Dictionary, cancellationToken)
                     .ConfigureAwait(false);
             }
 
+            PublishStep(id, ProcessingStep.Summarize);
             await SummarizeAsync(
                 id, item.LlamaModel ?? LlamaForItem(item, llama, system, backend),
                 item.SummaryPrompt, cancellationToken, item.SummaryLanguage).ConfigureAwait(false);
@@ -1057,24 +1218,30 @@ public sealed class RecordingService
         string language = "auto", VadSettings? vad = null, SystemInfo? system = null,
         string computeBackend = "cpu", bool audioEnhance = false, CancellationToken cancellationToken = default)
     {
+        // the id the import is expected to produce (an empty stem gets a unique one instead)
+        PublishStep(SanitizeId(Path.GetFileNameWithoutExtension(sourceFile)), ProcessingStep.Import);
         var audio = await ImportAsync(sourceFile, cancellationToken).ConfigureAwait(false);
         var id = Path.GetFileNameWithoutExtension(audio);
         if (audioEnhance)
         {
+            PublishStep(id, ProcessingStep.Enhance);
             await EnhanceAudioAsync(id, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
+        PublishStep(id, ProcessingStep.Transcribe);
         await TranscribeAsync(
             id, whisper, initialPrompt, language, vad, preferEnhanced: audioEnhance,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (attributeSpeakers)
         {
+            PublishStep(id, ProcessingStep.Attribute);
             await AttributeSpeakersAsync(
                 id, whisper, initialPrompt, hfToken, language, vad, preferEnhanced: audioEnhance,
                 pyannoteDevice: Diarization.PickDevice(system), cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
         }
 
+        PublishStep(id, ProcessingStep.Summarize);
         await SummarizeAsync(
             id, LlamaForItem(new WorkItem(id, "local", Language: language), llama, system, computeBackend),
             cancellationToken: cancellationToken).ConfigureAwait(false);

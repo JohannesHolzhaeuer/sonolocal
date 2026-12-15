@@ -10,22 +10,43 @@ using Windows.Storage.Streams;
 namespace Transcribe.App.Workbench;
 
 /// <summary>
-/// Step 4: the run itself. Shows the per-model estimates, live progress,
-/// selectable live copies of the growing transcript/summary files and the
-/// diagnostic log; when everything is done, "Start again" goes back to the
-/// source selection.
+/// The run itself. Shows the current step and its output only: the step's
+/// live text (the transcript while it is transcribed, attributed or
+/// corrected; the summary while it is written) or, for a step without a
+/// text output (the import, the audio improvement), the tool's lines. The
+/// status line carries the newest milestone, the progress card the step's
+/// progress and the model downloads. When everything is done, the card
+/// image is shown and "Start again" goes back to the library.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
+
+    // the machine's usage in the progress card (ResourceText): read off the
+    // UI thread every two seconds while the page is shown
+    private readonly ResourceMonitor _resources = new();
+    private readonly DispatcherTimer _resourceTimer;
+    private int _resourceReadBusy;
+
+    // the lines of the current step (its milestones and tool lines) arrive
+    // from background threads at token rate; buffer them and flush as one
+    // batch on the UI thread instead of re-laying-out per line
     private readonly object _logLock = new();
     private readonly StringBuilder _logPending = new();
     private int _logFlushScheduled;
+
+    // the live text snapshots arrive from background threads too; only the
+    // newest per output file is kept until the UI thread drains them
     private readonly object _liveLock = new();
     private readonly Dictionary<LiveOutputKind, LiveOutputUpdate> _livePending = new();
     private int _liveFlushScheduled;
-    private string? _liveRecordingId;
-    private string? _pendingLiveRecordingId;
+
+    // the current step (see ShowStepStarted), the recording it runs for, and
+    // the newest live snapshot per kind of that recording (UI thread only)
+    private ProcessingStep? _step;
+    private string? _stepRecordingId;
+    private Dictionary<LiveOutputKind, LiveOutputUpdate> _liveLast = [];
+    private Dictionary<ProcessingStep, string> _estimates = [];
 
     private WorkbenchContext? _context;
     private bool _started;
@@ -44,12 +65,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         InitializeComponent();
         _recordings = recordings;
-        // A fixed element that changes its height (the status line wrapping,
-        // the estimate lines) re-sizes the flexible rows: the page's own size
-        // does not change when the rows compensate, so it cannot be the trigger.
+        // A fixed element that changes its height (the status line wrapping)
+        // re-sizes the flexible row: the page's own size does not change when
+        // the row compensates, so it cannot be the trigger.
         StatusBox.SizeChanged += OnFixedElementSizeChanged;
         ProgressCard.SizeChanged += OnFixedElementSizeChanged;
         Loaded += OnPageLoaded;
+        Unloaded += OnPageUnloaded;
+        _resourceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _resourceTimer.Tick += (_, _) => _ = RefreshResourcesAsync();
     }
 
     public override string Title => "Processing";
@@ -72,31 +96,24 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
-    /// Sizes the live panes (two shares) and the run log (one share) from the
-    /// height the fixed elements leave inside the page viewport, so a page that
-    /// fills the viewport shows everything without an inner element growing
-    /// beyond it. The row minimums keep both usable on a small window; the page
-    /// then grows beyond the viewport and the window scrolls instead of clipping.
+    /// Sizes the output pane from the height the fixed elements leave inside
+    /// the page viewport, so a page that fills the viewport shows everything
+    /// without an inner element growing beyond it. The row's minimum keeps the
+    /// pane usable on a small window; the page then grows beyond the viewport
+    /// and the window scrolls instead of clipping.
     /// </summary>
     private void SizeFlexibleRows()
     {
-        const double panesMinimum = 150;
-        const double logMinimum = 60;
+        const double outputMinimum = 150;
         var fixedHeight = HeadingPanel.ActualHeight + StatusBox.ActualHeight + ProgressCard.ActualHeight
-            + LogHeader.ActualHeight + ActionButtons.ActualHeight + (6 * LayoutRoot.RowSpacing);
+            + ActionButtons.ActualHeight + (4 * LayoutRoot.RowSpacing);
         // MinHeight follows the page viewport (MainWindow binds it); the page's
-        // own size is not used because it grows when the rows leave the viewport.
+        // own size is not used because it grows when the row leaves the viewport.
         var available = MinHeight - fixedHeight;
-        var panes = Math.Max(panesMinimum, available * 2 / 3);
-        var log = Math.Max(logMinimum, available - panes);
-        if (PanesRow.Height.Value != panes)
+        var output = Math.Max(outputMinimum, available);
+        if (OutputRow.Height.Value != output)
         {
-            PanesRow.Height = new GridLength(panes);
-        }
-
-        if (LogRow.Height.Value != log)
-        {
-            LogRow.Height = new GridLength(log);
+            OutputRow.Height = new GridLength(output);
         }
     }
 
@@ -104,7 +121,39 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     private void OnFixedElementSizeChanged(object sender, SizeChangedEventArgs e) => SizeFlexibleRows();
 
-    private void OnPageLoaded(object sender, RoutedEventArgs e) => SizeFlexibleRows();
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SizeFlexibleRows();
+        // the usage line follows the processing while the page is shown; the
+        // first sample starts the utilization rates (they need two samples)
+        _resourceTimer.Start();
+        _ = RefreshResourcesAsync();
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e) => _resourceTimer.Stop();
+
+    /// <summary>
+    /// Refreshes the usage line (RAM, CPU, GPU, VRAM): the probes run off the
+    /// UI thread; a tick while a read is still running is skipped.
+    /// </summary>
+    private async Task RefreshResourcesAsync()
+    {
+        if (Interlocked.CompareExchange(ref _resourceReadBusy, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var usage = await Task.Run(() => _resources.Read());
+            ResourceText.Text = usage.Describe();
+            ResourceText.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resourceReadBusy, 0);
+        }
+    }
 
     /// <summary>Releases the cancellation source owned by this page.</summary>
     public void Dispose()
@@ -126,14 +175,17 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _runTask = null;
         StatusText.Text = "";
         ModelDownloadText.Text = "";
-        LogText.Text = "";
-        TranscriptTitle.Text = "Transcript";
-        SummaryTitle.Text = "Summary";
-        TranscriptText.Text = "";
-        SummaryText.Text = "";
+        RecordingText.Text = "";
+        StepTitle.Text = "Output";
+        StepDetail.Text = "";
+        OutputText.Text = "";
+        FinishedText.Text = "";
+        FinishedBox.Visibility = Visibility.Collapsed;
         SummaryImage.Source = null;
         SummaryImage.Visibility = Visibility.Collapsed;
-        _liveRecordingId = null;
+        _step = null;
+        _stepRecordingId = null;
+        _liveLast = [];
         lock (_logLock)
         {
             _logPending.Clear();
@@ -142,7 +194,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         lock (_liveLock)
         {
             _livePending.Clear();
-            _pendingLiveRecordingId = null;
         }
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
@@ -167,21 +218,27 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin");
         var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        WhisperEta.Text = context.WhisperApi.Enabled
-            ? $"whisper API {context.WhisperApi.Model} — {context.WhisperApi.BaseUrl}"
-            : "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context);
-        LlamaEta.Text = context.LlamaApi.Enabled
-            ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
-            : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
+        _estimates = new Dictionary<ProcessingStep, string>
+        {
+            [ProcessingStep.Transcribe] = context.WhisperApi.Enabled
+                ? $"whisper API {context.WhisperApi.Model} — {context.WhisperApi.BaseUrl}"
+                : "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
+            [ProcessingStep.Summarize] = context.LlamaApi.Enabled
+                ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
+                : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
+        };
+        RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
 
         _retryAvailable = false;
         _running = true;
         var cts = new CancellationTokenSource();
         _cts = cts;
         SetButtons();
-        LogText.Text = "";
         ModelDownloadText.Text = "";
         StatusText.Text = PrivacyStatus(context);
+        PrivacyText.Text = context.WhisperApi.Enabled || context.LlamaApi.Enabled
+            ? PrivacyStatus(context)
+            : "This runs locally; nothing leaves the machine.";
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
         try
@@ -225,12 +282,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 return; // Home already cancelled/reset this run
             }
 
+            var hasPicture = await ShowSummaryImageAsync(context);
             StatusText.Text = $"All done — {done} recording(s) processed. "
-                + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
+                + (hasPicture
+                    ? "Transcript, summary, card picture (summary.png) and PDF (summary.pdf) are next to the audio in "
+                    : "Transcript and summary are next to the audio in ")
+                + $"{context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
             ProgressBar.Value = 100;
             ProgressText.Text = "100%";
-            await ShowSummaryImageAsync(context);
         }
         catch (OperationCanceledException)
         {
@@ -253,12 +313,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             StatusText.Text = "Stopped: " + exc.Message;
             var hint = exc switch
             {
-                                ProcessingException p => p.Hint,
+                ProcessingException p => p.Hint,
                 _ => "",
             };
             if (hint.Length > 0)
             {
-                Log("hint: " + hint);
+                OutputText.Text = (OutputText.Text.Length > 0 ? OutputText.Text + "\n" : "") + "hint: " + hint;
             }
         }
         finally
@@ -274,23 +334,23 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
-    /// Shows the rendered summary card (<c>summary.png</c>) under the summary
-    /// text once the run is done: the card of the recording whose live output
-    /// was shown last (or the last item when nothing was streamed), when it
-    /// has one. The image is decoded from memory so the file stays writable
-    /// for the next run.
+    /// Shows the rendered summary card (<c>summary.png</c>) under the output
+    /// once the run is done: the card of the recording whose step ran last
+    /// (or the last item when nothing was announced), when it has one. The
+    /// image is decoded from memory so the file stays writable for the next
+    /// run. Returns whether a picture was shown.
     /// </summary>
-    private async Task ShowSummaryImageAsync(WorkbenchContext context)
+    private async Task<bool> ShowSummaryImageAsync(WorkbenchContext context)
     {
         try
         {
             SummaryImage.Source = null;
             SummaryImage.Visibility = Visibility.Collapsed;
-            var id = _liveRecordingId ?? (context.Items.Count > 0 ? context.Items[^1].Item.Id : null);
+            var id = _stepRecordingId ?? (context.Items.Count > 0 ? context.Items[^1].Item.Id : null);
             var imagePath = id is null ? null : Recordings.SummaryImagePath(context.RecordingsDir, id);
             if (imagePath is null || !File.Exists(imagePath))
             {
-                return;
+                return false;
             }
 
             using var memory = new InMemoryRandomAccessStream();
@@ -304,11 +364,13 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             await bitmap.SetSourceAsync(memory);
             SummaryImage.Source = bitmap;
             SummaryImage.Visibility = Visibility.Visible;
-            SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            return true;
         }
         catch (Exception)
         {
             // the picture is a bonus: a run that is done stays done
+            return false;
         }
     }
 
@@ -358,12 +420,85 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     // -- feedback from the service -------------------------------------------------
 
+    /// <summary>The step's label and the kind of text it streams (null: its lines are shown instead).</summary>
+    private static (string Label, LiveOutputKind? Kind) StepView(ProcessingStep step) => step switch
+    {
+        ProcessingStep.Import => ("Importing audio", null),
+        ProcessingStep.Enhance => ("Improving audio", null),
+        ProcessingStep.Transcribe => ("Transcript", LiveOutputKind.Transcript),
+        ProcessingStep.Attribute => ("Speaker attribution", LiveOutputKind.Transcript),
+        ProcessingStep.Correct => ("Spelling correction", LiveOutputKind.Transcript),
+        _ => ("Summary", LiveOutputKind.Summary),
+    };
+
+    /// <summary>
+    /// Switches the pane to the step that is about to run: the previous
+    /// step's output makes room for this step's (the text it continues when
+    /// it has one — a resumed transcript or an existing summary).
+    /// </summary>
+    public override void ShowStepStarted(ProcessingStepUpdate update)
+    {
+        var (label, kind) = StepView(update.Step);
+        if (_stepRecordingId != update.RecordingId)
+        {
+            // another recording than the current step's: its text is history
+            _liveLast.Clear();
+        }
+
+        _step = update.Step;
+        _stepRecordingId = update.RecordingId;
+        StepTitle.Text = $"{label} — {update.RecordingId}";
+        StepDetail.Text = _estimates.TryGetValue(update.Step, out var estimate) ? estimate : "";
+        SummaryImage.Source = null;
+        SummaryImage.Visibility = Visibility.Collapsed;
+        if (kind is { } k && _liveLast.TryGetValue(k, out var last))
+        {
+            ShowOutput(last);
+        }
+        else
+        {
+            ShowOutput(new LiveOutputUpdate(update.RecordingId, LiveOutputKind.Transcript, ""));
+        }
+    }
+
+    /// <summary>
+    /// Shows a text snapshot. Its finished prefix (the corrected part of a
+    /// transcript while the spelling correction runs) is highlighted; the
+    /// rest follows below it.
+    /// </summary>
+    private void ShowOutput(LiveOutputUpdate update)
+    {
+        var finished = update.FinishedLength is { } length ? Math.Clamp(length, 0, update.Text.Length) : 0;
+        if (finished > 0)
+        {
+            FinishedText.Text = update.Text[..finished];
+            FinishedBox.Visibility = Visibility.Visible;
+            OutputText.Text = update.Text[finished..];
+            // Follow the writing position, not the end of the text: the
+            // boundary between the corrected part and the rest stays in
+            // view (the end of the corrected part at 60 % of the pane height,
+            // the not yet corrected text below it). The heights are read
+            // after a layout pass, so they reflect the text just shown.
+            OutputScroll.UpdateLayout();
+            OutputScroll.ScrollToVerticalOffset(Math.Max(0, FinishedBox.ActualHeight - (OutputScroll.ViewportHeight * 0.6)));
+            return;
+        }
+
+        FinishedText.Text = "";
+        FinishedBox.Visibility = Visibility.Collapsed;
+        OutputText.Text = update.Text;
+        OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+    }
+
+    /// <summary>The newest milestone is the status line; a step without a text output shows it in the pane too.</summary>
     public override void ShowMilestone(string line)
     {
         ModelDownloadText.Text = "";
+        StatusText.Text = line;
         Log(line);
     }
 
+    /// <summary>A step without a text output shows the tool's lines in its pane.</summary>
     public override void ShowLogLine(string line) => Log(line);
 
     public override void ShowModelDownloadProgress(ModelDownloadProgress progress)
@@ -386,13 +521,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         lock (_liveLock)
         {
-            var pendingId = _pendingLiveRecordingId ?? _liveRecordingId;
-            if (pendingId is not null && pendingId != update.RecordingId)
+            if (_livePending.Values.FirstOrDefault() is { } pending
+                && pending.RecordingId != update.RecordingId)
             {
                 _livePending.Clear(); // do not mix two recordings in one batch
             }
 
-            _pendingLiveRecordingId = update.RecordingId;
             _livePending[update.Kind] = update;
         }
 
@@ -409,35 +543,26 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         {
             batch = [.. _livePending.Values];
             _livePending.Clear();
-            _pendingLiveRecordingId = null;
         }
 
         if (batch.Count > 0)
         {
             var id = batch[0].RecordingId;
-            if (_liveRecordingId != id)
-            {
-                _liveRecordingId = id;
-                TranscriptTitle.Text = $"Transcript — {id}";
-                SummaryTitle.Text = $"Summary — {id}";
-                TranscriptText.Text = "";
-                SummaryText.Text = "";
-                // the card of the previous recording must not show under this one's summary
-                SummaryImage.Source = null;
-                SummaryImage.Visibility = Visibility.Collapsed;
-            }
-
+            var shownKind = _step is { } step ? StepView(step).Kind : null;
             foreach (var update in batch)
             {
-                if (update.Kind == LiveOutputKind.Transcript)
+                if (_stepRecordingId != id)
                 {
-                    TranscriptText.Text = update.Text;
-                    TranscriptScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    // the recording's first output before its step was
+                    // announced: the previous recording's text is history
+                    _liveLast.Clear();
+                    _stepRecordingId = id;
                 }
-                else
+
+                _liveLast[update.Kind] = update;
+                if (update.Kind == shownKind)
                 {
-                    SummaryText.Text = update.Text;
-                    SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    ShowOutput(update);
                 }
             }
         }
@@ -471,9 +596,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
     }
 
-    // Milestones are few, but the verbose tool lines (ffmpeg, whisper, llama)
-    // arrive from background threads at token rate; buffer them and flush as
-    // one batch on the UI thread instead of re-laying-out per line.
     private void Log(string line)
     {
         lock (_logLock)
@@ -494,6 +616,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         DispatcherQueue.TryEnqueue(FlushLog);
     }
 
+    /// <summary>Appends the buffered lines to the pane while the current step has no text output.</summary>
     private void FlushLog()
     {
         string batch;
@@ -503,10 +626,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             _logPending.Clear();
         }
 
-        if (batch.Length > 0)
+        if (batch.Length > 0 && _step is { } step && StepView(step).Kind is null)
         {
-            LogText.Text += batch;
-            LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            OutputText.Text += batch;
+            OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
         }
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
@@ -644,7 +767,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 item.Settings.Profile = profile;
             }
 
-            Log("profile saved - Retry runs the leftover steps with the new settings");
+            StatusText.Text = "profile saved - Retry runs the leftover steps with the new settings";
         }
         else if (result == ContentDialogResult.Secondary)
         {
@@ -747,11 +870,11 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             try
             {
                 _recordings.RelabelSpeakers(id);
-                Log($"{id}: transcript relabeled with the speaker names");
+                StatusText.Text = $"{id}: transcript relabeled with the speaker names";
             }
             catch (ProcessingException exc)
             {
-                Log($"{id}: relabeling the transcript failed: {exc.Message}");
+                StatusText.Text = $"{id}: relabeling the transcript failed: {exc.Message}";
             }
         }
     }

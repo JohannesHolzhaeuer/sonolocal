@@ -1,0 +1,231 @@
+using Transcribe.Core;
+
+namespace Transcribe.Core.Tests;
+
+public class ResourceMonitorTests
+{
+    private const long Gib = 1024L * 1024 * 1024;
+    private const long Mib = 1024L * 1024;
+
+    // -- the line ---------------------------------------------------------------------------
+
+    [Fact]
+    public void Describe_ShowsEveryValue()
+    {
+        var usage = new ResourceUsage(37.4, 25 * Gib, 32 * Gib, 68.2, 5 * Gib, 8 * Gib, 512 * Mib);
+
+        Assert.Equal("CPU 37 % · RAM 25.0 GB / 32.0 GB · GPU 68 % · VRAM 5.0 GB / 8.0 GB + 512 MB shared", usage.Describe());
+    }
+
+    [Fact]
+    public void Describe_ShowsAMachineWithoutAGpu()
+    {
+        var usage = new ResourceUsage(12, 10 * Gib, 16 * Gib, null, null, null, null);
+
+        Assert.Equal("CPU 12 % · RAM 10.0 GB / 16.0 GB · GPU — · VRAM —", usage.Describe());
+    }
+
+    [Fact]
+    public void Describe_ShowsTheSharedMemoryOfAGpuWithoutItsOwn()
+    {
+        // an integrated GPU: the shared memory is where its data lives
+        Assert.Equal(
+            "VRAM 3.0 GB (shared)",
+            new ResourceUsage(0, 0, 0, 0, 400 * Mib, null, 3 * Gib).Describe().Split("· ")[^1]);
+        // nothing shared in use: the small dedicated amount
+        Assert.Equal(
+            "VRAM 400 MB",
+            new ResourceUsage(0, 0, 0, 0, 400 * Mib, null, 0).Describe().Split("· ")[^1]);
+        Assert.Equal(
+            "VRAM —",
+            new ResourceUsage(0, 0, 0, 0, null, null, null).Describe().Split("· ")[^1]);
+    }
+
+    [Fact]
+    public void Describe_ShowsWhatCouldNotBeRead()
+    {
+        Assert.Equal("CPU — · RAM — · GPU — · VRAM —", new ResourceUsage(null, 0, 0, null, null, null, null).Describe());
+        // the total is unknown, the use is not
+        Assert.Equal("RAM 12.5 GB", new ResourceUsage(0, 25 * Gib / 2, 0, 0, 0, 0, 0).Describe().Split(" · ")[1]);
+        // a dedicated total without shared memory in use
+        Assert.Equal("VRAM 1.0 GB / 8.0 GB", new ResourceUsage(0, 0, 0, 0, Gib, 8 * Gib, 0).Describe().Split(" · ")[^1]);
+    }
+
+    // -- the GPU counters -------------------------------------------------------------------
+
+    [Fact]
+    public void EngineType_IsTheEndOfTheInstanceName()
+    {
+        Assert.Equal("3d", ResourceMonitor.EngineType("pid_1764_luid_0x00000000_0x00019c9a_phys_0_eng_0_engtype_3d"));
+        Assert.Equal("compute 1", ResourceMonitor.EngineType("pid_7_luid_0x1_phys_0_eng_3_engtype_compute 1"));
+        Assert.Null(ResourceMonitor.EngineType("luid_0x1_phys_0"));
+    }
+
+    [Fact]
+    public void Aggregate_TakesTheBusiestEngineTypeAndSumsTheMemory()
+    {
+        var samples = new GpuCounterSamples(
+            [
+                // two processes on the 3d engines: 70 % together
+                ("pid_1_luid_a_phys_0_eng_0_engtype_3d", 30),
+                ("pid_2_luid_a_phys_0_eng_1_engtype_3d", 40),
+                ("pid_3_luid_a_phys_0_eng_2_engtype_copy", 20),
+                ("pid_4_luid_a_phys_0_eng_3", 10), // no engine type: the instance is its own group
+                ("pid_5_luid_a_phys_0_eng_4_engtype_3d", double.NaN), // no value yet: skipped
+            ],
+            [("luid_a_phys_0", 400 * Mib), ("luid_b_phys_0", 8 * Gib), ("luid_c_phys_0", double.NaN)],
+            [("luid_a_phys_0", 3 * Gib), ("luid_b_phys_0", 0)]);
+
+        var counters = ResourceMonitor.Aggregate(samples);
+
+        Assert.Equal(70, counters.BusyPercent);
+        Assert.Equal(8 * Gib + 400 * Mib, counters.DedicatedBytes);
+        Assert.Equal(3 * Gib, counters.SharedBytes);
+    }
+
+    [Fact]
+    public void Aggregate_CapsTheEngineTypesAndHandlesNoEngine()
+    {
+        var capped = ResourceMonitor.Aggregate(new GpuCounterSamples(
+            [("pid_1_luid_a_eng_0_engtype_3d", 80), ("pid_2_luid_a_eng_1_engtype_3d", 80)], [], []));
+        Assert.Equal(100, capped.BusyPercent);
+
+        var none = ResourceMonitor.Aggregate(new GpuCounterSamples([], [], []));
+        Assert.Null(none.BusyPercent);
+        Assert.Equal(0, none.DedicatedBytes);
+        Assert.Equal(0, none.SharedBytes);
+    }
+
+    // -- the samples ------------------------------------------------------------------------
+
+    private static GpuCounterSamples Gpu() => new(
+        [("pid_1_luid_a_eng_0_engtype_3d", 60)], [("luid_a", 5 * Gib)], [("luid_a", 512 * Mib)]);
+
+    [Fact]
+    public void Read_LeavesTheCpuRateToTheSecondSample()
+    {
+        var times = 0;
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            Memory = () => (32 * Gib, 20 * Gib),
+            SystemTimes = () => (++times == 1 ? (900, 1000, 100) : (940, 1100, 200)),
+            Gpu = () => Gpu(),
+            DedicatedGpuMemory = () => 8 * Gib,
+        });
+
+        var first = monitor.Read();
+
+        Assert.Null(first.CpuPercent); // a rate needs a second sample
+        Assert.Equal(12 * Gib, first.RamUsedBytes);
+        Assert.Equal(32 * Gib, first.RamTotalBytes);
+        Assert.Equal(60, first.GpuPercent);
+        Assert.Equal(5 * Gib, first.VramUsedBytes);
+        Assert.Equal(8 * Gib, first.VramTotalBytes);
+        Assert.Equal(512 * Mib, first.SharedGpuBytes);
+
+        // 200 time units passed (kernel + user), 40 of them idle: 80 % busy
+        var second = monitor.Read();
+        Assert.Equal(80, second.CpuPercent);
+    }
+
+    [Fact]
+    public void Read_NeedsTheSecondSampleToBeLater()
+    {
+        var times = 0;
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            SystemTimes = () => (++times == 1 ? (900, 1000, 100) : (900, 1000, 100)),
+            Gpu = () => null,
+        });
+
+        Assert.Null(monitor.Read().CpuPercent);
+        Assert.Null(monitor.Read().CpuPercent); // no time passed: no rate
+        Assert.Null(monitor.Read().GpuPercent); // no GPU
+        Assert.Null(monitor.Read().VramUsedBytes);
+        Assert.Null(monitor.Read().VramTotalBytes); // the capacity is not even asked for without a GPU
+        Assert.Null(monitor.Read().SharedGpuBytes);
+    }
+
+    [Fact]
+    public void Read_ClampsTheCpuRate()
+    {
+        // the idle time grows faster than the total time (impossible, but the
+        // numbers may move between the two reads): the rate stays in 0-100
+        var times = 0;
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            SystemTimes = () => (++times == 1 ? (100, 1000, 0) : (200, 1050, 0)),
+        });
+        monitor.Read();
+        Assert.Equal(0, monitor.Read().CpuPercent);
+
+        times = 0;
+        monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            SystemTimes = () => (++times == 1 ? (100, 1000, 0) : (50, 1050, 0)),
+        });
+        monitor.Read();
+        Assert.Equal(100, monitor.Read().CpuPercent);
+    }
+
+    [Fact]
+    public void Read_KeepsWhatItCouldReadWhenAProbeFails()
+    {
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            Memory = () => throw new InvalidOperationException("no memory status"),
+            SystemTimes = () => throw new InvalidOperationException("no system times"),
+            Gpu = () => throw new InvalidOperationException("no counters"),
+            DedicatedGpuMemory = () => throw new InvalidOperationException("no registry"),
+        });
+
+        var usage = monitor.Read();
+
+        Assert.Equal("CPU — · RAM — · GPU — · VRAM —", usage.Describe());
+    }
+
+    [Fact]
+    public void Read_IgnoresATokenDedicatedCapacity()
+    {
+        // 512 MiB of dedicated memory is an integrated GPU's token amount:
+        // the shared memory is shown instead
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            Gpu = () => Gpu(),
+            DedicatedGpuMemory = () => 512 * Mib,
+        });
+
+        Assert.Null(monitor.Read().VramTotalBytes);
+        Assert.Equal("VRAM 512 MB (shared)", monitor.Read().Describe().Split(" · ")[^1]);
+
+        monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            Gpu = () => Gpu(),
+            DedicatedGpuMemory = () => null,
+        });
+        Assert.Null(monitor.Read().VramTotalBytes);
+    }
+
+    [Fact]
+    public void Read_UsesTheRealProbesWhenNoSeamIsGiven()
+    {
+        // the real memory probe works on every Windows host; the CPU rate
+        // needs a second sample (the GPU probe is the OS's business)
+        var monitor = new ResourceMonitor();
+
+        var usage = monitor.Read();
+
+        Assert.True(usage.RamTotalBytes > 0);
+        Assert.True(usage.RamUsedBytes > 0 && usage.RamUsedBytes <= usage.RamTotalBytes);
+        Assert.Null(usage.CpuPercent);
+    }
+
+    [Fact]
+    public void Size_UsesMBelowAGigabyte()
+    {
+        Assert.Equal("0 MB", ResourceUsage.Size(0));
+        Assert.Equal("512 MB", ResourceUsage.Size(512 * Mib));
+        Assert.Equal("1.0 GB", ResourceUsage.Size(Gib));
+        Assert.Equal("12.5 GB", ResourceUsage.Size(25 * Gib / 2));
+    }
+}

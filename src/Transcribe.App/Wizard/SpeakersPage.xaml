@@ -30,7 +30,10 @@
             </TextBlock>
         </StackPanel>
 
-        <Border Padding="12" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+        <Border Padding="12" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
             <StackPanel Spacing="8">
                 <TextBlock Text="pyannote pipeline (self-provisioned)" FontWeight="SemiBold" />
                 <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="13" />

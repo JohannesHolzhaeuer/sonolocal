@@ -202,6 +202,9 @@ public abstract class WorkbenchPage : UserControl
     /// <summary>A full snapshot of the transcript or summary currently being generated.</summary>
     public virtual void ShowLiveOutput(LiveOutputUpdate update) { }
 
+    /// <summary>The pipeline step of one recording that is about to run (see <see cref="ProcessingStep"/>).</summary>
+    public virtual void ShowStepStarted(ProcessingStepUpdate update) { }
+
     /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
     public virtual void ShowProgress(double? percent) { }
 

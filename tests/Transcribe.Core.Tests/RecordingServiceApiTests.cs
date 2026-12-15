@@ -23,9 +23,10 @@ public class RecordingServiceApiTests
 
     private static RecordingService CreateService(
         TempDir dir, OpenAiApi? api = null, string? version = "b12969",
-        List<string[]>? commands = null, bool failLocalCalls = false)
+        List<string[]>? commands = null, bool failLocalCalls = false,
+        Action<LiveOutputUpdate>? liveOutput = null)
     {
-        return new RecordingService(dir.Path, dir.Path, seams: new RecordingService.RecordingServiceSeams
+        return new RecordingService(dir.Path, dir.Path, liveOutput: liveOutput, seams: new RecordingService.RecordingServiceSeams
         {
             OpenAi = api,
             CheckTool = _ => new ToolStatus(Tools.Llama, true, Version: version),
@@ -164,6 +165,28 @@ public class RecordingServiceApiTests
         Assert.Equal(transcript, await service.CorrectTranscriptAsync("rec", Models.LlamaModels[0], cancellationToken: CancellationToken.None));
         Assert.Equal("hello world\n", File.ReadAllText(transcript));
         Assert.Equal("helo wrld", File.ReadAllText(Recordings.RawTranscriptPath(dir.Path, "rec")));
+    }
+
+    [Fact]
+    public async Task CorrectTranscriptAsync_ApiCorrectionShowsTheWholeTranscriptFinished()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "helo wrld");
+        var api = FakeApi("""{"choices":[{"message":{"content":[{"type":"text","text":"hello world"}]}}]}""");
+        var updates = new List<LiveOutputUpdate>();
+        var service = CreateService(dir, api, failLocalCalls: true, liveOutput: updates.Add);
+        service.LlamaApi = Api();
+
+        await service.CorrectTranscriptAsync("rec", Models.LlamaModels[0], cancellationToken: CancellationToken.None);
+
+        // the API has no stream: the transcript being corrected, then the
+        // whole corrected transcript as finished
+        Assert.Equal(
+            [
+                ("helo wrld", null),
+                ("hello world\n", 12),
+            ],
+            updates.Select(u => (u.Text, u.FinishedLength)));
     }
 
     [Fact]

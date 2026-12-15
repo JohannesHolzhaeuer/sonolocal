@@ -8,7 +8,7 @@ public class SummarizerTests
     [
         "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
         "--no-display-prompt", "--no-warmup",
-        "-c", "32768", "-n", "1024",
+        "-c", "32768", "-n", "4096",
         "-ctk", "q8_0", "-ctv", "q8_0",
         "--temp", "0.3", "-t", "8",
     ];
@@ -46,7 +46,7 @@ public class SummarizerTests
         [
             "llama-cli", "-m", "m.gguf", "-f", "prompt.txt", "-st",
             "--no-display-prompt", "--no-warmup",
-            "-c", "32768", "-n", "1024", "-ctk", "q8_0", "-ctv", "q8_0",
+            "-c", "32768", "-n", "4096", "-ctk", "q8_0", "-ctv", "q8_0",
             "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
             "--reasoning", "off", "--top-p", "0.8", "--top-k", "20", "--min-p", "0.0",
             "--presence-penalty", "1.5", "--temp", "0.7", "-t", "8",
@@ -86,19 +86,22 @@ public class SummarizerTests
     }
 
     [Fact]
-    public void ContextSizeFor_FloorsAtTheMinimumForShortPrompts()
+    public void ContextSizeFor_ShortPromptsGetTheBudgetPlusHeadroom()
     {
-        Assert.Equal(Summarizer.MinContext, Summarizer.ContextSizeFor("a short prompt"));
-        // exactly the needed size stays put (7680/3 + 1024 + 512 = 4096)
-        Assert.Equal(4096, Summarizer.ContextSizeFor(new string('a', 7680)));
+        // the output budget (4096) + headroom (512) does not fit the 4096 floor:
+        // even an empty prompt needs the next power of two
+        Assert.Equal(8192, Summarizer.ContextSizeFor("a short prompt"));
+        Assert.Equal(8192, Summarizer.ContextSizeFor(string.Empty));
+        // exactly the needed size stays put (7680/3 + 4096 + 512 = 7168 -> 8192)
+        Assert.Equal(8192, Summarizer.ContextSizeFor(new string('a', 7680)));
     }
 
     [Fact]
     public void ContextSizeFor_GrowsToTheNextPowerOfTwo()
     {
-        // 30000/3 + 1536 = 11536 -> 16384
+        // 30000/3 + 4608 = 14608 -> 16384
         Assert.Equal(16384, Summarizer.ContextSizeFor(new string('a', 30000)));
-        // 60000/3 + 1536 = 21536 -> 32768
+        // 60000/3 + 4608 = 24608 -> 32768
         Assert.Equal(32768, Summarizer.ContextSizeFor(new string('a', 60000)));
     }
 
@@ -109,6 +112,9 @@ public class SummarizerTests
         // a full-length prompt (MaxTranscriptChars + instructions) fits the maximum
         var prompt = Summarizer.BuildPrompt(new string('a', Summarizer.MaxTranscriptChars));
         Assert.Equal(Summarizer.MaxContext, Summarizer.ContextSizeFor(prompt));
+        // ... with the output budget: the transcript cap is sized so the two
+        // never exceed the context (3 chars per token estimated)
+        Assert.True(prompt.Length / 3 + Summarizer.MaxTokens + 512 <= Summarizer.MaxContext);
     }
 
     [Fact]
@@ -228,8 +234,9 @@ public class SummarizerTests
         Assert.Equal(outPath, path);
         Assert.Equal("Overview sentence.\n- a key point\n", File.ReadAllText(outPath));
         Assert.Equal(ExpectedLogLines, logLines);
-        // the context is computed from the prompt (a short one stays at the floor)
-        Assert.Equal(Summarizer.MinContext.ToString(System.Globalization.CultureInfo.InvariantCulture), command![Array.IndexOf(command, "-c") + 1]);
+        // the context is computed from the prompt (a short one gets the output
+        // budget plus headroom: 4096 + 512 -> 8192)
+        Assert.Equal("8192", command![Array.IndexOf(command, "-c") + 1]);
     }
 
     [Fact]

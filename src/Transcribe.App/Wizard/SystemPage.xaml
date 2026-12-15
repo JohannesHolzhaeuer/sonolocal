@@ -9,7 +9,10 @@
             <TextBlock Text="Your system" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock x:Name="StatusText" TextWrapping="Wrap" Text="Detecting your system ..." />
-        <Border x:Name="FactsBox" Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+        <Border x:Name="FactsBox" Padding="16" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
             <TextBlock x:Name="FactsText" FontFamily="Cascadia Mono" FontSize="13" TextWrapping="Wrap" />
         </Border>
         <Grid ColumnSpacing="12">

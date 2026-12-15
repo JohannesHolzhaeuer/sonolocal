@@ -1,31 +1,50 @@
-using System.Diagnostics;
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Transcribe.Core;
-using Windows.ApplicationModel.DataTransfer;
-using Windows.System;
 
 namespace Transcribe.App.Workbench;
 
-/// <summary>Step 1 of the workbench: pick where the recordings of this run come from.</summary>
+/// <summary>
+/// The start page: every recording of the library as a tile with its
+/// rendered summary card, its title (the card's title once there is a card),
+/// its audio file's name, its status (the next step, or "Imported"), and
+/// icon-only buttons for the details view, the folder and resuming the
+/// processing. Finished recordings are light green, the others grey. A click
+/// anywhere on a tile opens its details.
+/// </summary>
 public sealed partial class SourcePage : WorkbenchPage
 {
-    private sealed record LibraryRow(
-        string Id,
-        string DisplayName,
-        string Status,
-        string DirectoryPath,
-        string SummaryPath,
-        bool HasSummary,
-        string CardPath,
-        string ImagePath,
-        bool HasCard,
-        bool HasDerived);
+    /// <summary>
+    /// One tile: the library entry plus the decoded card thumbnail (loaded
+    /// on the UI thread before the rows are shown) and the green layer's
+    /// visibility for a finished recording.
+    /// </summary>
+    public sealed class LibraryRow(LibraryEntry entry, ImageSource? thumbnail)
+    {
+        public LibraryEntry Entry { get; } = entry;
+
+        /// <summary>The card image decoded at thumbnail size; <see langword="null"/> until there is one.</summary>
+        public ImageSource? Thumbnail { get; } = thumbnail;
+
+        /// <summary>The light green layer of a finished recording; collapsed for a pending one.</summary>
+        public Visibility CompleteVisibility => Entry.IsComplete ? Visibility.Visible : Visibility.Collapsed;
+
+        /// <summary>The glyph next to the status: a check mark when finished, a clock otherwise.</summary>
+        public Symbol StatusSymbol => Entry.IsComplete ? Symbol.Accept : Symbol.Clock;
+
+        public string DateText => Entry.StartedAt.ToString("d", CultureInfo.CurrentCulture);
+    }
 
     private WorkbenchContext? _context;
 
     public event EventHandler<string>? ImportRequested;
     public event EventHandler<RecordingService.WorkItem>? ResumeRequested;
+
+    /// <summary>Raised when the user opens a recording's details.</summary>
+    public event EventHandler<LibraryEntry>? DetailsRequested;
 
     public SourcePage()
     {
@@ -40,7 +59,7 @@ public sealed partial class SourcePage : WorkbenchPage
         await RefreshLibraryAsync();
     }
 
-    /// <summary>The library has no navigation buttons; import buttons navigate directly.</summary>
+    /// <summary>The library has no navigation buttons; the import button navigates directly.</summary>
     public override bool CanGoForward(WorkbenchContext context) => false;
 
     private async Task RefreshLibraryAsync()
@@ -51,74 +70,65 @@ public sealed partial class SourcePage : WorkbenchPage
         }
 
         LibraryStatusText.Text = "";
-        var rows = await Task.Run(() =>
+        try
         {
-            return Recordings.ListLocal(context.RecordingsDir)
-                .OrderByDescending(r => r.StartedAt)
-                .Select(recording =>
-                {
-                    var id = recording.Id;
-                    var saved = AppState.LoadFileSettings(id, context.BaseDir);
-                    var profile = saved?.Profile is { } name
-                        ? context.Profiles.FirstOrDefault(p => p.Name == name)
-                        : null;
-                    var enhanced = Recordings.EnhancedAudioPath(context.RecordingsDir, id);
-                    var tsv = Path.ChangeExtension(Recordings.TranscriptPath(context.RecordingsDir, id), null) + ".tsv";
-                    var raw = Recordings.RawTranscriptPath(context.RecordingsDir, id);
-                    var corrected = File.Exists(raw)
-                        && File.GetLastWriteTimeUtc(Recordings.TranscriptPath(context.RecordingsDir, id)) <= File.GetLastWriteTimeUtc(raw);
-                    var summary = Recordings.SummaryPath(context.RecordingsDir, id);
-                    var card = Recordings.SummaryCardPath(context.RecordingsDir, id);
-                    return new LibraryRow(
-                        id,
-                        $"{id} — {recording.StartedAt:g}",
-                        TranscriptionProgress.DescribeNext(
-                            recording with { HasSummary = NonEmpty(summary) },
-                            profile?.AudioEnhance ?? context.AudioEnhance,
-                            NonEmpty(enhanced),
-                            profile?.SpeakerAttribution ?? context.SpeakerAttribution,
-                            NonEmpty(tsv) && Diarization.ParseTsv(File.ReadAllText(tsv)).Count > 0,
-                            NonEmpty(Diarization.RtFileFor(context.RecordingsDir, id)),
-                            profile?.SpellingCorrection ?? false,
-                            corrected),
-                        Recordings.RecordingDir(context.RecordingsDir, id),
-                        summary,
-                        NonEmpty(summary),
-                        card,
-                        Recordings.SummaryImagePath(context.RecordingsDir, id),
-                        NonEmpty(card),
-                        RecordingResetter.DerivedFiles(context.RecordingsDir, id).Count > 0);
-                })
-                .ToList();
-        });
-        LibraryList.ItemsSource = rows;
-        LibraryStatusText.Text = rows.Count == 0 ? "No imported recordings yet." : "";
+            // the list reads the recording directories and the cards: off the UI thread
+            var entries = await Task.Run(() => RecordingLibrary.List(
+                context.RecordingsDir, context.BaseDir, context.Profiles, context.AudioEnhance, context.SpeakerAttribution));
+            var rows = new List<LibraryRow>(entries.Count);
+            foreach (var entry in entries)
+            {
+                // decoded from memory (so the file stays writable for the next
+                // run) at thumbnail size
+                var thumbnail = await RecordingActions.LoadImageAsync(entry.ImagePath, 150);
+                rows.Add(new LibraryRow(entry, thumbnail));
+            }
+
+            LibraryList.ItemsSource = rows;
+            LibraryStatusText.Text = rows.Count == 0
+                ? "No recordings yet - add audio files to create the first one."
+                : "";
+        }
+        catch (Exception exc)
+        {
+            // the library is the start page: a failure to read it must be
+            // visible instead of leaving an empty page behind
+            LibraryList.ItemsSource = null;
+            LibraryStatusText.Text = "Could not list the recordings: " + exc.Message;
+        }
     }
 
-    private static bool NonEmpty(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
+    private static LibraryRow RowOf(object sender) => (LibraryRow)((FrameworkElement)sender).Tag;
 
-    private void OnResume(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// A click anywhere on a tile opens its details. A click on one of the
+    /// buttons inside the tile is theirs alone: its Click event may bubble up
+    /// to the tile, so only a click whose original source is the tile itself
+    /// (and not one of its buttons) opens the details.
+    /// </summary>
+    private void OnTileClick(object sender, RoutedEventArgs e)
     {
-        if (_context is not { } context)
+        if (e.OriginalSource is Button inner && !ReferenceEquals(inner, sender))
         {
             return;
         }
 
-        var row = (LibraryRow)((Button)sender).Tag;
-        var item = new RecordingService.WorkItem(row.Id, "local")
-        {
-            // WorkbenchItem.Id also controls per-file settings lookup and transcript naming.
-        };
-        ResumeRequested?.Invoke(this, item);
+        OnDetails(sender, e);
     }
+
+    private void OnResume(object sender, RoutedEventArgs e)
+    {
+        var row = RowOf(sender);
+        ResumeRequested?.Invoke(this, new RecordingService.WorkItem(row.Entry.Id, "local"));
+    }
+
+    private void OnDetails(object sender, RoutedEventArgs e) => DetailsRequested?.Invoke(this, RowOf(sender).Entry);
 
     private void OnOpenDirectory(object sender, RoutedEventArgs e)
     {
-        var row = (LibraryRow)((Button)sender).Tag;
         try
         {
-            Directory.CreateDirectory(row.DirectoryPath);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{row.DirectoryPath}\"") { UseShellExecute = true });
+            RecordingActions.OpenFolder(RowOf(sender).Entry);
         }
         catch (Exception exc)
         {
@@ -126,189 +136,5 @@ public sealed partial class SourcePage : WorkbenchPage
         }
     }
 
-    private void OnOpenSummary(object sender, RoutedEventArgs e)
-    {
-        var row = (LibraryRow)((Button)sender).Tag;
-        try
-        {
-            Process.Start(new ProcessStartInfo(row.SummaryPath) { UseShellExecute = true });
-        }
-        catch (Exception exc)
-        {
-            LibraryStatusText.Text = "Could not open the summary: " + exc.Message;
-        }
-    }
-
-    private async void OnShareOneNote(object sender, RoutedEventArgs e)
-    {
-        var row = (LibraryRow)((Button)sender).Tag;
-        try
-        {
-            // A summary card shares as formatted HTML (OneNote imports it as
-            // editable, formatted content); a plain summary shares as text.
-            var (summary, html) = await Task.Run(() =>
-            {
-                var text = File.ReadAllText(row.SummaryPath);
-                if (!File.Exists(row.CardPath))
-                {
-                    return (text, null);
-                }
-
-                var card = SummaryCardParser.Parse(File.ReadAllText(row.CardPath));
-                return (text, card is null ? null : SummaryCardHtml.Render(card));
-            });
-            var manager = DataTransferManager.GetForCurrentView();
-            void Handler(object? _, DataRequestedEventArgs args)
-            {
-                args.Request.Data.Properties.Title = row.DisplayName;
-                args.Request.Data.Properties.Description = "Transcript summary from transcribe (local only)";
-                if (html is not null)
-                {
-                    // the share contract carries HTML in the CF_HTML clipboard format
-                    args.Request.Data.SetHtmlFormat(HtmlFormatHelper.CreateHtmlFormat(html));
-                }
-
-                args.Request.Data.SetText(summary);
-                manager.DataRequested -= Handler;
-            }
-
-            manager.DataRequested += Handler;
-            DataTransferManager.ShowShareUI();
-            LibraryStatusText.Text = "Choose OneNote in the Windows share pane.";
-        }
-        catch (Exception shareError)
-        {
-            // Some OneNote installations do not register a share target. Keep
-            // the action useful without inventing a cloud integration.
-            try
-            {
-                var summary = await File.ReadAllTextAsync(row.SummaryPath);
-                var data = new DataPackage();
-                data.SetText(summary);
-                Clipboard.SetContent(data);
-                await Launcher.LaunchUriAsync(new Uri("onenote:"));
-                LibraryStatusText.Text = "Summary copied to the clipboard and OneNote opened. Paste to insert.";
-            }
-            catch (Exception fallbackError)
-            {
-                LibraryStatusText.Text = $"Could not share the summary: {shareError.Message}; {fallbackError.Message}";
-            }
-        }
-    }
-
-    private async void OnOpenImage(object sender, RoutedEventArgs e)
-    {
-        var row = (LibraryRow)((Button)sender).Tag;
-        try
-        {
-            // The image is rendered right after the summary; render it again
-            // when it is missing or older than the card (e.g. the WebView2
-            // runtime was not available at processing time). The PDF comes
-            // from the same rendering, so it is refreshed along with it.
-            var pdfPath = Recordings.SummaryPdfPath(_context!.RecordingsDir, row.Id);
-            if (!File.Exists(row.ImagePath)
-                || File.GetLastWriteTimeUtc(row.ImagePath) < File.GetLastWriteTimeUtc(row.CardPath)
-                || !File.Exists(pdfPath)
-                || File.GetLastWriteTimeUtc(pdfPath) < File.GetLastWriteTimeUtc(row.CardPath))
-            {
-                LibraryStatusText.Text = "Rendering the summary card image ...";
-                await CardImageRenderer.RenderAsync(row.CardPath, row.ImagePath, pdfPath);
-            }
-
-            Process.Start(new ProcessStartInfo(row.ImagePath) { UseShellExecute = true });
-            LibraryStatusText.Text = $"Summary card image: {row.ImagePath}";
-        }
-        catch (Exception exc)
-        {
-            LibraryStatusText.Text = "Could not open the summary card image: " + exc.Message;
-        }
-    }
-
-    private async void OnDelete(object sender, RoutedEventArgs e)
-    {
-        if (_context is not { } context)
-        {
-            return;
-        }
-
-        var row = (LibraryRow)((Button)sender).Tag;
-        LibraryStatusText.Text = "Moving to the Recycle Bin ...";
-        var deleter = new RecordingDeleter(NativeTrash.MoveToTrashAsync);
-        try
-        {
-            var error = await deleter.DeleteAsync(context.RecordingsDir, row.Id, context.BaseDir);
-            if (error is not null)
-            {
-                LibraryStatusText.Text = "Could not delete the recording: " + error.Message;
-                return;
-            }
-        }
-        catch (Exception exc)
-        {
-            LibraryStatusText.Text = "Could not delete the recording: " + exc.Message;
-            return;
-        }
-
-        await RefreshLibraryAsync();
-        LibraryStatusText.Text = $"Moved {row.DisplayName} to the Recycle Bin.";
-    }
-
-    private void OnPick(object sender, RoutedEventArgs e)
-    {
-        ImportRequested?.Invoke(this, "local");
-    }
-
-    /// <summary>
-    /// Resets a recording to its imported state after a confirmation: the
-    /// generated files go to the Recycle Bin and the saved speaker names are
-    /// forgotten, so "Resume processing" starts at the first step.
-    /// </summary>
-    private async void OnReset(object sender, RoutedEventArgs e)
-    {
-        if (_context is not { } context)
-        {
-            return;
-        }
-
-        var row = (LibraryRow)((Button)sender).Tag;
-        var dialog = new ContentDialog
-        {
-            XamlRoot = global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot,
-            Title = "Reset this recording?",
-            Content = $"{row.DisplayName}: the generated files (transcript, speaker attribution, summary and card) "
-                + "are moved to the Recycle Bin and the saved speaker names are forgotten, so the next run "
-                + "starts at the first step. The audio stays.",
-            PrimaryButtonText = "Reset",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
-        {
-            return;
-        }
-
-        LibraryStatusText.Text = "Moving the generated files to the Recycle Bin ...";
-        var resetter = new RecordingResetter(NativeTrash.MoveToTrashAsync);
-        try
-        {
-            var result = await resetter.ResetAsync(context.RecordingsDir, row.Id, context.BaseDir);
-            if (result.Error is not null)
-            {
-                await RefreshLibraryAsync();
-                LibraryStatusText.Text = $"Could not reset {row.DisplayName}: {result.Error.Message} "
-                    + $"({result.MovedFiles.Count} file(s) moved already; Reset again retries the rest)";
-                return;
-            }
-
-            await RefreshLibraryAsync();
-            LibraryStatusText.Text = result.MovedFiles.Count == 0
-                ? $"Reset {row.DisplayName}: nothing to move; the saved speaker names are forgotten."
-                : $"Reset {row.DisplayName}: moved {result.MovedFiles.Count} generated file(s) to the Recycle Bin; "
-                    + "the next run starts at the first step.";
-        }
-        catch (Exception exc)
-        {
-            LibraryStatusText.Text = "Could not reset the recording: " + exc.Message;
-        }
-    }
+    private void OnPick(object sender, RoutedEventArgs e) => ImportRequested?.Invoke(this, "local");
 }

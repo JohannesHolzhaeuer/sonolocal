@@ -1,0 +1,122 @@
+namespace Transcribe.Core;
+
+/// <summary>
+/// One recording of the library as the start page lists it: the display
+/// title (the summary card's title once there is a card, else the recording
+/// id), the audio file's name, the next pending step (or "Imported"), and
+/// the paths of the files the page opens. A finished recording (its summary
+/// exists) is <see cref="IsComplete"/>.
+/// </summary>
+public sealed record LibraryEntry(
+    string Id,
+    DateTime StartedAt,
+    string Title,
+    string FileName,
+    string Status,
+    bool IsComplete,
+    string DirectoryPath,
+    string AudioPath,
+    string SummaryPath,
+    bool HasSummary,
+    string CardPath,
+    string ImagePath,
+    bool HasImage,
+    string PdfPath,
+    bool HasDerived);
+
+/// <summary>
+/// The recordings library: every recording of the recordings directory with
+/// the display fields the start page needs. Which step is next (and whether
+/// the recording is finished) follows the same idempotency rules as the
+/// processing run (<see cref="TranscriptionProgress.DescribeNext"/>): the
+/// recording's saved profile decides the optional steps, the run-wide
+/// settings are the fallback.
+/// </summary>
+public static class RecordingLibrary
+{
+    /// <summary>
+    /// Every recording in <paramref name="recordingsDir"/>, newest first.
+    /// <paramref name="baseDir"/> holds the saved per-recording settings
+    /// (<see langword="null"/> = no saved settings); <paramref name="profiles"/>
+    /// are the saved profiles a recording can be assigned to.
+    /// </summary>
+    public static IReadOnlyList<LibraryEntry> List(
+        string recordingsDir,
+        string? baseDir = null,
+        IReadOnlyList<Profile>? profiles = null,
+        bool audioEnhance = true,
+        bool speakerAttribution = false)
+    {
+        profiles ??= [];
+        return Recordings.ListLocal(recordingsDir)
+            .OrderByDescending(r => r.StartedAt)
+            .Select(recording => Entry(recording, recordingsDir, baseDir, profiles, audioEnhance, speakerAttribution))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The library entry of one recording (see <see cref="LibraryEntry"/>);
+    /// <paramref name="baseDir"/> holds the saved per-recording settings
+    /// (<see langword="null"/> = no saved settings).
+    /// </summary>
+    public static LibraryEntry Entry(
+        Recordings.LocalRecording recording,
+        string recordingsDir,
+        string? baseDir = null,
+        IReadOnlyList<Profile>? profiles = null,
+        bool audioEnhance = true,
+        bool speakerAttribution = false)
+    {
+        profiles ??= [];
+        var id = recording.Id;
+        // the recording's profile decides the optional steps (the run-wide
+        // settings are the fallback); a deleted profile applies none
+        var saved = baseDir is null ? null : AppState.LoadFileSettings(id, baseDir);
+        var profile = saved?.Profile is { } name
+            ? profiles.FirstOrDefault(p => p.Name == name)
+            : null;
+        var enhanced = Recordings.EnhancedAudioPath(recordingsDir, id);
+        var transcript = Recordings.TranscriptPath(recordingsDir, id);
+        var tsv = Path.ChangeExtension(transcript, null) + ".tsv";
+        var raw = Recordings.RawTranscriptPath(recordingsDir, id);
+        // a transcript no newer than its uncorrected copy has been corrected
+        var corrected = NonEmpty(raw)
+            && File.GetLastWriteTimeUtc(transcript) <= File.GetLastWriteTimeUtc(raw);
+        var summary = Recordings.SummaryPath(recordingsDir, id);
+        var hasSummary = NonEmpty(summary);
+        var status = TranscriptionProgress.DescribeNext(
+            recording with { HasSummary = hasSummary },
+            profile?.AudioEnhance ?? audioEnhance,
+            NonEmpty(enhanced),
+            profile?.SpeakerAttribution ?? speakerAttribution,
+            NonEmpty(tsv) && Diarization.ParseTsv(File.ReadAllText(tsv)).Count > 0,
+            NonEmpty(Diarization.RtFileFor(recordingsDir, id)),
+            profile?.SpellingCorrection ?? false,
+            corrected);
+
+        // the card's title names the recording once there is a card
+        var card = Recordings.SummaryCardPath(recordingsDir, id);
+        var title = NonEmpty(card) ? SummaryCardParser.Parse(File.ReadAllText(card))?.Title : null;
+        var audio = Recordings.FindAudio(recordingsDir, id);
+        var image = Recordings.SummaryImagePath(recordingsDir, id);
+        return new LibraryEntry(
+            id,
+            recording.StartedAt,
+            string.IsNullOrWhiteSpace(title) ? id : title!,
+            audio is null ? id : Path.GetFileName(audio),
+            status,
+            hasSummary,
+            Recordings.RecordingDir(recordingsDir, id),
+            audio ?? Recordings.AudioPath(recordingsDir, id),
+            summary,
+            hasSummary,
+            card,
+            image,
+            NonEmpty(image),
+            Recordings.SummaryPdfPath(recordingsDir, id),
+            RecordingResetter.DerivedFiles(recordingsDir, id).Count > 0);
+    }
+
+    /// <summary>True when the file exists and is not empty.</summary>
+    private static bool NonEmpty(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
+}

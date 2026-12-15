@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Transcribe.App.Settings;
 using Transcribe.App.Wizard;
 using Transcribe.App.Workbench;
@@ -14,14 +16,20 @@ namespace Transcribe.App;
 /// <summary>
 /// The main window. Two modes share the page host and the navigation bar:
 /// the setup wizard (first start / environment problems) and the workbench
-/// (a wizard-like processing run: source, source page, output, processing).
-/// The settings pages (the profiles, the environment check) are non-modal:
-/// they are shown over the current page, which stays alive underneath.
-/// "Check environment" in the header is always available.
+/// (the recordings library, the audio file list, the processing run and a
+/// recording's details). The settings pages (the profiles, the environment
+/// check) are non-modal: they are shown over the current page, which stays
+/// alive underneath. "Check environment" in the header is always available.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private enum Mode { Wizard, Workbench }
+
+    // the workbench pages, by index of _workbenchPages
+    private const int LibraryIndex = 0;
+    private const int FileListIndex = 1;
+    private const int ProcessingIndex = 2;
+    private const int DetailIndex = 3;
 
     private readonly SetupService _service;
     private readonly SetupContext _wizardContext;
@@ -47,6 +55,22 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // The Mica material of Windows 11 app windows (the Settings app
+        // look): the pages sit on it and their items are the cards. On
+        // Windows 10 it falls back to the solid window background.
+        SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+        // The header row is the title bar (AppTitleBar): the window's content
+        // extends into the title bar, so the Mica material reaches the top
+        // edge and only the caption buttons (minimize, maximize, close) are
+        // drawn by the system - the look of the Windows 11 apps. The header's
+        // buttons stay clickable; dragging the rest of the header moves the
+        // window. The tall caption buttons match the 48 px header.
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        }
         // ApplicationIcon embeds the Win32 executable icon, but WinUI does not
         // automatically use it for the title bar/Alt-Tab. Set both via AppWindow.
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"));
@@ -66,7 +90,9 @@ public sealed partial class MainWindow : Window
             // ProcessingPage coalesces these full snapshots before marshalling to the UI thread.
             liveOutput: update => _workbenchCurrent?.ShowLiveOutput(update),
             // the summary card image is rendered offline right after the summary
-            cardImageRenderer: CardImageRenderer.RenderAsync);
+            cardImageRenderer: CardImageRenderer.RenderAsync,
+            // the step that is about to run: the processing page shows its output only
+            stepStarted: update => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowStepStarted(update)));
 
         _wizardPages =
         [
@@ -83,42 +109,36 @@ public sealed partial class MainWindow : Window
             new SourcePage(),
             new LocalPage(this),
             new ProcessingPage(_recordings),
+            new DetailPage(),
         ];
-        ((ProcessingPage)_workbenchPages[2]).RestartRequested += OnRestartRequested;
-        ((ProcessingPage)_workbenchPages[2]).HomeRequested += OnRestartRequested;
+        var processing = (ProcessingPage)_workbenchPages[ProcessingIndex];
+        processing.RestartRequested += OnRestartRequested;
+        processing.HomeRequested += OnRestartRequested;
         // The processing page fills the page area: its MinHeight follows the page
-        // viewport, so the transcript/summary panes and the run log take the
-        // remaining height instead of fixed heights (the page sizes those rows
-        // itself). A maximized window shows every element without scrolling; when
-        // the window is too small for the content the page grows beyond the
-        // viewport and the window scrolls instead of clipping.
-        ((ProcessingPage)_workbenchPages[2]).SetBinding(FrameworkElement.MinHeightProperty, new Microsoft.UI.Xaml.Data.Binding
+        // viewport, so the output pane takes the remaining height instead of a
+        // fixed height (the page sizes that row itself). A maximized window shows
+        // every element without scrolling; when the window is too small for the
+        // content the page grows beyond the viewport and the window scrolls
+        // instead of clipping.
+        processing.SetBinding(FrameworkElement.MinHeightProperty, new Microsoft.UI.Xaml.Data.Binding
         {
             Source = PageScroll,
             Path = new PropertyPath(nameof(ScrollViewer.ViewportHeight)),
         });
-        var library = (SourcePage)_workbenchPages[0];
+        var library = (SourcePage)_workbenchPages[LibraryIndex];
         library.ImportRequested += (_, _) =>
         {
-            _workbenchPages[0].CommitSelection(_workbenchContext);
-            _ = EnterWorkbench(1);
+            _workbenchPages[LibraryIndex].CommitSelection(_workbenchContext);
+            _ = EnterWorkbench(FileListIndex);
         };
-        library.ResumeRequested += (_, item) =>
+        library.ResumeRequested += (_, item) => ResumeRecording(item.Id);
+        ((DetailPage)_workbenchPages[DetailIndex]).ResumeRequested += (_, id) => ResumeRecording(id);
+        library.DetailsRequested += (_, entry) =>
         {
-            // the recording's saved settings stay: its profile decides the
-            // leftover steps (the processing page's "Change profile ..."
-            // button adjusts it before the next run)
-            var settings = AppState.LoadFileSettings(item.Id, _workbenchContext.BaseDir) ?? new FileSettings();
-            _workbenchContext.Items =
-            [
-                new WorkbenchItem(item, item.Id, "resume", true, null)
-                {
-                    Settings = settings,
-                },
-            ];
-            ((ProcessingPage)_workbenchPages[2]).Reset();
-            _ = EnterWorkbench(2);
+            ((DetailPage)_workbenchPages[DetailIndex]).Show(entry);
+            _ = EnterWorkbench(DetailIndex);
         };
+        ((DetailPage)_workbenchPages[DetailIndex]).BackRequested += (_, _) => _ = EnterWorkbench(LibraryIndex);
         _environmentPage = new EnvironmentPage(_service);
         _profilesPage = new ProfilesPage();
         _environmentPage.WizardRequested += OnEnvironmentWizardRequested;
@@ -339,6 +359,12 @@ public sealed partial class MainWindow : Window
 
     private int WorkbenchStepIndex() => _workbenchIndex;
 
+    /// <summary>
+    /// The pages that carry their own buttons (the library, the processing
+    /// page and a recording's details): the nav bar stays hidden on them.
+    /// </summary>
+    private bool PageHasOwnNavigation => _workbenchIndex is LibraryIndex or ProcessingIndex or DetailIndex;
+
     private void UpdateWorkbenchNav()
     {
         // a settings page is over the workbench: its nav (Back only) is up
@@ -347,7 +373,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_workbenchIndex == 0)
+        if (PageHasOwnNavigation)
         {
             NavBar.Visibility = Visibility.Collapsed;
             return;
@@ -355,23 +381,15 @@ public sealed partial class MainWindow : Window
 
         NavBar.Visibility = Visibility.Visible;
         BackButton.Visibility = Visibility.Visible;
-        if (_workbenchIndex == 2)
-        {
-            // the processing page carries its own buttons
-            NavBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         NextButton.Visibility = Visibility.Visible;
-        NavBar.Visibility = Visibility.Visible;
         var steps = WorkbenchSteps();
         var step = WorkbenchStepIndex();
         StepText.Text = $"{steps[step]}  ({step + 1} of {steps.Length})";
-        BackButton.IsEnabled = _workbenchIndex != 0;
+        BackButton.IsEnabled = _workbenchIndex != LibraryIndex;
         // the file list is the last step before the run starts
         SetNextAction(
-            _workbenchIndex == 1 ? "Transcribe" : "Next",
-            _workbenchIndex == 1 ? Symbol.Play : Symbol.Forward);
+            _workbenchIndex == FileListIndex ? "Transcribe" : "Next",
+            _workbenchIndex == FileListIndex ? Symbol.Play : Symbol.Forward);
         NextButton.IsEnabled = _workbenchCurrent?.CanGoForward(_workbenchContext) ?? false;
     }
 
@@ -387,9 +405,30 @@ public sealed partial class MainWindow : Window
     private void OnRestartRequested(object? sender, EventArgs e)
     {
         _workbenchContext.Items.Clear();
-        ((ProcessingPage)_workbenchPages[2]).Reset();
+        ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
         // like the start: a remembered source skips the source page
         _ = EnterWorkbench(WorkbenchEntryPage());
+    }
+
+    /// <summary>
+    /// Processes the steps a recording of the library is still missing (the
+    /// library tile's and the detail view's "Resume processing"): the
+    /// recording's saved settings stay, so its profile decides the leftover
+    /// steps (the processing page's "Change profile ..." button adjusts it
+    /// before the next run).
+    /// </summary>
+    private void ResumeRecording(string id)
+    {
+        var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
+        _workbenchContext.Items =
+        [
+            new WorkbenchItem(new RecordingService.WorkItem(id, "local"), id, "resume", true, null)
+            {
+                Settings = settings,
+            },
+        ];
+        ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
+        _ = EnterWorkbench(ProcessingIndex);
     }
 
     // -- navigation bar -----------------------------------------------------------
@@ -411,7 +450,7 @@ public sealed partial class MainWindow : Window
                 _ = ShowWizardPage(_wizardIndex - 1);
             }
         }
-        else if (_workbenchIndex != 0 && _workbenchIndex != 2)
+        else if (_workbenchIndex == FileListIndex)
         {
             _ = EnterWorkbench(WorkbenchBackTarget());
         }
@@ -442,13 +481,13 @@ public sealed partial class MainWindow : Window
 
         switch (_workbenchIndex)
         {
-            case 0:
-                _ = EnterWorkbench(1);
+            case LibraryIndex:
+                _ = EnterWorkbench(FileListIndex);
                 break;
-            case 1:
+            case FileListIndex:
                 // the file list's "Transcribe" starts the run with the marked files
                 _workbenchCurrent?.CommitSelection(_workbenchContext);
-                _ = EnterWorkbench(2);
+                _ = EnterWorkbench(ProcessingIndex);
                 break;
         }
     }
@@ -492,6 +531,9 @@ public sealed partial class MainWindow : Window
         _settingsCurrent = page;
         SettingsHost.Content = page;
         SettingsCard.Visibility = Visibility.Visible;
+        // the page below stays alive (its run keeps reporting into it) but
+        // is not shown while the settings page is up
+        PageCard.Visibility = Visibility.Collapsed;
         NavBar.Visibility = Visibility.Visible;
         StepText.Text = page.Title;
         BackButton.IsEnabled = true;
@@ -518,6 +560,7 @@ public sealed partial class MainWindow : Window
         _settingsCurrent = null;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
+        PageCard.Visibility = Visibility.Visible;
         return target is { } t
             ? t.Mode == Mode.Wizard ? ShowWizardPage(t.Index) : EnterWorkbench(t.Index)
             : Task.CompletedTask;
@@ -542,6 +585,7 @@ public sealed partial class MainWindow : Window
         _settingsCurrent = null;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
+        PageCard.Visibility = Visibility.Visible;
         await ShowWizardPage(0);
     }
 
