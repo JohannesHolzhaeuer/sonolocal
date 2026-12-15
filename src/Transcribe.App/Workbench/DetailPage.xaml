@@ -30,44 +30,50 @@
                         ToolTipService.ToolTip="The recording's date (the audio file's date until you pick one)"
                         AutomationProperties.Name="recording date" />
         </Grid>
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-            <Button Click="OnBack"
-                    ToolTipService.ToolTip="Back to the recordings"
-                    AutomationProperties.Name="Back to the recordings">
-                <SymbolIcon Symbol="Back" />
-            </Button>
-            <Button Click="OnResume"
-                    ToolTipService.ToolTip="Resume processing: run the steps that are still missing (finished steps are kept)"
-                    AutomationProperties.Name="Resume processing">
-                <SymbolIcon Symbol="Play" />
-            </Button>
-            <Button Click="OnShareOneNote"
-                    ToolTipService.ToolTip="Copy the summary for OneNote (a summary card as its picture, a plain summary as text); switch to OneNote and paste it there with Ctrl+V"
-                    AutomationProperties.Name="Export to OneNote">
-                <SymbolIcon Symbol="Share" />
-            </Button>
-            <Button Click="OnOpenPdf"
-                    ToolTipService.ToolTip="Open the summary card as PDF (summary.pdf)"
-                    AutomationProperties.Name="Open PDF">
-                <SymbolIcon Symbol="OpenFile" />
-            </Button>
-            <Button Click="OnOpenDirectory"
-                    ToolTipService.ToolTip="Open the recording folder in Explorer"
-                    AutomationProperties.Name="Open folder">
-                <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
-            </Button>
-            <Button Click="OnReset"
-                    ToolTipService.ToolTip="Reset: move the generated files (transcript, speaker attribution, summary, card) to the Recycle Bin so the next run starts at the first step; the audio stays"
-                    AutomationProperties.Name="Reset">
-                <SymbolIcon Symbol="Refresh" />
-            </Button>
-            <Button Click="OnDelete"
-                    ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
-                    AutomationProperties.Name="Delete">
-                <SymbolIcon Symbol="Delete" />
-            </Button>
-            <TextBlock x:Name="StatusText" FontSize="12" Opacity="0.75" VerticalAlignment="Center"
-                       Margin="12,0,0,0" TextWrapping="Wrap" />
+        <StackPanel Grid.Row="1" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Click="OnBack"
+                        ToolTipService.ToolTip="Back to the recordings"
+                        AutomationProperties.Name="Back to the recordings">
+                    <SymbolIcon Symbol="Back" />
+                </Button>
+                <Button Click="OnResume"
+                        ToolTipService.ToolTip="Resume processing: run the steps that are still missing (finished steps are kept)"
+                        AutomationProperties.Name="Resume processing">
+                    <SymbolIcon Symbol="Play" />
+                </Button>
+                <Button Click="OnShareOneNote"
+                        ToolTipService.ToolTip="Copy the summary for OneNote (a summary card as its picture, a plain summary as text); switch to OneNote and paste it there with Ctrl+V"
+                        AutomationProperties.Name="Export to OneNote">
+                    <SymbolIcon Symbol="Share" />
+                </Button>
+                <Button Click="OnOpenPdf"
+                        ToolTipService.ToolTip="Open the summary card as PDF (summary.pdf)"
+                        AutomationProperties.Name="Open PDF">
+                    <SymbolIcon Symbol="OpenFile" />
+                </Button>
+                <Button Click="OnOpenDirectory"
+                        ToolTipService.ToolTip="Open the recording folder in Explorer"
+                        AutomationProperties.Name="Open folder">
+                    <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                </Button>
+                <Button Click="OnReset"
+                        ToolTipService.ToolTip="Reset: move the generated files (transcript, speaker attribution, summary, card) to the Recycle Bin so the next run starts at the first step; the audio stays"
+                        AutomationProperties.Name="Reset">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+                <Button Click="OnDelete"
+                        ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
+                        AutomationProperties.Name="Delete">
+                    <SymbolIcon Symbol="Delete" />
+                </Button>
+                <TextBlock x:Name="StatusText" FontSize="12" Opacity="0.75" VerticalAlignment="Center"
+                           Margin="12,0,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+            <!-- how the card gets to OneNote (the copy itself shows no message) -->
+            <TextBlock x:Name="OneNoteHint" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Visibility="Collapsed"
+                       Text="To copy the card to OneNote: click the export button (the share icon), switch to OneNote and press Ctrl+V to paste it."
+                       AutomationProperties.Name="hint: how to copy the card to OneNote" />
         </StackPanel>
         <Grid Grid.Row="2" ColumnSpacing="24">
             <Grid.ColumnDefinitions>

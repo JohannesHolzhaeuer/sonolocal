@@ -54,6 +54,7 @@ public sealed partial class DetailPage : WorkbenchPage
         SummaryText.Text = entry.HasSummary
             ? await File.ReadAllTextAsync(entry.SummaryPath)
             : $"No summary yet - {entry.Status}.";
+        OneNoteHint.Visibility = entry.HasSummary ? Visibility.Visible : Visibility.Collapsed;
         CardImage.Source = null;
         StatusText.Text = "";
         if (!File.Exists(entry.CardPath))
@@ -144,7 +145,9 @@ public sealed partial class DetailPage : WorkbenchPage
         }
 
         StatusText.Text = "Sharing ...";
-        StatusText.Text = await RecordingActions.ShareOneNoteAsync(entry);
+        // a successful copy shows nothing (the hint under the buttons says
+        // how to paste it); only a failure is reported
+        StatusText.Text = await RecordingActions.ShareOneNoteAsync(entry) ?? "";
     }
 
     private async void OnOpenPdf(object sender, RoutedEventArgs e)

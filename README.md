@@ -234,8 +234,9 @@ profile's *additional summarization instructions* are appended to the card
 schema.
 
 In the details view, **OneNote** copies the summary card's picture to the
-clipboard (a plain summary is copied as text): switch to OneNote and paste it
-there with Ctrl+V to insert the picture. The picture shown there (and on the
+clipboard (a plain summary is copied as text) without any message; a hint
+under the buttons says how it goes on: switch to OneNote and paste it there
+with Ctrl+V to insert the picture. The picture shown there (and on the
 recording's tile) is `summary.png`, created offline with WebView2 right after
 the summary and rendered again on demand when it is missing; **PDF** opens
 `summary.pdf` with its default viewer. When the WebView2 runtime is not

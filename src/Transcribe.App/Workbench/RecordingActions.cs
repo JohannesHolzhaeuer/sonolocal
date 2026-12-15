@@ -59,14 +59,17 @@ internal static class RecordingActions
     /// Copies the summary for OneNote: a summary card as its picture
     /// (<c>summary.png</c>; OneNote inserts a picture from the clipboard - it
     /// does not fetch an image out of HTML), a plain summary as text. The user
-    /// switches to OneNote and pastes it there (Ctrl+V). Returns a status line.
+    /// switches to OneNote and pastes it there (Ctrl+V); the detail view says
+    /// so in a hint next to the button, so a successful copy shows nothing.
+    /// Returns the error message when the copy failed, <see langword="null"/>
+    /// otherwise.
     /// </summary>
-    public static async Task<string> ShareOneNoteAsync(LibraryEntry entry)
+    public static async Task<string?> ShareOneNoteAsync(LibraryEntry entry)
     {
         try
         {
-            var copied = await CopySummaryAsync(entry);
-            return copied + " Switch to OneNote and paste it there with Ctrl+V.";
+            await CopySummaryAsync(entry);
+            return null;
         }
         catch (Exception error)
         {
@@ -76,10 +79,9 @@ internal static class RecordingActions
 
     /// <summary>
     /// Copies the summary to the clipboard: the picture of a summary card
-    /// (rendered first when missing), the text of a plain summary. Returns
-    /// what was copied.
+    /// (rendered first when missing), the text of a plain summary.
     /// </summary>
-    private static async Task<string> CopySummaryAsync(LibraryEntry entry)
+    private static async Task CopySummaryAsync(LibraryEntry entry)
     {
         var data = new DataPackage();
         if (File.Exists(entry.CardPath))
@@ -107,14 +109,13 @@ internal static class RecordingActions
                 data.SetBitmap(RandomAccessStreamReference.CreateFromFile(picture));
                 Clipboard.SetContent(data);
                 Clipboard.Flush(); // stays on the clipboard after the app closes
-                return "Summary card picture copied to the clipboard.";
+                return;
             }
         }
 
         data.SetText(await File.ReadAllTextAsync(entry.SummaryPath));
         Clipboard.SetContent(data);
         Clipboard.Flush();
-        return "Summary text copied to the clipboard.";
     }
 
     /// <summary>
