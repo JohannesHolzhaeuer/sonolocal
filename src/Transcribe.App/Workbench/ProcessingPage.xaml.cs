@@ -27,12 +27,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     // the thermal throttle: above the temperature limit (LimitBox, saved in
     // transcribe.json) it pauses the tool process of the current step (see
-    // ProcessControl) until the hottest sensor cooled down; it is driven by
-    // the resource samples (RefreshResourcesAsync)
+    // ProcessControl) until the hottest sensor cooled down; it takes its own
+    // temperature samples for the duration of a run (RunAsync starts them
+    // before the first tool and stops them when the run ends), so the limit
+    // holds whichever page is shown
     private readonly ThermalThrottle _throttle = new();
     private bool _suppressLimitEvents;
 
-    // the throttle's hooks into the process runner (kept for the comparison on unloading)
+    // the throttle's hooks into the process runner (kept for the comparison at the end of a run)
     private readonly Action<Process> _onToolStarted;
     private readonly Action _onToolExited;
 
@@ -180,9 +182,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         // first sample starts the utilization rates (they need two samples)
         _resourceTimer.Start();
         _clockTimer.Start();
-        // the throttle follows the tool processes while the page is shown
-        ProcessControl.Started = _onToolStarted;
-        ProcessControl.Exited = _onToolExited;
         _ = RefreshResourcesAsync();
         RefreshClock();
     }
@@ -191,11 +190,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         _resourceTimer.Stop();
         _clockTimer.Stop();
-        if (ReferenceEquals(ProcessControl.Started, _onToolStarted))
-        {
-            ProcessControl.Started = null;
-            ProcessControl.Exited = null;
-        }
     }
 
     /// <summary>
@@ -282,9 +276,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             GpuLabel.Text = "GPU " + usage.Gpu();
             VramLabel.Text = usage.Vram();
             ResourceBars.Visibility = Visibility.Visible;
-            // the throttle decides with this sample and reports the temperatures
-            var thermal = _throttle.Tick(usage.Temperatures);
-            ThermalText.Text = thermal.Describe();
+            // while a run lasts the throttle's own sampling decides with the
+            // temperatures (it keeps going when another page is shown) and
+            // reports its last status; between runs this sample ticks it, so
+            // the line follows the readings shown
+            var thermal = _running ? _throttle.Status : _throttle.Tick(usage.Temperatures);
+            ThermalText.Text = thermal?.Describe() ?? "";
             ThermalRow.Visibility = Visibility.Visible;
         }
         finally
@@ -400,6 +397,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _running = true;
         var cts = new CancellationTokenSource();
         _cts = cts;
+        // the throttle follows the tools of this run from its very start (a
+        // tool that started before it listened would never be paused) and
+        // samples the temperatures itself while the run lasts (every two
+        // seconds, like the usage line)
+        ProcessControl.Started = _onToolStarted;
+        ProcessControl.Exited = _onToolExited;
+        var sampling = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        _ = Task.Run(() => _throttle.SampleAsync(_resources.ReadTemperatures, TimeSpan.FromSeconds(2), sampling.Token));
         SetButtons();
         ModelDownloadText.Text = "";
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
@@ -486,6 +491,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
         finally
         {
+            _running = false; // the page's own samples tick the throttle again from now on
+            _throttle.Detach(); // resumes a tool the last sample paused
+            if (ReferenceEquals(ProcessControl.Started, _onToolStarted))
+            {
+                ProcessControl.Started = null;
+                ProcessControl.Exited = null;
+            }
+
+            sampling.Cancel();
             _runTimer?.Finish();
             RefreshClock();
             cts.Dispose();

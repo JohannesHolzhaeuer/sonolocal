@@ -82,7 +82,7 @@ packaging are part of this tree.
 │   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
 │   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
 │   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
-│   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis)
+│   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis); samples the sensors itself during a run
 │   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
 │   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
 │   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
@@ -105,7 +105,7 @@ packaging are part of this tree.
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 18)
+│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 19)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
@@ -123,7 +123,7 @@ packaging are part of this tree.
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1290 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1296 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

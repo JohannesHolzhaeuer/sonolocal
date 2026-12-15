@@ -84,9 +84,11 @@ public sealed record ThrottleStatus(Temperatures Temperatures, int? Limit, Throt
 /// through an injectable seam. A <see langword="null"/> limit, or a machine
 /// without a readable temperature sensor, leaves the tool running (<see
 /// cref="ThrottleState.Off"/>). <see cref="Tick"/> is called for every
-/// temperature sample (the caller's sampling clock paces it); a paused
-/// process is resumed when it is detached or the throttle is disposed, so
-/// no tool stays paused.
+/// temperature sample: <see cref="SampleAsync"/> takes the samples itself
+/// every two seconds for as long as a run lasts (so the limit holds while
+/// another page is shown too) and keeps the last result in <see
+/// cref="Status"/>; a paused process is resumed when it is detached or the
+/// throttle is disposed, so no tool stays paused.
 /// </summary>
 public sealed class ThermalThrottle : IDisposable
 {
@@ -116,10 +118,16 @@ public sealed class ThermalThrottle : IDisposable
     }
 
     private readonly Action<Process, bool> _setPaused;
-    private readonly object _gate = new(); // the tool's thread attaches, the sampling thread ticks
+    private readonly object _gate = new(); // the tool's thread attaches, a sampling thread ticks
     private Process? _process;
     private bool _paused;
     private int _disposed;
+
+    /// <summary>
+    /// The result of the last sample (<see cref="Tick"/>), for the processing
+    /// view to show; <see langword="null"/> before the first sample.
+    /// </summary>
+    public ThrottleStatus? Status { get; private set; }
 
     /// <summary>
     /// The highest allowed temperature in °C; <see langword="null"/> (the
@@ -185,6 +193,13 @@ public sealed class ThermalThrottle : IDisposable
 
     private ThrottleStatus TickLocked(Temperatures temperatures)
     {
+        var status = Decide(temperatures);
+        Status = status;
+        return status;
+    }
+
+    private ThrottleStatus Decide(Temperatures temperatures)
+    {
         var hottest = temperatures.Hottest;
         var state = ThrottleState.Off;
         if (Limit is not { } limit || hottest is not { } value)
@@ -217,6 +232,37 @@ public sealed class ThermalThrottle : IDisposable
         return new ThrottleStatus(temperatures, Limit, state);
     }
 
+    /// <summary>
+    /// Takes temperature samples every <paramref name="interval"/> and ticks
+    /// the throttle with each, until <paramref name="cancellationToken"/> is
+    /// cancelled: the sampling of a run. A sample whose probe failed is
+    /// skipped (the next one follows). Cancelling the loop leaves a paused
+    /// tool paused: detach or dispose the throttle when the run ends.
+    /// </summary>
+    public async Task SampleAsync(Func<Temperatures> probe, TimeSpan interval, CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                _ = Tick(probe());
+            }
+            catch (Exception)
+            {
+                // the probe failed: this sample is skipped
+            }
+
+            try
+            {
+                await Task.Delay(interval, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return; // the delay was cancelled: so was the sampling
+            }
+        }
+    }
+
     /// <summary>Resumes a paused tool (the process may have ended meanwhile).</summary>
     public void Dispose()
     {
@@ -232,6 +278,11 @@ public sealed class ThermalThrottle : IDisposable
         }
     }
 
+    /// <summary>
+    /// Pauses the tool once: a further sample at or above the limit leaves it
+    /// paused without a second pause call (the process's threads count their
+    /// suspensions - one more would outlive the single resume).
+    /// </summary>
     private bool Pause()
     {
         if (_process is not { } process)
@@ -239,8 +290,12 @@ public sealed class ThermalThrottle : IDisposable
             return false; // no tool runs: nothing to pause
         }
 
-        _setPaused(process, true);
-        _paused = true;
+        if (!_paused)
+        {
+            _setPaused(process, true);
+            _paused = true;
+        }
+
         return true;
     }
 

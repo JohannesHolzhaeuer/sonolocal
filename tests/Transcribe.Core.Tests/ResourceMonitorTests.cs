@@ -249,6 +249,22 @@ public class ResourceMonitorTests
         Assert.Contains("(0 °C)", usage.Describe());
     }
 
+    [Fact]
+    public void ReadTemperatures_ReadsTheSensorsAlone()
+    {
+        var monitor = new ResourceMonitor(new ResourceMonitor.Seams
+        {
+            CpuTemperature = () => 62.46,
+            GpuTemperature = () => throw new InvalidOperationException("no sensor"),
+        });
+
+        var temperatures = monitor.ReadTemperatures();
+
+        Assert.Equal(62.5, temperatures.Cpu); // one decimal
+        Assert.Null(temperatures.Gpu);
+        Assert.Equal(62.5, temperatures.Hottest);
+    }
+
     [Theory]
     [InlineData(-0.5)]
     [InlineData(150.1)]

@@ -162,6 +162,115 @@ public class ThermalThrottleTests
     }
 
     [Fact]
+    public void Tick_PausesTheToolOnceWhileItStaysHotAndResumesItOnce()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 60 };
+        throttle.Attach(tool);
+
+        // every further sample at or above the limit leaves the tool paused:
+        // the process's threads count their suspensions, so a second pause
+        // would outlive the single resume
+        foreach (var _ in Enumerable.Range(0, 3))
+        {
+            Assert.Equal(ThrottleState.Cooling, throttle.Tick(new(65, 76)).State);
+        }
+
+        Assert.Equal([(tool, true)], seam.Calls);
+        Assert.Equal(ThrottleState.Running, throttle.Tick(new(57, 50)).State);
+        Assert.Equal([(tool, true), (tool, false)], seam.Calls);
+    }
+
+    [Fact]
+    public void Status_IsTheLastSampleAndNothingBeforeTheFirstOne()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 75 };
+        throttle.Attach(tool);
+
+        Assert.Null(throttle.Status);
+        var cooling = throttle.Tick(new(80, 70));
+        Assert.Same(cooling, throttle.Status);
+        var running = throttle.Tick(new(60, 70));
+        Assert.Same(running, throttle.Status);
+    }
+
+    [Fact]
+    public async Task SampleAsync_TicksWithEverySampleUntilItIsCancelled()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 60 };
+        throttle.Attach(tool);
+        var cancellation = new CancellationTokenSource();
+        var readings = new Queue<Temperatures>([new(70, 76), new(70, 76), new(50, 45), new(90, 90)]);
+        Temperatures Probe()
+        {
+            var reading = readings.Dequeue();
+            if (readings.Count == 0)
+            {
+                cancellation.Cancel(); // the sampling ends after this sample
+            }
+
+            return reading;
+        }
+
+        await throttle.SampleAsync(Probe, TimeSpan.Zero, cancellation.Token);
+
+        Assert.Empty(readings); // every sample was taken
+        Assert.Equal([(tool, true), (tool, false), (tool, true)], seam.Calls);
+        Assert.Equal(new(90, 90), throttle.Status?.Temperatures); // the status of the last sample
+        Assert.Equal(ThrottleState.Cooling, throttle.Status?.State);
+        throttle.Detach(); // resumes the tool the last sample paused
+        Assert.Equal([(tool, true), (tool, false), (tool, true), (tool, false)], seam.Calls);
+    }
+
+    [Fact]
+    public async Task SampleAsync_SkipsASampleWhoseProbeFailed()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 60 };
+        throttle.Attach(tool);
+        var cancellation = new CancellationTokenSource();
+        var calls = 0;
+        Temperatures Probe()
+        {
+            if (++calls == 1)
+            {
+                throw new InvalidOperationException("no sensor");
+            }
+
+            cancellation.Cancel(); // the sampling ends after this sample
+            return new(70, 76);
+        }
+
+        await throttle.SampleAsync(Probe, TimeSpan.Zero, cancellation.Token);
+
+        Assert.Equal(2, calls); // the failed sample did not end the sampling
+        Assert.Equal([(tool, true)], seam.Calls);
+        Assert.Equal(new(70, 76), throttle.Status?.Temperatures); // the status of the sample that worked
+    }
+
+    [Fact]
+    public async Task SampleAsync_TakesNoSampleWhenItIsCancelledUpfront()
+    {
+        var seam = new PauseSeam();
+        using var tool = new Process();
+        var throttle = new ThermalThrottle(seam.SetPaused) { Limit = 60 };
+        throttle.Attach(tool);
+        var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await throttle.SampleAsync(() => new(90, 90), TimeSpan.Zero, cancellation.Token);
+
+        Assert.Null(throttle.Status);
+        Assert.Empty(seam.Calls);
+    }
+
+    [Fact]
     public void AttachAndDetach_ResumeAPausedTool()
     {
         var seam = new PauseSeam();

@@ -252,6 +252,7 @@ public sealed class ResourceMonitor
         var (used, total) = ReadMemory();
         var cpu = ReadCpu();
         var gpu = ReadGpu();
+        var temperatures = ReadTemperatures();
         return new ResourceUsage(
             cpu,
             used,
@@ -260,9 +261,17 @@ public sealed class ResourceMonitor
             gpu?.DedicatedBytes,
             gpu is null ? null : ReadDedicatedTotal(),
             gpu?.SharedBytes,
-            ReadTemperature(_cpuTemperature),
-            ReadTemperature(_gpuTemperature));
+            temperatures.Cpu,
+            temperatures.Gpu);
     }
+
+    /// <summary>
+    /// The two temperatures alone, in °C - the thermal throttle's own
+    /// sampling between the usage samples reads no utilization rates. A
+    /// sensor's value is <see langword="null"/> when it is missing or failed.
+    /// </summary>
+    public Temperatures ReadTemperatures() =>
+        new(ReadTemperature(_cpuTemperature), ReadTemperature(_gpuTemperature));
 
     /// <summary>
     /// A temperature probe's value in °C, or <see langword="null"/> when it

@@ -199,7 +199,8 @@ administrator rights) the temperatures join the CPU and GPU readings, and a
 **temperature limit** can be set: when the hottest sensor reaches it, the
 tool of the current step pauses until the temperature dropped a few degrees
 below the limit again, so the machine stays below it while a long
-transcription runs. Without a readable sensor the limit says so. A progress
+transcription runs (the limit is watched for the whole run, whichever page
+is shown). Without a readable sensor the limit says so. A progress
 percentage is shown for every step that can be measured: ffmpeg conversion
 and enhancement report the encoded position over the source's duration,
 Whisper reports its own percentage, and the spelling correction counts the
