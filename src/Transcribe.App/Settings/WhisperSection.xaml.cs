@@ -21,15 +21,16 @@ public sealed partial class WhisperSection : SettingsSection
     }
 
     private readonly SettingsPage _hub;
+    private readonly DownloadDisplay _downloads;
     private WorkbenchContext? _context;
     private bool _busy;
     private bool _loading;
-    private string _lastLine = "";
 
     public WhisperSection(SettingsPage hub)
     {
         InitializeComponent();
         _hub = hub;
+        _downloads = new DownloadDisplay(BusyBar, ResultText);
         ModelBox.ItemsSource = Models.WhisperModels.Select(m => new ModelChoice(m)).ToList();
     }
 
@@ -83,8 +84,8 @@ public sealed partial class WhisperSection : SettingsSection
         var status = await _hub.Service.EnsureToolAsync(
             "whisper", state.WhisperBackend, state.System,
             milestone: log,
-            downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
-                ResultText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"),
+            downloadProgress: (done, total) => DispatcherQueue.TryEnqueue(
+                () => _downloads.Show("whisper.cpp", done, total)),
             force: _hub.HasUpdate("whisper"));
         ResultText.Text = status.Ok
             ? $"whisper.cpp {status.Version} is ready."
@@ -102,9 +103,8 @@ public sealed partial class WhisperSection : SettingsSection
 
         var store = new ModelStore(
             state.BaseDir, milestone: log, modelsDir: state.ModelsDir,
-            downloadProgress: p => DispatcherQueue.TryEnqueue(() =>
-                ResultText.Text = $"{p.Model.Name}: {Provisioner.HumanSize(p.BytesDownloaded)}"
-                    + (p.TotalBytes is { } total ? $" of {Provisioner.HumanSize(total)}" : "")));
+            downloadProgress: p => DispatcherQueue.TryEnqueue(
+                () => _downloads.Show(p.Model.Name, p.BytesDownloaded, p.TotalBytes)));
         return store.EnsureAsync(model);
     }
 
@@ -183,8 +183,8 @@ public sealed partial class WhisperSection : SettingsSection
         {
             await action(line => DispatcherQueue.TryEnqueue(() =>
             {
-                _lastLine = line;
                 LogText.Text += line + Environment.NewLine;
+                _downloads.Stop(); // the action's next line: a download that ran is over
             }));
         }
         catch (Exception exc)

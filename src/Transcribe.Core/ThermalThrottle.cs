@@ -24,6 +24,23 @@ public sealed record Temperatures(double? Cpu, double? Gpu)
     /// </summary>
     public string? HottestSensor =>
         Hottest is null ? null : Cpu is { } cpu && (Gpu is not { } gpu || cpu >= gpu) ? "CPU" : "GPU";
+
+    /// <summary>
+    /// The readings as one line, e.g. "CPU 62 °C · GPU 48 °C" (a missing
+    /// sensor is left out), or "no temperature sensor available" when none
+    /// was read.
+    /// </summary>
+    public string Describe() =>
+        Hottest is null
+            ? "no temperature sensor available"
+            : string.Join(" · ", new[] { Describe("CPU", Cpu), Describe("GPU", Gpu) }.Where(part => part.Length > 0));
+
+    private static string Describe(string sensor, double? temperature) =>
+        temperature is { } value ? $"{sensor} {Degrees(value)}" : "";
+
+    /// <summary>A temperature for the display: "62 °C" (rounded, invariant culture).</summary>
+    public static string Degrees(double value) =>
+        Math.Round(value).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " °C";
 }
 
 /// <summary>The state of the <see cref="ThermalThrottle"/> after a sample.</summary>
@@ -56,22 +73,28 @@ public sealed record ThrottleStatus(Temperatures Temperatures, int? Limit, Throt
             return "no temperature sensor available";
         }
 
-        var temps = string.Join(" · ", new[] { Describe("CPU", Temperatures.Cpu), Describe("GPU", Temperatures.Gpu) }
-            .Where(part => part.Length > 0));
+        var temps = Temperatures.Describe();
         return Limit is not { } limit
             ? $"{temps} · no limit"
             : State switch
             {
-                ThrottleState.Cooling => $"cooling down: {Degrees(hottest)} ({Temperatures.HottestSensor}) above the limit of {Degrees(limit)} - resumes below {Degrees(limit - ThermalThrottle.ResumeBelowLimit)}",
-                _ => $"{temps} · limit {Degrees(limit)}",
+                ThrottleState.Cooling => $"cooling down: {Temperatures.Degrees(hottest)} ({Temperatures.HottestSensor}) above the limit of {Temperatures.Degrees(limit)} - resumes below {Temperatures.Degrees(limit - ThermalThrottle.ResumeBelowLimit)}",
+                _ => $"{temps} · limit {Temperatures.Degrees(limit)}",
             };
     }
+}
 
-    private static string Describe(string sensor, double? temperature) =>
-        temperature is { } value ? $"{sensor} {Degrees(value)}" : "";
+/// <summary>One entry of the lists the temperature limit is picked from.</summary>
+/// <param name="Limit">The limit in °C, or <see langword="null"/> for no limit.</param>
+/// <param name="Text">The entry's text: "50 °C" or "No limit".</param>
+public sealed record TemperatureLimitChoice(int? Limit, string Text)
+{
+    /// <summary>The entry for a limit: "<see cref="Limit"/> °C", or "No limit" without one.</summary>
+    public static TemperatureLimitChoice Of(int? limit) =>
+        new(limit, limit is { } value ? $"{value} °C" : "No limit");
 
-    private static string Degrees(double value) =>
-        Math.Round(value).ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " °C";
+    /// <summary>The list item's text.</summary>
+    public override string ToString() => Text;
 }
 
 /// <summary>
@@ -117,6 +140,14 @@ public sealed class ThermalThrottle : IDisposable
         return choices;
     }
 
+    /// <summary>
+    /// The entries the user picks the limit from, for the lists of the
+    /// processing view and the settings: "No limit" first, then every
+    /// <see cref="LimitChoices"/> entry as "50 °C" ...
+    /// </summary>
+    public static IReadOnlyList<TemperatureLimitChoice> LimitOptions(int? saved) =>
+        [TemperatureLimitChoice.Of(null), .. LimitChoices(saved).Select(c => TemperatureLimitChoice.Of(c))];
+
     private readonly Action<Process, bool> _setPaused;
     private readonly object _gate = new(); // the tool's thread attaches, a sampling thread ticks
     private Process? _process;
@@ -131,9 +162,31 @@ public sealed class ThermalThrottle : IDisposable
 
     /// <summary>
     /// The highest allowed temperature in °C; <see langword="null"/> (the
-    /// default) = no limit. May change between samples.
+    /// default) = no limit. May change between samples; <see cref="LimitChanged"/>
+    /// tells when it does.
     /// </summary>
-    public int? Limit { get; set; }
+    public int? Limit
+    {
+        get => _limit;
+        set
+        {
+            if (value == _limit)
+            {
+                return;
+            }
+
+            _limit = value;
+            LimitChanged?.Invoke(value);
+        }
+    }
+
+    private int? _limit;
+
+    /// <summary>
+    /// Raised on the thread that changed <see cref="Limit"/> with the new
+    /// value, so every place that shows or picks the limit shows the same one.
+    /// </summary>
+    public event Action<int?>? LimitChanged;
 
     /// <summary>
     /// The tool process the throttle pauses; <see langword="null"/> while

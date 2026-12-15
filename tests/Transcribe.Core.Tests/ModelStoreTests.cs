@@ -325,6 +325,77 @@ public class ModelStoreTests
             }
 
             [Fact]
+            public async Task EnsureAsync_ReportsAByteSnapshotEverySecondBetweenPercentChanges()
+            {
+                using var dir = new TempDir();
+                var reported = new List<ModelDownloadProgress>();
+                var clock = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+                var start = clock;
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, progress, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1]);
+                        progress?.Invoke(0, 1000); // the first snapshot
+                        progress?.Invoke(5, 1000); // the same percent right away: too soon
+                        clock += TimeSpan.FromMilliseconds(600);
+                        progress?.Invoke(10, 1000); // 1 %: a new percent reports at once
+                        clock += TimeSpan.FromMilliseconds(200);
+                        progress?.Invoke(11, 1000); // too soon
+                        clock += TimeSpan.FromMilliseconds(900);
+                        progress?.Invoke(12, 1000); // 1.1 s after the last report: reports
+                        clock += TimeSpan.FromMilliseconds(300);
+                        progress?.Invoke(13, 1000); // too soon
+                        clock += TimeSpan.FromMilliseconds(900);
+                        progress?.Invoke(14, 1000); // 1.2 s: reports
+                        clock += TimeSpan.FromMilliseconds(100);
+                        progress?.Invoke(150, 1000); // 15 %: reports although just reported
+                        return Task.FromResult("sha");
+                    },
+                    downloadProgress: reported.Add,
+                    now: () => clock);
+
+                await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
+
+                Assert.Equal([0, 10, 12, 14, 150], reported.Select(r => r.BytesDownloaded));
+                Assert.Equal(
+                    [start, start + TimeSpan.FromMilliseconds(600), start + TimeSpan.FromMilliseconds(1700),
+                     start + TimeSpan.FromMilliseconds(2900), start + TimeSpan.FromMilliseconds(3000)],
+                    reported.Select(r => r.At));
+                Assert.All(reported, r => Assert.Equal(1000, r.TotalBytes));
+            }
+
+            [Fact]
+            public async Task EnsureAsync_ReportsADownloadOfUnknownSizeOnceASecond()
+            {
+                using var dir = new TempDir();
+                var reported = new List<ModelDownloadProgress>();
+                var percents = new List<double?>();
+                var clock = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, progress, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1]);
+                        progress?.Invoke(0, null);
+                        clock += TimeSpan.FromMilliseconds(500);
+                        progress?.Invoke(10, null); // too soon
+                        clock += TimeSpan.FromMilliseconds(700);
+                        progress?.Invoke(20, null); // 1.2 s: reports
+                        return Task.FromResult("sha");
+                    },
+                    progress: percents.Add,
+                    downloadProgress: reported.Add,
+                    now: () => clock);
+
+                await store.EnsureAsync(Whisper, cancellationToken: TestContext.Current.CancellationToken);
+
+                Assert.Equal([0, 20], reported.Select(r => r.BytesDownloaded));
+                Assert.All(reported, r => Assert.Null(r.TotalBytes));
+                Assert.Equal([null], percents); // the percent is unknown: told once
+            }
+
+            [Fact]
             public async Task EnsureAsync_DownloadsOnlyMissingSplitShards()
             {
                 using var dir = new TempDir();

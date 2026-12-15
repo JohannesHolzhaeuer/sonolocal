@@ -49,8 +49,9 @@ public sealed class SetupService
     /// <paramref name="backendsByTool"/> holds the backend per tool (the two
     /// do not always share one - e.g. llama on an Intel GPU runs SYCL while
     /// whisper runs Vulkan/CPU); a tool without an entry uses the CPU
-    /// backend. Reports milestone lines and current-download byte counts
-    /// through the callbacks. <paramref name="forceToolUpdates"/> names installed
+    /// backend. Reports milestone lines and each download's progress (the
+    /// bytes received so far and the total size) through the callbacks.
+    /// <paramref name="forceToolUpdates"/> names installed
     /// tools to replace with the newest usable release even when their checks pass.
     /// </summary>
     public async Task<IReadOnlyList<ToolStatus>> EnsureToolsAsync(
@@ -58,7 +59,7 @@ public sealed class SetupService
         SystemInfo system,
         bool dryRun = false,
         Action<string>? milestone = null,
-        Action<long>? downloadProgress = null,
+        Action<long, long?>? downloadProgress = null,
         Provisioner? provisioner = null,
         IReadOnlyCollection<string>? forceToolUpdates = null)
     {
@@ -88,7 +89,7 @@ public sealed class SetupService
         SystemInfo system,
         bool dryRun = false,
         Action<string>? milestone = null,
-        Action<long>? downloadProgress = null,
+        Action<long, long?>? downloadProgress = null,
         Provisioner? provisioner = null,
         bool force = false)
     {
@@ -107,7 +108,7 @@ public sealed class SetupService
     }
 
     [ExcludeFromCodeCoverage] // default wiring around the network seams; covered via injected Provisioner
-    private Provisioner CreateProvisioner(Action<string> milestone, Action<long>? downloadProgress) =>
+    private Provisioner CreateProvisioner(Action<string> milestone, Action<long, long?>? downloadProgress) =>
         new(
             BaseDir,
             milestone: milestone,
@@ -117,7 +118,7 @@ public sealed class SetupService
                     uri, dest, (done, total) =>
                     {
                         progress?.Invoke(done, total);
-                        downloadProgress(done);
+                        downloadProgress(done, total);
                     }, ct));
 
     /// <summary>

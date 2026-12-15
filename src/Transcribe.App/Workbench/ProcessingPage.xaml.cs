@@ -32,7 +32,13 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     // before the first tool and stops them when the run ends), so the limit
     // holds whichever page is shown
     private readonly ThermalThrottle _throttle = new();
-    private bool _suppressLimitEvents;
+
+    // the current model download's estimate (speed, time left) for the bar and
+    // the line under it (ShowModelDownloadProgress); the bar shows the
+    // download's exact progress while the file comes in and the step's own
+    // progress takes over afterwards (EndDownload)
+    private readonly DownloadRate _downloadRate = new();
+    private bool _downloading;
 
     // the throttle's hooks into the process runner (kept for the comparison at the end of a run)
     private readonly Action<Process> _onToolStarted;
@@ -97,6 +103,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _recordings = recordings;
         _onToolStarted = _throttle.Attach;
         _onToolExited = _throttle.Detach;
+        // a limit picked in the settings applies to this throttle (also in
+        // the middle of a run); the box follows it - its own change only
+        // re-selects its entry
+        _throttle.LimitChanged += limit => DispatcherQueue.TryEnqueue(() => SelectLimit(limit));
         _cpuBars = new UsageBars(CpuBarsStrip, CpuBars);
         _ramBars = new UsageBars(RamBarsStrip, RamBars);
         _gpuBars = new UsageBars(GpuBarsStrip, GpuBars);
@@ -121,23 +131,21 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// <summary>Whether inference is running and its local tool files must remain untouched.</summary>
     internal bool IsRunning => _running;
 
+    /// <summary>The run's temperature limit owner (shared with the settings' temperature section).</summary>
+    internal ThermalThrottle Throttle => _throttle;
+
     public override bool CanGoForward(WorkbenchContext context) => false;
 
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
-        // the saved limit (once): the list is built from it and the box
-        // applies the selected entry to the throttle itself
-        if (!_suppressLimitEvents && LimitBox.Items.Count == 0)
+        // the list (once) from the limit in effect - the saved one, applied
+        // when the main window was created - and the box shows it; the box
+        // applies a later selection to the throttle itself
+        if (LimitBox.Items.Count == 0)
         {
-            _suppressLimitEvents = true;
-            var saved = AppState.Load(context.BaseDir)?.MaxTemperature;
-            var items = LimitItems(saved);
-            LimitBox.ItemsSource = items;
-            LimitBox.SelectedItem = saved is { } value
-                ? items.First(i => i.Limit == value)
-                : items[0];
-            _suppressLimitEvents = false;
+            LimitBox.ItemsSource = ThermalThrottle.LimitOptions(_throttle.Limit);
+            SelectLimit(_throttle.Limit);
         }
 
         if (!_started && context.Items.Count > 0)
@@ -199,33 +207,25 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// </summary>
     private void OnLimitChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (LimitBox.SelectedItem is not LimitItem item)
+        // the box shows the limit in effect when the section loads: that
+        // selection is not a change (the event may arrive after the load)
+        if (LimitBox.SelectedItem is not TemperatureLimitChoice item || item.Limit == _throttle.Limit)
         {
             return;
         }
 
         var limit = item.Limit;
         _throttle.Limit = limit;
-        if (_suppressLimitEvents || _context is not { } context)
+        if (_context is not { } context)
         {
-            return; // the saved value is only applied, not saved again
+            return;
         }
 
         AppState.SaveMaxTemperature(limit, context.BaseDir);
     }
 
-    /// <summary>The entries of the limit list: "no limit", then every choice with its unit.</summary>
-    private static List<LimitItem> LimitItems(int? saved) =>
-    [
-        new LimitItem(null, "No limit"),
-        .. ThermalThrottle.LimitChoices(saved).Select(c => new LimitItem(c, $"{c} °C")),
-    ];
-
-    /// <summary>One entry of the limit list: the limit in °C (<see langword="null"/> = no limit) and its text.</summary>
-    private sealed record LimitItem(int? Limit, string Text)
-    {
-        public override string ToString() => Text;
-    }
+    /// <summary>Shows the throttle's limit in the box (it changed elsewhere), without saving it again.</summary>
+    private void SelectLimit(int? limit) => LimitBox.SelectedItem = TemperatureLimitChoice.Of(limit);
 
     /// <summary>
     /// Shows the run's clock: the time elapsed since the run started and - as
@@ -600,6 +600,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// </summary>
     public override void ShowStepStarted(ProcessingStepUpdate update)
     {
+        EndDownload();
         var (label, kind) = StepView(update.Step);
         if (_stepRecordingId != update.RecordingId)
         {
@@ -693,23 +694,52 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     public override void ShowMilestone(string line)
     {
         ModelDownloadText.Text = "";
+        // a new line of the run: the next download (another file, a retry)
+        // starts with a fresh estimate
+        EndDownload();
         StatusText.Text = line;
         Log(line);
     }
 
     /// <summary>A step without a text output shows the tool's lines in its pane.</summary>
-    public override void ShowLogLine(string line) => Log(line);
+    public override void ShowLogLine(string line)
+    {
+        EndDownload(); // the tool runs: its output replaces the download's progress
+        Log(line);
+    }
 
+    /// <summary>
+    /// A model download's progress: the bar shows the file's exact progress
+    /// (it spins while the server does not tell the size) and the line under
+    /// it the bytes, the percentage, the speed and the time left.
+    /// </summary>
     public override void ShowModelDownloadProgress(ModelDownloadProgress progress)
     {
-        var total = progress.TotalBytes is { } totalBytes
-            ? $" / {Provisioner.HumanSize(totalBytes)}"
-            : "";
-        var percent = Provisioner.Percent(progress.BytesDownloaded, progress.TotalBytes) is { } p
-            ? $" ({p}%)"
-            : "";
-        ModelDownloadText.Text = $"Downloading {progress.Model.Name}: "
-            + $"{Provisioner.HumanSize(progress.BytesDownloaded)}{total}{percent}";
+        _downloading = true;
+        _downloadRate.Update(progress);
+        var percent = Provisioner.Percent(progress.BytesDownloaded, progress.TotalBytes);
+        ProgressBar.IsIndeterminate = percent is null;
+        ProgressBar.Value = percent ?? 0;
+        ProgressText.Text = percent is { } p ? $"{p}%" : "";
+        ModelDownloadText.Text = $"Downloading {progress.Model.Name}: {_downloadRate.Describe()}";
+    }
+
+    /// <summary>
+    /// Hands the bar back to the step once a download ended (the step's own
+    /// progress follows); nothing is shown while no download runs.
+    /// </summary>
+    private void EndDownload()
+    {
+        if (!_downloading)
+        {
+            return;
+        }
+
+        _downloading = false;
+        _downloadRate.Clear();
+        ProgressBar.IsIndeterminate = true;
+        ProgressBar.Value = 0;
+        ProgressText.Text = "";
     }
 
     /// <summary>
@@ -746,6 +776,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         if (batch.Count > 0)
         {
+            EndDownload(); // the tool writes its output: the download is over
             var id = batch[0].RecordingId;
             var shownKind = _step is { } step ? StepView(step).Kind : null;
             foreach (var update in batch)
@@ -781,6 +812,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     public override void ShowProgress(double? percent)
     {
+        EndDownload(); // the step's own progress replaces the download's
         if (percent is null)
         {
             ProgressBar.IsIndeterminate = true;

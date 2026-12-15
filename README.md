@@ -143,11 +143,18 @@ selected section's content on the right.
   the tool is missing or a newer release is available), **Download model** for
   the selected model and **Test model**, which runs the model once where it
   will run (whisper transcribes a few seconds of silence, llama answers a
-  one-line prompt) and reports how long it took.
+  one-line prompt) and reports how long it took. A download shows its exact
+  progress: the bytes received of the file's size, the percentage, the speed
+  and the estimated time left (the bar spins only while the server does not
+  tell the size).
 * **Huggingface**: the access token the speaker attribution needs to download
   pyannote's models (shown masked once saved).
 * **Pyannote**: the status of the speaker attribution, whether recordings
   without a profile get speaker labels, and **Set up / update pyannote**.
+* **Temperature**: the CPU and GPU temperatures as they are read right now
+  (refreshed every two seconds while the section is shown) and the
+  **temperature limit** the processing keeps the machine below (see below);
+  the processing view's limit list shows the same value.
 * **Profiles**: the profile selection and management (see below).
 
 ## Local recordings workbench
@@ -226,11 +233,16 @@ administrator rights) the temperatures join the CPU and GPU readings, and a
 tool of the current step pauses until the temperature dropped a few degrees
 below the limit again, so the machine stays below it while a long
 transcription runs (the limit is watched for the whole run, whichever page
-is shown). Without a readable sensor the limit says so. A progress
+is shown; it is picked in the processing view or in the settings' Temperature
+section). Without a readable sensor the limit says so. A progress
 percentage is shown for every step that can be measured: ffmpeg conversion
 and enhancement report the encoded position over the source's duration,
 Whisper reports its own percentage, and the spelling correction counts the
-corrected characters against the transcript's length. While the spelling
+corrected characters against the transcript's length. A model that has to
+be downloaded first shows the download's exact progress instead: the bar
+fills with the file's bytes and the line under it names the bytes received
+of the size, the percentage, the speed and the estimated time left (the bar
+spins only while the server does not tell the size). While the spelling
 correction runs, the corrected part of the transcript is highlighted in light
 green and the not yet corrected rest follows below it; the pane keeps that
 boundary in view while the model writes, and the errors found so far (the

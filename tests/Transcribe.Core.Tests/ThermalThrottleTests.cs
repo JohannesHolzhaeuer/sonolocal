@@ -57,6 +57,48 @@ public class ThermalThrottleTests
     }
 
     [Fact]
+    public void LimitOptions_StartWithNoLimitAndNameEveryChoiceWithItsUnit()
+    {
+        var options = ThermalThrottle.LimitOptions(null).ToList();
+        Assert.Equal(12, options.Count);
+        Assert.Equal(new TemperatureLimitChoice(null, "No limit"), options[0]);
+        Assert.Equal(new TemperatureLimitChoice(50, "50 °C"), options[1]);
+        Assert.Equal(new TemperatureLimitChoice(100, "100 °C"), options[^1]);
+        Assert.Equal("No limit", options[0].ToString());
+        Assert.Equal("50 °C", options[1].ToString());
+
+        // a saved limit outside the regular steps is among them
+        Assert.Contains(ThermalThrottle.LimitOptions(73), o => o.Limit == 73 && o.Text == "73 °C");
+        Assert.Equal("No limit", TemperatureLimitChoice.Of(null).Text);
+        Assert.Equal(new TemperatureLimitChoice(75, "75 °C"), TemperatureLimitChoice.Of(75)); // value equality: a box selects by it
+    }
+
+    [Fact]
+    public void Limit_TellsItsChangesAndStaysQuietForTheSameValue()
+    {
+        var changes = new List<int?>();
+        var throttle = new ThermalThrottle();
+        throttle.LimitChanged += changes.Add;
+
+        throttle.Limit = 75;
+        throttle.Limit = 75; // the same value again: nobody is told
+        throttle.Limit = null;
+
+        Assert.Equal([75, null], changes);
+        Assert.Null(throttle.Limit);
+    }
+
+    [Fact]
+    public void Temperatures_DescribeTheReadingsOfBothSensors()
+    {
+        Assert.Equal("CPU 62 °C · GPU 48 °C", new Temperatures(62.4, 48.2).Describe());
+        Assert.Equal("CPU 62 °C", new Temperatures(62, null).Describe());
+        Assert.Equal("GPU 48 °C", new Temperatures(null, 47.6).Describe());
+        Assert.Equal("no temperature sensor available", new Temperatures(null, null).Describe());
+        Assert.Equal("75 °C", Temperatures.Degrees(74.6));
+    }
+
+    [Fact]
     public void Tick_WithoutALimitLeavesTheToolRunning()
     {
         var seam = new PauseSeam();

@@ -89,7 +89,8 @@ public class ModelTestTests
             },
             threads: 4,
             scratchDir: dir.Path,
-            onLogLine: lines.Add);
+            onLogLine: lines.Add,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Ok);
         Assert.True(result.Seconds >= 0);
@@ -109,7 +110,8 @@ public class ModelTestTests
             "whisper-cli", "ggml-base.bin",
             (_, _, _) => (1, "error: failed to load model"),
             threads: 2,
-            scratchDir: Path.Combine(new TempDir().Path, "scratch"));
+            scratchDir: Path.Combine(new TempDir().Path, "scratch"),
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Ok);
         Assert.Equal("whisper exited with code 1: error: failed to load model", result.Detail);
@@ -129,7 +131,8 @@ public class ModelTestTests
                 return (0, "Hello there!");
             },
             threads: 2,
-            scratchDir: dir.Path);
+            scratchDir: dir.Path,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Ok);
         Assert.Equal("ok in 0.0 s", result.Describe());
@@ -157,7 +160,8 @@ public class ModelTestTests
             },
             threads: 2,
             scratchDir: dir.Path,
-            onLogLine: lines.Add);
+            onLogLine: lines.Add,
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(result.Ok);
         Assert.Equal(2, commands.Count);
@@ -180,7 +184,8 @@ public class ModelTestTests
                 return (2, "llama_model_load: error loading model");
             },
             threads: 2,
-            scratchDir: Path.Combine(new TempDir().Path, "scratch"));
+            scratchDir: Path.Combine(new TempDir().Path, "scratch"),
+            cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(result.Ok);
         Assert.Equal("llama exited with code 2: llama_model_load: error loading model", result.Detail);
@@ -194,9 +199,11 @@ public class ModelTestTests
         try
         {
             var whisper = ModelTest.TestWhisper(
-                "whisper-cli", "ggml-base.bin", (_, _, _) => (0, ""), threads: 2);
+                "whisper-cli", "ggml-base.bin", (_, _, _) => (0, ""), threads: 2,
+                cancellationToken: TestContext.Current.CancellationToken);
             var llama = ModelTest.TestLlama(
-                "llama-cli", "model.gguf", null, (_, _, _) => (0, ""), threads: 2);
+                "llama-cli", "model.gguf", null, (_, _, _) => (0, ""), threads: 2,
+                cancellationToken: TestContext.Current.CancellationToken);
 
             Assert.True(whisper.Ok);
             Assert.True(llama.Ok);

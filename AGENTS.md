@@ -75,7 +75,7 @@ packaging are part of this tree.
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
 │   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
-│   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte progress
+│   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte snapshots (per percent change and per second, with their time)
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
 │   ├── Recordings.cs                # local audio input, per-recording layout and library listing
 │   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths)
@@ -84,6 +84,7 @@ packaging are part of this tree.
 │   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
 │   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis); samples the sensors itself during a run
 │   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
+│   ├── DownloadRate.cs             # a download's speed (10 s window) and time left from the byte snapshots; the display line
 │   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
 │   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
@@ -122,11 +123,11 @@ packaging are part of this tree.
 │   ├── Settings/                    # the settings page (SettingsPage: a section list on the left like the
 │   │                                #   Windows Settings app) + SettingsSection base, SettingsState (the shared
 │   │                                #   machine/tool/settings snapshot) and the sections Info, Directories,
-│   │                                #   Whisper, Llama, HuggingFace, Pyannote, Profiles
+│   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1310 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1326 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

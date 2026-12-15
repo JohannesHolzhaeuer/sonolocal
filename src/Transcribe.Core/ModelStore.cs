@@ -1,7 +1,13 @@
 namespace Transcribe.Core;
 
-/// <summary>The byte-level progress of one model download.</summary>
-public sealed record ModelDownloadProgress(ModelInfo Model, long BytesDownloaded, long? TotalBytes);
+/// <summary>
+/// The byte-level progress of one model download at a moment (<see cref="At"/>):
+/// the bytes received so far and the file's total size (<see langword="null"/>
+/// when the server does not tell). Reported on every percent change and at
+/// least once a second in between, so the speed and the time left can be
+/// estimated (<see cref="DownloadRate"/>).
+/// </summary>
+public sealed record ModelDownloadProgress(ModelInfo Model, long BytesDownloaded, long? TotalBytes, DateTimeOffset? At = null);
 
 /// <summary>
 /// Downloads and caches the inference models under
@@ -20,11 +26,20 @@ public sealed class ModelStore
     /// <summary>Initial attempt plus two automatic resumes after a transient failure.</summary>
     public const int MaxDownloadAttempts = 3;
 
+    /// <summary>
+    /// How often the byte-level progress (<see cref="ModelDownloadProgress"/>)
+    /// is reported between two percent changes at the least: a large model
+    /// takes minutes per percent, and the speed and the time left are
+    /// estimated from the snapshots' times.
+    /// </summary>
+    public static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(1);
+
     private readonly Provisioner.DownloadFile _downloadFile;
     private readonly Action<string> _milestone;
     private readonly Action<double?>? _progress;
     private readonly Action<ModelDownloadProgress>? _downloadProgress;
     private readonly Func<TimeSpan, CancellationToken, Task> _retryDelay;
+    private readonly Func<DateTimeOffset> _now;
 
     /// <summary>Base directory (e.g. <c>%APPDATA%\transcribe</c>).</summary>
     public string BaseDir { get; }
@@ -39,7 +54,8 @@ public sealed class ModelStore
         Action<double?>? progress = null,
         string? modelsDir = null,
         Action<ModelDownloadProgress>? downloadProgress = null,
-        Func<TimeSpan, CancellationToken, Task>? retryDelay = null)
+        Func<TimeSpan, CancellationToken, Task>? retryDelay = null,
+        Func<DateTimeOffset>? now = null)
     {
         BaseDir = baseDir;
         ModelsDir = modelsDir ?? ModelsRoot(baseDir);
@@ -48,6 +64,7 @@ public sealed class ModelStore
         _progress = progress;
         _downloadProgress = downloadProgress;
         _retryDelay = retryDelay ?? Task.Delay;
+        _now = now ?? (() => DateTimeOffset.Now);
     }
 
     /// <summary>The default model root below an application base directory.</summary>
@@ -141,23 +158,32 @@ public sealed class ModelStore
 
         int? lastPercent = null;
         var reportedNull = false;
+        DateTimeOffset lastSnapshot = default; // set by the first report, which always happens
         return (done, total) =>
         {
+            var at = _now();
             var percent = Provisioner.Percent(done, total);
-            if (percent is not { } p)
+            var changed = percent is { } p ? p != lastPercent : !reportedNull;
+            if (changed)
             {
-                if (!reportedNull)
+                if (percent is { } value)
+                {
+                    lastPercent = value;
+                }
+                else
                 {
                     reportedNull = true;
-                    _progress?.Invoke(null);
-                    _downloadProgress?.Invoke(new ModelDownloadProgress(model, done, total));
                 }
+
+                _progress?.Invoke(percent);
             }
-            else if (p != lastPercent)
+
+            // the byte-level snapshot: on every percent change and at least
+            // once per <see cref="SnapshotInterval"/> in between
+            if (changed || at - lastSnapshot >= SnapshotInterval)
             {
-                lastPercent = p;
-                _progress?.Invoke(p);
-                _downloadProgress?.Invoke(new ModelDownloadProgress(model, done, total));
+                lastSnapshot = at;
+                _downloadProgress?.Invoke(new ModelDownloadProgress(model, done, total, at));
             }
         };
     }

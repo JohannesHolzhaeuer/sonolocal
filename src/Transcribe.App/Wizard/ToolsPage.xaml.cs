@@ -63,8 +63,10 @@ public sealed partial class ToolsPage : WizardPage
         _busy = true;
         SetupButton.IsEnabled = false;
         LogText.Text = "";
+        // the bar shows each download's exact progress (spinning while a
+        // server keeps the size to itself); a milestone ends the display
+        var download = new DownloadRate();
         DownloadBar.IsIndeterminate = true;
-        var lastLine = "";
         var context = _context;
         var service = new SetupService(context.BaseDir);
 
@@ -75,12 +77,19 @@ public sealed partial class ToolsPage : WizardPage
                 context.System,
                 milestone: line => DispatcherQueue.TryEnqueue(() =>
                 {
-                    lastLine = line;
                     LogText.Text += line + Environment.NewLine;
                     ProgressText.Text = line;
+                    download.Clear();
+                    DownloadBar.IsIndeterminate = true;
                 }),
-                downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
-                    ProgressText.Text = $"{lastLine} ({Provisioner.HumanSize(bytes)})"));
+                downloadProgress: (done, total) => DispatcherQueue.TryEnqueue(() =>
+                {
+                    download.Update(done, total, DateTimeOffset.Now);
+                    var percent = Provisioner.Percent(done, total);
+                    DownloadBar.IsIndeterminate = percent is null;
+                    DownloadBar.Value = percent ?? 0;
+                    ProgressText.Text = "Downloading: " + download.Describe();
+                }));
             ShowStatuses(result);
             ProgressText.Text = result.All(s => s.Ok)
                 ? "All tools are ready."
@@ -91,6 +100,7 @@ public sealed partial class ToolsPage : WizardPage
             _busy = false;
             SetupButton.IsEnabled = true;
             DownloadBar.IsIndeterminate = false;
+            DownloadBar.Value = 0;
             RaiseStateChanged();
         }
     }

@@ -22,15 +22,16 @@ public sealed partial class LlamaSection : SettingsSection
     }
 
     private readonly SettingsPage _hub;
+    private readonly DownloadDisplay _downloads;
     private WorkbenchContext? _context;
     private bool _busy;
     private bool _loading;
-    private string _lastLine = "";
 
     public LlamaSection(SettingsPage hub)
     {
         InitializeComponent();
         _hub = hub;
+        _downloads = new DownloadDisplay(BusyBar, ResultText);
         ModelBox.ItemsSource = Models.LlamaModels.Select(m => new ModelChoice(m)).ToList();
     }
 
@@ -97,8 +98,8 @@ public sealed partial class LlamaSection : SettingsSection
         var status = await _hub.Service.EnsureToolAsync(
             "llama", state.LlamaBackend, state.System,
             milestone: log,
-            downloadProgress: bytes => DispatcherQueue.TryEnqueue(() =>
-                ResultText.Text = $"{_lastLine} ({Provisioner.HumanSize(bytes)})"),
+            downloadProgress: (done, total) => DispatcherQueue.TryEnqueue(
+                () => _downloads.Show("llama.cpp", done, total)),
             force: _hub.HasUpdate("llama") || NeedsNewerBuild);
         ResultText.Text = status.Ok
             ? $"llama.cpp {status.Version} is ready."
@@ -116,9 +117,8 @@ public sealed partial class LlamaSection : SettingsSection
 
         var store = new ModelStore(
             state.BaseDir, milestone: log, modelsDir: state.ModelsDir,
-            downloadProgress: p => DispatcherQueue.TryEnqueue(() =>
-                ResultText.Text = $"{p.Model.Name}: {Provisioner.HumanSize(p.BytesDownloaded)}"
-                    + (p.TotalBytes is { } total ? $" of {Provisioner.HumanSize(total)}" : "")));
+            downloadProgress: p => DispatcherQueue.TryEnqueue(
+                () => _downloads.Show(p.Model.Name, p.BytesDownloaded, p.TotalBytes)));
         return store.EnsureAsync(model);
     }
 
@@ -196,8 +196,8 @@ public sealed partial class LlamaSection : SettingsSection
         {
             await action(line => DispatcherQueue.TryEnqueue(() =>
             {
-                _lastLine = line;
                 LogText.Text += line + Environment.NewLine;
+                _downloads.Stop(); // the action's next line: a download that ran is over
             }));
         }
         catch (Exception exc)

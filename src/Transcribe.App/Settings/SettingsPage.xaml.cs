@@ -7,11 +7,12 @@ namespace Transcribe.App.Settings;
 
 /// <summary>
 /// The settings (the header's gear button): the sections in a list on the
-/// left - info, directories, whisper, llama, Hugging Face, pyannote and
-/// profiles - and the selected section's content on the right, like the
-/// Windows Settings app. A page in the main window (not a modal dialog): the
-/// page the user came from stays alive underneath (a workbench's file rows, a
-/// run in progress); "Back" in the nav bar returns to it.
+/// left - info, directories, whisper, llama, Hugging Face, pyannote,
+/// temperature and profiles - and the selected section's content on the
+/// right, like the Windows Settings app. A page in the main window (not a
+/// modal dialog): the page the user came from stays alive underneath (a
+/// workbench's file rows, a run in progress); "Back" in the nav bar returns
+/// to it.
 /// </summary>
 public sealed partial class SettingsPage : UserControl
 {
@@ -33,10 +34,11 @@ public sealed partial class SettingsPage : UserControl
     private WorkbenchContext? _context;
     private bool _refreshing;
 
-    public SettingsPage(Window window, SetupService service)
+    public SettingsPage(Window window, SetupService service, ThermalThrottle throttle)
     {
         InitializeComponent();
         _service = service;
+        Throttle = throttle;
         _sections =
         [
             new InfoSection(this),
@@ -45,6 +47,7 @@ public sealed partial class SettingsPage : UserControl
             new LlamaSection(this),
             new HuggingFaceSection(this),
             new PyannoteSection(this),
+            new TemperatureSection(this),
             new ProfilesSection(this),
         ];
         NavList.ItemsSource = _sections.Select(s => new NavItem(s.Title, s.Glyph)).ToList();
@@ -52,6 +55,12 @@ public sealed partial class SettingsPage : UserControl
 
     /// <summary>The setup service the tool sections provision with.</summary>
     internal SetupService Service => _service;
+
+    /// <summary>
+    /// The temperature limit owner of the runs (the processing page's
+    /// throttle), shared with the temperature section.
+    /// </summary>
+    internal ThermalThrottle Throttle { get; }
 
     /// <summary>
     /// What the sections show: the detected machine, the tools' statuses and
@@ -164,7 +173,7 @@ public sealed partial class SettingsPage : UserControl
     }
 
     /// <summary>Opens the profiles (the file lists' "Profiles" buttons).</summary>
-    public void ShowProfiles() => Show(_sections[6]);
+    public void ShowProfiles() => Show(_sections[7]);
 
     /// <summary>Raises <see cref="ProfilesSaved"/> (the profiles section saved).</summary>
     internal void OnProfilesSaved(ProfilesSection.SavedProfiles saved) => ProfilesSaved?.Invoke(this, saved);

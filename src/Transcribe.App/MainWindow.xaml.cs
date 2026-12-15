@@ -110,6 +110,9 @@ public sealed partial class MainWindow : Window
             new DetailPage(),
         ];
         var processing = (ProcessingPage)_workbenchPages[ProcessingIndex];
+        // the saved temperature limit applies from the start: the processing
+        // view and the settings' temperature section show the throttle's value
+        processing.Throttle.Limit = AppState.Load(_service.BaseDir)?.MaxTemperature;
         processing.RestartRequested += OnRestartRequested;
         processing.HomeRequested += OnRestartRequested;
         // The processing page fills the page area: its MinHeight follows the page
@@ -137,7 +140,7 @@ public sealed partial class MainWindow : Window
             _ = EnterWorkbench(DetailIndex);
         };
         ((DetailPage)_workbenchPages[DetailIndex]).BackRequested += (_, _) => _ = EnterWorkbench(LibraryIndex);
-        _settingsPage = new SettingsPage(this, _service);
+        _settingsPage = new SettingsPage(this, _service, processing.Throttle);
         _settingsPage.ProfilesSaved += OnProfilesSaved;
         _settingsPage.WizardRequested += OnSettingsWizardRequested;
         _settingsPage.DirectoriesChanged += OnDirectoriesChanged;
