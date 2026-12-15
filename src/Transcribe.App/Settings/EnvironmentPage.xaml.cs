@@ -82,8 +82,7 @@ public sealed partial class EnvironmentPage : SettingsPage
         var recommendedLlama = Models.Recommend(_system, _llamaBackend, settings?.Language ?? "auto").Llama;
         var selectedLlama = Models.Resolve("llama", settings?.LlamaModel ?? recommendedLlama.File);
         _toolsIncomplete = statuses.Any(s => !s.Ok);
-        _qwen4NeedsUpdate = settings?.LlamaApi.Enabled != true
-            && LlamaRuntime.IsQwen4(selectedLlama)
+        _qwen4NeedsUpdate = LlamaRuntime.IsQwen4(selectedLlama)
             && !LlamaRuntime.SupportsQwen4(statuses.FirstOrDefault(s => s.Spec.Name == "llama")?.Version);
         var recordingsDir = settings?.RecordingsDir;
         var modelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(baseDir);

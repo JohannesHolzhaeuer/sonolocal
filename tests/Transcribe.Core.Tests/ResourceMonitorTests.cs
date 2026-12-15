@@ -228,4 +228,114 @@ public class ResourceMonitorTests
         Assert.Equal("1.0 GB", ResourceUsage.Size(Gib));
         Assert.Equal("12.5 GB", ResourceUsage.Size(25 * Gib / 2));
     }
+
+    // -- the usage bars ---------------------------------------------------------------------
+
+    [Fact]
+    public void Fractions_RelatesEveryValueToItsTotal()
+    {
+        var usage = new ResourceUsage(37.5, 25 * Gib, 32 * Gib, 68, 5 * Gib, 8 * Gib, 512 * Mib);
+
+        var fractions = usage.Fractions();
+
+        Assert.Equal(0.375, fractions.Cpu);
+        Assert.Equal(25 / 32.0, fractions.Ram);
+        Assert.Equal(0.68, fractions.Gpu);
+        Assert.Equal(5 / 8.0, fractions.Vram); // the dedicated memory over its capacity
+    }
+
+    [Fact]
+    public void Fractions_RelatesTheSharedMemoryOfAGpuWithoutItsOwnToTheRam()
+    {
+        // an integrated GPU: the shared memory is system RAM the GPU uses
+        Assert.Equal(
+            3 / 32.0,
+            new ResourceUsage(0, 10 * Gib, 32 * Gib, 0, 400 * Mib, null, 3 * Gib).Fractions().Vram);
+    }
+
+    [Fact]
+    public void Fractions_IsAGapForWhatCouldNotBeRead()
+    {
+        var none = new ResourceUsage(null, 0, 0, null, null, null, null).Fractions();
+        Assert.Null(none.Cpu);
+        Assert.Null(none.Ram);
+        Assert.Null(none.Gpu);
+        Assert.Null(none.Vram);
+
+        // a used amount without a total is unknown, so is a total of zero
+        Assert.Null(new ResourceUsage(0, 5 * Gib, 0, 0, 0, 0, 0).Fractions().Ram);
+        Assert.Null(new ResourceUsage(0, 0, 0, 0, 5 * Gib, 0, 0).Fractions().Vram);
+        Assert.Null(new ResourceUsage(0, 0, 32 * Gib, 0, null, 8 * Gib, null).Fractions().Vram);
+        Assert.Null(new ResourceUsage(0, 0, 32 * Gib, 0, null, null, null).Fractions().Vram);
+    }
+
+    [Fact]
+    public void Fractions_ClampsToTheWhole()
+    {
+        // more used than there is (a counter's rounding) is full, not over
+        var full = new ResourceUsage(120, 40 * Gib, 32 * Gib, 100, 9 * Gib, 8 * Gib, 0).Fractions();
+        Assert.Equal(1, full.Cpu);
+        Assert.Equal(1, full.Ram);
+        Assert.Equal(1, full.Gpu);
+        Assert.Equal(1, full.Vram);
+    }
+
+    [Fact]
+    public void History_KeepsTheNewestSamplesLast()
+    {
+        var history = new ResourceHistory();
+        Assert.Empty(history.Samples());
+
+        history.Add(0.1);
+        history.Add(null);
+        history.Add(0.3);
+        history.Add(0.5);
+
+        Assert.Equal(4, history.Count);
+        Assert.Equal([0.1, null, 0.3, 0.5], history.Samples());
+    }
+
+    [Fact]
+    public void History_DropsTheOldestSampleBeyondItsCapacity()
+    {
+        var history = new ResourceHistory();
+        for (var i = 0; i < ResourceHistory.Capacity + 2; i++)
+        {
+            history.Add(i / 100.0);
+        }
+
+        var samples = history.Samples();
+        Assert.Equal(ResourceHistory.Capacity, history.Count);
+        Assert.Equal(ResourceHistory.Capacity, samples.Count);
+        Assert.Equal(2 / 100.0, samples[0]); // the two oldest are gone
+        Assert.Equal((ResourceHistory.Capacity + 1) / 100.0, samples[^1]); // the newest is last
+    }
+
+    [Theory]
+    [InlineData(-0.5, 0)] // below nothing
+    [InlineData(1.5, 1)] // above everything
+    [InlineData(0.25, 0.25)] // as is
+    public void History_ClampsASample(double fraction, double expected)
+    {
+        var history = new ResourceHistory();
+
+        history.Add(fraction);
+
+        Assert.Equal([expected], history.Samples());
+    }
+
+    [Fact]
+    public void History_ClearsForANewRun()
+    {
+        var history = new ResourceHistory();
+        history.Add(0.5);
+        history.Add(null);
+
+        history.Clear();
+
+        Assert.Equal(0, history.Count);
+        Assert.Empty(history.Samples());
+        history.Add(0.75);
+        Assert.Equal([0.75], history.Samples()); // starts over after the oldest
+    }
 }

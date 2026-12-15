@@ -44,13 +44,12 @@ public sealed record ProcessingStepUpdate(string RecordingId, ProcessingStep Ste
 /// present in the recordings directory or still on the machine, where an
 /// import moves them into the directory as FLAC (converting non-FLAC sources
 /// with ffmpeg). Each recording lands in its own subdirectory of the
-/// recordings directory and is transcribed with whisper and summarized with
-/// llama - locally by default or through an explicitly enabled
-/// OpenAI-compatible API. Outputs are written next to the audio. Steps are
-/// sequential and idempotent (a step is skipped when its output file already
-/// exists), so batch runs can be re-run after an interruption. All
-/// model/network/ffmpeg I/O goes through injectable seams (no real network or
-/// ffmpeg in tests).
+/// recordings directory and transcribed with whisper and summarized with
+/// llama - locally, nothing leaves the machine. Outputs are written next to
+/// the audio. Steps are sequential and idempotent (a step is skipped when
+/// its output file already exists), so batch runs can be re-run after an
+/// interruption. All model/network/ffmpeg I/O goes through injectable seams
+/// (no real network or ffmpeg in tests).
 /// </summary>
 public sealed class RecordingService
 {
@@ -64,7 +63,6 @@ public sealed class RecordingService
     private readonly Func<string, Task<ToolStatus>> _ensurePyannote;
     private readonly ProcessRunner.StreamingRunner? _lineStreaming;
     private readonly ProcessRunner.ChunkStreamingRunner _chunkStreaming;
-    private readonly OpenAiApi _openAi;
     private readonly Func<ToolSpec, ToolStatus> _checkTool;
 
     /// <summary>Base directory for tools/models/state (e.g. <c>%APPDATA%\transcribe</c>).</summary>
@@ -85,12 +83,6 @@ public sealed class RecordingService
 
     /// <summary>How many threads whisper/llama get (processor count by default).</summary>
     public int Threads { get; }
-
-    /// <summary>Whisper inference provider for subsequent runs.</summary>
-    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
-
-    /// <summary>LLM inference provider for summaries and spelling corrections.</summary>
-    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
 
     /// <summary>Milestone lines for the UI log.</summary>
     public Action<string> Milestone { get; }
@@ -188,7 +180,6 @@ public sealed class RecordingService
         public ProcessRunner.StreamingRunner? WhisperStreaming { get; init; }
         public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
         public ProcessRunner.ChunkStreamingRunner? ChunkStreaming { get; init; }
-        public OpenAiApi? OpenAi { get; init; }
         public Func<ToolSpec, ToolStatus>? CheckTool { get; init; }
     }
 
@@ -217,7 +208,6 @@ public sealed class RecordingService
         _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
         _lineStreaming = seams?.LineStreaming;
         _chunkStreaming = seams?.ChunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama");
-        _openAi = seams?.OpenAi ?? new OpenAiApi();
         _checkTool = seams?.CheckTool ?? (spec => new Provisioner(BaseDir).Check(spec));
         _runner = seams?.Runner ?? SystemDetector.DefaultRunner;
         _downloadFile = seams?.DownloadFile ?? Provisioner.DefaultDownloadFile;
@@ -266,14 +256,6 @@ public sealed class RecordingService
         }
 
         Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
-        if (WhisperApi.Enabled)
-        {
-            var apiTranscript = await TranscribeApiAsync(
-                id, audio, transcript, initialPrompt, language, cancellationToken).ConfigureAwait(false);
-            PublishLiveFile(id, LiveOutputKind.Transcript, apiTranscript);
-            return apiTranscript;
-        }
-
         var whisper = _findTool(Tools.Whisper);
         var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         string? vadModel = null;
@@ -304,36 +286,6 @@ public sealed class RecordingService
             // an interrupted transcription must not leave a transcript that idempotency would treat as done
             Provisioner.TryDelete(transcript);
             Provisioner.TryDelete(baseName + ".json");
-            Provisioner.TryDelete(baseName + ".tsv");
-            throw;
-        }
-    }
-
-    /// <summary>Sends the selected audio to the configured OpenAI-compatible whisper endpoint.</summary>
-    private async Task<string> TranscribeApiAsync(
-        string id, string audio, string transcript, string? initialPrompt, string language,
-        CancellationToken cancellationToken)
-    {
-        var baseName = Path.ChangeExtension(transcript, null);
-        Milestone($"{id}: sending audio to the whisper API ...");
-        try
-        {
-            var result = await _openAi.TranscribeAsync(
-                WhisperApi, audio, initialPrompt, language, cancellationToken).ConfigureAwait(false);
-            var text = Transcriber.DeduplicateRepeatedLines(result.Text).Trim();
-            if (text.Length == 0)
-            {
-                throw new ProcessingException("the whisper API returned an empty transcript");
-            }
-
-            File.WriteAllText(transcript, text + "\n");
-            File.WriteAllText(baseName + ".tsv", OpenAiApi.Tsv(result.Segments));
-            Milestone($"{id}: transcript received from the whisper API");
-            return transcript;
-        }
-        catch (OperationCanceledException)
-        {
-            Provisioner.TryDelete(transcript);
             Provisioner.TryDelete(baseName + ".tsv");
             throw;
         }
@@ -443,15 +395,6 @@ public sealed class RecordingService
             summaryPrompt, SummaryCardPrompt.LanguageName(summaryLanguage, System.Globalization.CultureInfo.CurrentUICulture));
 
         Progress?.Invoke(null); // llama-cli has no usable progress; indeterminate
-        if (LlamaApi.Enabled)
-        {
-            var apiSummary = await SummarizeApiAsync(
-                id, transcript, outPath, instructions, cancellationToken).ConfigureAwait(false);
-            await FinalizeSummaryCardAsync(id, apiSummary).ConfigureAwait(false);
-            PublishLiveFile(id, LiveOutputKind.Summary, apiSummary);
-            return apiSummary;
-        }
-
         var llama = FindLlama(model);
         var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
         try
@@ -586,36 +529,6 @@ public sealed class RecordingService
         Provisioner.TryDelete(Recordings.SummaryPdfPath(RecordingsDir, id));
     }
 
-    /// <summary>Sends a summary prompt to the configured OpenAI-compatible chat endpoint.</summary>
-    private async Task<string> SummarizeApiAsync(
-        string id, string transcript, string outPath, string? summaryPrompt, CancellationToken cancellationToken)
-    {
-        var text = File.ReadAllText(transcript);
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            throw new ProcessingException("the transcript is empty; nothing to summarize");
-        }
-
-        var prompt = Summarizer.BuildPrompt(text, summaryPrompt);
-        Milestone($"{id}: sending the transcript to the LLM API ...");
-        try
-        {
-            var summary = await _openAi.CompleteAsync(
-                LlamaApi, prompt, Summarizer.MaxTokens,
-                LlamaApi.Model.Contains("qwen4", StringComparison.OrdinalIgnoreCase) ? 0.7 : 0.3,
-                cancellationToken).ConfigureAwait(false);
-            File.WriteAllText(outPath, summary + "\n");
-            Milestone($"{id}: summary received from the LLM API");
-            return outPath;
-        }
-        catch (OperationCanceledException)
-        {
-            Provisioner.TryDelete(outPath);
-            RemoveCardOutputs(id);
-            throw;
-        }
-    }
-
     /// <summary>Finds a local llama.cpp and rejects versions that predate Qwen4 support.</summary>
     private string FindLlama(ModelInfo model)
     {
@@ -682,32 +595,20 @@ public sealed class RecordingService
         PublishLiveFile(id, LiveOutputKind.Transcript, transcript);
         try
         {
-            if (LlamaApi.Enabled)
-            {
-                Milestone($"{id}: sending the transcript for spelling correction to the LLM API ...");
-                var rawText = File.ReadAllText(raw);
-                var corrected = await _openAi.CompleteAsync(
-                    LlamaApi, TranscriptCorrector.BuildPrompt(rawText, dictionary),
-                    TranscriptCorrector.MaxTokens, 0.1, cancellationToken).ConfigureAwait(false);
-                File.WriteAllText(transcript, corrected + "\n");
-            }
-            else
-            {
-                var llama = FindLlama(model);
-                var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
-                // the uncorrected text the model re-emits: the preview shows the
-                // corrected part of it and the rest of it after that
-                var input = File.ReadAllText(raw);
-                await Task.Run(
-                    () => TranscriptCorrector.Correct(
-                        llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
-                        onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
-                        streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
-                        onProgress: Progress is not null ? percent => Progress(percent) : null,
-                        cancellationToken: cancellationToken, modelInfo: model,
-                        onOutput: LiveOutput is null ? null : corrected => PublishCorrection(id, input, corrected)),
-                    cancellationToken).ConfigureAwait(false);
-            }
+            var llama = FindLlama(model);
+            var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+            // the uncorrected text the model re-emits: the preview shows the
+            // corrected part of it and the rest of it after that
+            var input = File.ReadAllText(raw);
+            await Task.Run(
+                () => TranscriptCorrector.Correct(
+                    llama, modelPath, raw, dictionary, transcript, _runner, Milestone, Threads,
+                    onLogLine: LogLine is not null ? line => LogTool("llama", line) : null,
+                    streaming: _lineStreaming, chunkStreaming: _chunkStreaming,
+                    onProgress: Progress is not null ? percent => Progress(percent) : null,
+                    cancellationToken: cancellationToken, modelInfo: model,
+                    onOutput: LiveOutput is null ? null : corrected => PublishCorrection(id, input, corrected)),
+                cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

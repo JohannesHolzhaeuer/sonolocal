@@ -48,8 +48,6 @@ public class AppStateTests
             ModelsDir: @"E:\models",
             SummaryLanguage: "en")
         {
-            WhisperApi = new ApiEndpointSettings(true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"),
-            LlamaApi = new ApiEndpointSettings(true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"),
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
                 ["rec1"] = new FileSettings(Profile: "German doctors"),
@@ -89,11 +87,7 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(17, AppState.SchemaVersion);
-        Assert.Equal(new ApiEndpointSettings(
-            true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"), settings.WhisperApi);
-        Assert.Equal(new ApiEndpointSettings(
-            true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"), settings.LlamaApi);
+        Assert.Equal(18, AppState.SchemaVersion);
     }
 
     [Fact]
@@ -169,7 +163,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(AppState.SchemaVersion, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
@@ -551,21 +545,29 @@ public class AppStateTests
         Assert.Null(AppState.Load(dir.Path)!.Source);
     }
 
-    [Fact]
-    public void Load_IncompleteApiObjectUsesTheProviderDefaults()
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    public void Load_ApiProviderEntriesOfOlderSchemasAreIgnored(int schema)
     {
+        // schema 15 to 17 files could carry OpenAI-compatible API providers
+        // (base URL, model, key); they are no longer supported: the entries
+        // are ignored on load and dropped on save
         using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, AppState.FileName);
         File.WriteAllText(
-            Path.Combine(dir.Path, AppState.FileName),
-            """{"schema": 16, "recordings_dir": "D:\\recordings", "whisper_api": {"enabled": true, "api_key": "secret"}, "llama_api": "invalid"}""");
+            path,
+            $$"""{"schema": {{schema}}, "recordings_dir": "D:\\recordings", "whisper_api": {"enabled": true, "api_key": "secret"}, "llama_api": "invalid"}""");
 
         var settings = AppState.Load(dir.Path)!;
 
-        Assert.Equal(ApiEndpointSettings.DefaultBaseUrl, settings.WhisperApi.BaseUrl);
-        Assert.Equal(ApiEndpointSettings.WhisperDefault.Model, settings.WhisperApi.Model);
-        Assert.True(settings.WhisperApi.Enabled);
-        Assert.Equal("secret", settings.WhisperApi.ApiKey);
-        Assert.Equal(ApiEndpointSettings.LlamaDefault, settings.LlamaApi);
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        AppState.Save(settings, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var saved = document.RootElement;
+        Assert.False(saved.TryGetProperty("whisper_api", out _));
+        Assert.False(saved.TryGetProperty("llama_api", out _));
+        Assert.Equal(AppState.SchemaVersion, saved.GetProperty("schema").GetInt32());
     }
 
     [Fact]
@@ -625,7 +627,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(AppState.SchemaVersion, document.RootElement.GetProperty("schema").GetInt32());
         Assert.False(document.RootElement.TryGetProperty("input_handling", out _));
     }
 

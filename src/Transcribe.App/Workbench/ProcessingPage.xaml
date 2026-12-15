@@ -51,11 +51,56 @@
                     <TextBlock Grid.Column="1" x:Name="ProgressText" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
                 </Grid>
                 <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
-                <TextBlock x:Name="PrivacyText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" />
-                <!-- the machine's usage while processing (RAM, CPU, GPU, VRAM), refreshed every two seconds -->
-                <TextBlock x:Name="ResourceText" FontSize="12" Opacity="0.8" FontFamily="Cascadia Mono"
-                           TextTrimming="CharacterEllipsis" Visibility="Collapsed"
-                           AutomationProperties.Name="resource usage" />
+                <!-- the machine's usage while processing: the current value and
+                     the last two minutes of each (CPU, RAM, GPU, GPU memory) as
+                     a bar strip (one bar per sample, every two seconds; the
+                     newest bar at the right edge); a sample that could not be
+                     read is a gap -->
+                <Grid x:Name="ResourceBars" ColumnSpacing="8" Visibility="Collapsed"
+                      AutomationProperties.Name="resource usage">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="CpuLabel" FontSize="12" TextWrapping="Wrap" />
+ <Canvas x:Name="CpuBarsStrip" Height="20"> <Path x:Name="CpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="RamLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="RamBarsStrip" Height="20"> <Path x:Name="RamBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="GpuLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="GpuBarsStrip" Height="20"> <Path x:Name="GpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="3" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="VramLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="VramBarsStrip" Height="20"> <Path x:Name="VramBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </StackPanel>
         </Border>
         <Border Grid.Row="3" x:Name="OutputCard" Padding="12" CornerRadius="8"

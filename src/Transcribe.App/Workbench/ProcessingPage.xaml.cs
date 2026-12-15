@@ -3,8 +3,10 @@ using System.Text;
 using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Transcribe.Core;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 
 namespace Transcribe.App.Workbench;
@@ -22,9 +24,18 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
 
-    // the machine's usage in the progress card (ResourceText): read off the
-    // UI thread every two seconds while the page is shown
+    // the machine's usage in the progress card (ResourceBars): read off the
+    // UI thread every two seconds while the page is shown; every value's
+    // history (two minutes) is drawn as a bar strip
     private readonly ResourceMonitor _resources = new();
+    private readonly ResourceHistory _cpuHistory = new();
+    private readonly ResourceHistory _ramHistory = new();
+    private readonly ResourceHistory _gpuHistory = new();
+    private readonly ResourceHistory _vramHistory = new();
+    private readonly UsageBars _cpuBars;
+    private readonly UsageBars _ramBars;
+    private readonly UsageBars _gpuBars;
+    private readonly UsageBars _vramBars;
     private readonly DispatcherTimer _resourceTimer;
     private int _resourceReadBusy;
 
@@ -65,6 +76,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         InitializeComponent();
         _recordings = recordings;
+        _cpuBars = new UsageBars(CpuBarsStrip, CpuBars);
+        _ramBars = new UsageBars(RamBarsStrip, RamBars);
+        _gpuBars = new UsageBars(GpuBarsStrip, GpuBars);
+        _vramBars = new UsageBars(VramBarsStrip, VramBars);
         // A fixed element that changes its height (the status line wrapping)
         // re-sizes the flexible row: the page's own size does not change when
         // the row compensates, so it cannot be the trigger.
@@ -133,8 +148,9 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private void OnPageUnloaded(object sender, RoutedEventArgs e) => _resourceTimer.Stop();
 
     /// <summary>
-    /// Refreshes the usage line (RAM, CPU, GPU, VRAM): the probes run off the
-    /// UI thread; a tick while a read is still running is skipped.
+    /// Refreshes the usage bars (CPU, RAM, GPU, GPU memory): the probes run
+    /// off the UI thread; a tick while a read is still running is skipped.
+    /// Every sample joins its value's history, which the bars show.
     /// </summary>
     private async Task RefreshResourcesAsync()
     {
@@ -146,13 +162,39 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         try
         {
             var usage = await Task.Run(() => _resources.Read());
-            ResourceText.Text = usage.Describe();
-            ResourceText.Visibility = Visibility.Visible;
+            var fractions = usage.Fractions();
+            _cpuHistory.Add(fractions.Cpu);
+            _ramHistory.Add(fractions.Ram);
+            _gpuHistory.Add(fractions.Gpu);
+            _vramHistory.Add(fractions.Vram);
+            _cpuBars.Show(_cpuHistory.Samples());
+            _ramBars.Show(_ramHistory.Samples());
+            _gpuBars.Show(_gpuHistory.Samples());
+            _vramBars.Show(_vramHistory.Samples());
+            CpuLabel.Text = "CPU " + usage.Cpu();
+            RamLabel.Text = "RAM " + usage.Ram();
+            GpuLabel.Text = "GPU " + usage.Gpu();
+            VramLabel.Text = usage.Vram();
+            ResourceBars.Visibility = Visibility.Visible;
         }
         finally
         {
             Interlocked.Exchange(ref _resourceReadBusy, 0);
         }
+    }
+
+    /// <summary>Empties the usage bars (the next run starts with an empty chart).</summary>
+    private void ClearResources()
+    {
+        _cpuHistory.Clear();
+        _ramHistory.Clear();
+        _gpuHistory.Clear();
+        _vramHistory.Clear();
+        _cpuBars.Show([]);
+        _ramBars.Show([]);
+        _gpuBars.Show([]);
+        _vramBars.Show([]);
+        ResourceBars.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>Releases the cancellation source owned by this page.</summary>
@@ -203,6 +245,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         ProfileButton.IsEnabled = false;
         NameSpeakersButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
+        ClearResources();
         // the home button must never carry a dead state into the next run
         HomeButton.IsEnabled = true;
     }
@@ -220,12 +263,8 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
         _estimates = new Dictionary<ProcessingStep, string>
         {
-            [ProcessingStep.Transcribe] = context.WhisperApi.Enabled
-                ? $"whisper API {context.WhisperApi.Model} — {context.WhisperApi.BaseUrl}"
-                : "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
-            [ProcessingStep.Summarize] = context.LlamaApi.Enabled
-                ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
-                : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
+            [ProcessingStep.Transcribe] = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
+            [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
         };
         RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
 
@@ -235,10 +274,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _cts = cts;
         SetButtons();
         ModelDownloadText.Text = "";
-        StatusText.Text = PrivacyStatus(context);
-        PrivacyText.Text = context.WhisperApi.Enabled || context.LlamaApi.Enabled
-            ? PrivacyStatus(context)
-            : "This runs locally; nothing leaves the machine.";
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
         try
@@ -372,23 +407,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             // the picture is a bonus: a run that is done stays done
             return false;
         }
-    }
-
-    private static string PrivacyStatus(WorkbenchContext context)
-    {
-        if (!context.WhisperApi.Enabled && !context.LlamaApi.Enabled)
-        {
-            return "working ... this runs locally; nothing leaves the machine.";
-        }
-
-        if (context.WhisperApi.Enabled && context.LlamaApi.Enabled)
-        {
-            return $"working ... audio and transcripts are sent to the configured APIs ({context.WhisperApi.BaseUrl} / {context.LlamaApi.BaseUrl}).";
-        }
-
-        return context.WhisperApi.Enabled
-            ? $"working ... audio is sent to {context.WhisperApi.BaseUrl}; summaries stay local."
-            : $"working ... audio stays local; transcripts are sent to {context.LlamaApi.BaseUrl}.";
     }
 
     private static string Estimate(ModelInfo model, string backend, WorkbenchContext context)
@@ -875,6 +893,66 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             catch (ProcessingException exc)
             {
                 StatusText.Text = $"{id}: relabeling the transcript failed: {exc.Message}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// The bar strip of one usage value in the progress card: a bar per
+    /// sample of the value's history (<see cref="ResourceHistory.Capacity"/>
+    /// slots) drawn in the strip's pixels (a bar fills three quarters of its
+    /// slot; its height is the fraction of the strip's height). The newest
+    /// sample is the rightmost bar, so the strip fills up from the right
+    /// edge; a gap (a sample that could not be read) leaves its slot empty.
+    /// The bars are laid out again when the strip changes its size.
+    /// </summary>
+    private sealed class UsageBars
+    {
+        private readonly RectangleGeometry[] _bars = new RectangleGeometry[ResourceHistory.Capacity];
+        private readonly Canvas _strip;
+        private IReadOnlyList<double?> _samples = [];
+
+        /// <param name="strip">The canvas that gives the bars their size.</param>
+        /// <param name="path">The shape that carries the bars (one geometry).</param>
+        public UsageBars(Canvas strip, Microsoft.UI.Xaml.Shapes.Path path)
+        {
+            _strip = strip;
+            var group = new GeometryGroup();
+            for (var i = 0; i < _bars.Length; i++)
+            {
+                _bars[i] = new RectangleGeometry();
+                group.Children.Add(_bars[i]);
+            }
+
+            path.Data = group;
+            strip.SizeChanged += (_, _) => Layout();
+        }
+
+        /// <summary>Shows the samples (oldest first; at most <see cref="ResourceHistory.Capacity"/>).</summary>
+        public void Show(IReadOnlyList<double?> samples)
+        {
+            _samples = samples;
+            Layout();
+        }
+
+        private void Layout()
+        {
+            var width = _strip.ActualWidth;
+            var height = _strip.ActualHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return; // not laid out yet: the size change lays the bars out
+            }
+
+            var slot = width / ResourceHistory.Capacity;
+            var first = ResourceHistory.Capacity - _samples.Count;
+            for (var i = 0; i < _bars.Length; i++)
+            {
+                var index = i - first;
+                var fraction = index >= 0 ? _samples[index] : null;
+                _bars[i].Rect = fraction is { } f
+                    ? new Rect((i + 0.125) * slot, height - (f * height), 0.75 * slot, f * height)
+                    : new Rect();
             }
         }
     }

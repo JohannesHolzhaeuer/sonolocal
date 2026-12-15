@@ -300,10 +300,6 @@ public sealed partial class MainWindow : Window
         var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
-        _workbenchContext.WhisperApi = settings?.WhisperApi ?? ApiEndpointSettings.WhisperDefault;
-        _workbenchContext.LlamaApi = settings?.LlamaApi ?? ApiEndpointSettings.LlamaDefault;
-        _recordings.WhisperApi = _workbenchContext.WhisperApi;
-        _recordings.LlamaApi = _workbenchContext.LlamaApi;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
         _workbenchContext.Language = settings?.Language ?? "auto";
@@ -412,13 +408,22 @@ public sealed partial class MainWindow : Window
 
     /// <summary>
     /// Processes the steps a recording of the library is still missing (the
-    /// library tile's and the detail view's "Resume processing"): the
+    /// library tile's and the detail view's "Resume processing"). A dialog
+    /// asks where the run is to start: where the recording stopped (its
+    /// finished steps stay) or at one of the steps the recording's settings
+    /// enable - the outputs of that step and of every later one are moved to
+    /// the Recycle Bin first (see <see cref="RecordingResetter"/>). The
     /// recording's saved settings stay, so its profile decides the leftover
     /// steps (the processing page's "Change profile ..." button adjusts it
     /// before the next run).
     /// </summary>
-    private void ResumeRecording(string id)
+    private async void ResumeRecording(string id)
     {
+        if (!await ChooseResumeStepAsync(id))
+        {
+            return;
+        }
+
         var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
         _workbenchContext.Items =
         [
@@ -430,6 +435,133 @@ public sealed partial class MainWindow : Window
         ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
         _ = EnterWorkbench(ProcessingIndex);
     }
+
+    /// <summary>A choice of the resume dialog: no step (where the recording stopped) or the step the run starts at.</summary>
+    private sealed record ResumeChoice(ProcessingStep? Step, string Title)
+    {
+        public override string ToString() => Title;
+    }
+
+    /// <summary>
+    /// The steps a run can be resumed at, in the pipeline's order, with the
+    /// labels of the processing page (see <see cref="RecordingResetter.ResumeSteps"/>).
+    /// </summary>
+    private static readonly (ProcessingStep Step, string Label)[] ResumeSteps =
+    [
+        (ProcessingStep.Enhance, "Improve audio"),
+        (ProcessingStep.Transcribe, "Transcription"),
+        (ProcessingStep.Attribute, "Speaker attribution"),
+        (ProcessingStep.Correct, "Spelling correction"),
+        (ProcessingStep.Summarize, "Summary"),
+    ];
+
+    /// <summary>
+    /// Asks where the run of <paramref name="id"/> starts and, for a step,
+    /// moves the outputs of that step and of every later one to the Recycle
+    /// Bin. Returns whether the run may start: the dialog was confirmed and
+    /// the reset, if one was chosen, succeeded (or the user chose to resume
+    /// anyway after a reset that stopped halfway).
+    /// </summary>
+    private async Task<bool> ChooseResumeStepAsync(string id)
+    {
+        var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
+        var resolved = Profile.Resolve(
+            settings, _workbenchContext.Profiles, null, _workbenchContext.Language,
+            _workbenchContext.SpeakerAttribution, _workbenchContext.AudioEnhance);
+        var dir = _workbenchContext.RecordingsDir;
+        var choices = new List<ResumeChoice>
+        {
+            new(null, "Where it stopped (finished steps stay)"),
+        };
+        foreach (var (step, label) in ResumeSteps)
+        {
+            if (IsStepEnabled(step, resolved))
+            {
+                var state = RecordingResetter.HasOutputs(dir, id, step) ? "done - redone" : "not done";
+                choices.Add(new ResumeChoice(step, $"{label} ({state})"));
+            }
+        }
+
+        var box = new ComboBox
+        {
+            ItemsSource = choices,
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Resume processing",
+            Content = new StackPanel
+            {
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"{id}: at which step should the run start? The outputs of that "
+                            + "step and of every later one are moved to the Recycle Bin first; the "
+                            + "audio stays.",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    box,
+                },
+            },
+            PrimaryButtonText = "Resume",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return false;
+        }
+
+        if (box.SelectedItem is not ResumeChoice { Step: { } from })
+        {
+            return true; // where it stopped
+        }
+
+        var result = await new RecordingResetter(NativeTrash.MoveToTrashAsync)
+            .ResetAsync(dir, id, from, _workbenchContext.BaseDir);
+        if (result.Error is null)
+        {
+            return true;
+        }
+
+        // the reset stopped halfway: the files moved so far are gone already;
+        // the run can still start (its steps produce what is missing) or be
+        // retried later
+        var failure = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Could not reset the recording",
+            Content = new TextBlock
+            {
+                Text = $"{id}: {result.Error.Message}\n\n{result.MovedFiles.Count} file(s) were moved "
+                    + "already. Resume anyway (the missing steps run again) or try again later?",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Resume anyway",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await failure.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    /// <summary>
+    /// Whether a run with <paramref name="resolved"/> executes the step: the
+    /// transcription and the summary always run; the optional steps only
+    /// when the recording's settings (its profile, else the run-wide values)
+    /// enable them.
+    /// </summary>
+    private static bool IsStepEnabled(ProcessingStep step, ResolvedProfile resolved) => step switch
+    {
+        ProcessingStep.Enhance => resolved.AudioEnhance,
+        ProcessingStep.Attribute => resolved.AttributeSpeakers,
+        ProcessingStep.Correct => resolved.SpellingCorrection,
+        _ => true,
+    };
 
     // -- navigation bar -----------------------------------------------------------
 

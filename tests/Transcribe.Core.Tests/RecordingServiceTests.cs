@@ -2910,4 +2910,89 @@ public class RecordingServiceTests : IDisposable
                 s.Whisper, s.Llama, cancellationToken: cts.Token));
         Assert.Empty(s.ModelRunner.Commands);
     }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4RejectsAnOldLocalRuntime()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var service = CreateService(dir, version: "b12675");
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("b12969", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+        Assert.False(File.Exists(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4WithAnUnknownRuntimeVersionRejects()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var service = CreateService(dir, version: null);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("(installed: unknown)", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+        Assert.False(File.Exists(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4RejectsOldRuntimeThroughDefaultProvisioning()
+    {
+        // without seams the service checks the installed tool itself
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        dir.CreateFile("tools/llama/llama-cli.exe", "");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b12675"}""");
+        var service = new RecordingService(dir.Path, dir.Path);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("b12675", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4ReceivesItsRuntimeProfile()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var commands = new List<string[]>();
+        var service = CreateService(dir, commands: commands);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        await service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None);
+
+        var command = Assert.Single(commands);
+        Assert.Equal("qwen4", qwen4.RuntimeProfile);
+        Assert.Contains("--lazy-mode", command);
+        Assert.Contains("--reasoning", command);
+        Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    /// <summary>
+    /// A service whose llama reports the given version (a fake runner that
+    /// answers with a summary; every other seam is the default).
+    /// </summary>
+    private static RecordingService CreateService(TempDir dir, string? version = "b12969", List<string[]>? commands = null) =>
+        new(dir.Path, dir.Path, seams: new RecordingService.RecordingServiceSeams
+        {
+            CheckTool = _ => new ToolStatus(Tools.Llama, true, Version: version),
+            Runner = (command, _, _) =>
+            {
+                commands?.Add(command);
+                return (0, LlamaStdout);
+            },
+            EnsureModel = (model, _) => Task.FromResult(model.File),
+            FindTool = spec => spec.Name,
+        });
 }

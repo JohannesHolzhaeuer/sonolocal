@@ -116,12 +116,6 @@ public sealed class WorkbenchContext
     /// <summary>Llama model file (<see langword="null"/> = saved default / recommendation).</summary>
     public string? LlamaModel { get; set; }
 
-    /// <summary>Whisper inference provider for this run.</summary>
-    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
-
-    /// <summary>LLM inference provider for this run.</summary>
-    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
-
     public string RecordingType { get; set; } = "general";
 
     public string? Dictionary { get; set; }

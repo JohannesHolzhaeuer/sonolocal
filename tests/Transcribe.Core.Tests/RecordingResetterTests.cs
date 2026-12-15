@@ -264,4 +264,334 @@ public class RecordingResetterTests
     {
         Assert.Throws<ArgumentNullException>(() => new RecordingResetter(null!));
     }
+
+    // -- resume at a step -------------------------------------------------------------------
+
+    /// <summary>
+    /// A library with every generated file of the pipeline: the enhanced
+    /// audio, the transcript with its timing sidecars, the diarization, the
+    /// uncorrected copy and the summary with the card outputs, plus a file
+    /// the pipeline does not know.
+    /// </summary>
+    private static (string RecordingsDir, string StateDir, TempDir Temp) CreateFullLibrary(string id)
+    {
+        var (recordingsDir, stateDir, tmp) = CreateLibrary(id,
+            id + ".flac", id + ".enhanced.flac", "transcript.txt", "transcript.json", "transcript.tsv",
+            "speakers.rttm", "transcript.raw.txt", "summary.md", "summary.json", "summary.png",
+            "summary.pptx", "summary.pdf", "notes.txt");
+        // the transcript is the corrected copy of the raw copy: no newer than it
+        var raw = Path.Combine(recordingsDir, id, "transcript.raw.txt");
+        var transcript = Path.Combine(recordingsDir, id, "transcript.txt");
+        File.WriteAllText(raw, "uncorrected");
+        File.WriteAllText(transcript, "corrected");
+        File.SetLastWriteTimeUtc(raw, new DateTime(2030, 1, 1, 12, 0, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(transcript, new DateTime(2030, 1, 1, 12, 0, 0, DateTimeKind.Utc));
+        return (recordingsDir, stateDir, tmp);
+    }
+
+    [Theory]
+    [InlineData(ProcessingStep.Summarize, "summary.json|summary.md|summary.pdf|summary.png|summary.pptx")]
+    [InlineData(ProcessingStep.Correct, "summary.json|summary.md|summary.pdf|summary.png|summary.pptx|transcript.raw.txt")]
+    [InlineData(ProcessingStep.Attribute, "speakers.rttm|summary.json|summary.md|summary.pdf|summary.png|summary.pptx|transcript.raw.txt")]
+    [InlineData(ProcessingStep.Transcribe,
+        "summary.json|summary.md|summary.pdf|summary.png|summary.pptx|transcript.json|transcript.raw.txt|transcript.tsv|transcript.txt")]
+    [InlineData(ProcessingStep.Enhance,
+        "1700000010.enhanced.flac|notes.txt|speakers.rttm|summary.json|summary.md|summary.pdf|summary.png|summary.pptx|transcript.json|transcript.raw.txt|transcript.tsv|transcript.txt")]
+    [InlineData(ProcessingStep.Import,
+        "1700000010.enhanced.flac|notes.txt|speakers.rttm|summary.json|summary.md|summary.pdf|summary.png|summary.pptx|transcript.json|transcript.raw.txt|transcript.tsv|transcript.txt")]
+    public void DerivedFiles_ForAStepListsTheOutputsOfThatStepAndTheLaterOnes(ProcessingStep step, string expected)
+    {
+        var (recordingsDir, _, tmp) = CreateFullLibrary("1700000010");
+        try
+        {
+            var derived = RecordingResetter.DerivedFiles(recordingsDir, "1700000010", step);
+
+            Assert.Equal(
+                expected.Split('|').Select(file => Path.Combine(recordingsDir, "1700000010", file)).ToList(),
+                derived);
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public void DerivedFiles_ForAStepIsEmptyWithoutADirectory()
+    {
+        using var tmp = new TempDir();
+
+        Assert.Empty(RecordingResetter.DerivedFiles(tmp.Path, "1700000011", ProcessingStep.Transcribe));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(@"a\b")]
+    [InlineData(@"C:\evil")]
+    public void DerivedFiles_ForAStepRejectsIdsThatEscapeTheRecordingsDirectory(string id)
+    {
+        using var tmp = new TempDir();
+
+        Assert.Throws<ArgumentException>(() => RecordingResetter.DerivedFiles(tmp.Path, id, ProcessingStep.Summarize));
+    }
+
+    [Fact]
+    public void StepFiles_TheImportWritesNothing()
+    {
+        Assert.Empty(RecordingResetter.StepFiles(@"D:\recordings", "1700000012", ProcessingStep.Import));
+    }
+
+    [Fact]
+    public void HasOutputs_FollowsTheStepOwnFiles()
+    {
+        var (recordingsDir, _, tmp) = CreateLibrary("1700000013", "1700000013.flac", "transcript.raw.txt");
+        try
+        {
+            Assert.True(RecordingResetter.HasOutputs(recordingsDir, "1700000013", ProcessingStep.Correct));
+            Assert.False(RecordingResetter.HasOutputs(recordingsDir, "1700000013", ProcessingStep.Summarize));
+            Assert.False(RecordingResetter.HasOutputs(recordingsDir, "1700000013", ProcessingStep.Enhance)); // no enhanced copy
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+
+        var (enhanced, _, tmp2) = CreateLibrary("1700000013", "1700000013.flac", "1700000013.enhanced.flac");
+        try
+        {
+            Assert.True(RecordingResetter.HasOutputs(enhanced, "1700000013", ProcessingStep.Enhance));
+        }
+        finally
+        {
+            tmp2.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToTheSummaryMovesOnlyTheSummaryAndTheCardOutputs()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000014");
+        try
+        {
+            SaveNames(stateDir, "1700000014", "A", names: true);
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000014", ProcessingStep.Summarize, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Equal(5, result.MovedFiles.Count);
+            Assert.Equal(
+            [
+                Path.Combine(recordingsDir, "1700000014", "summary.json"),
+                Path.Combine(recordingsDir, "1700000014", "summary.md"),
+                Path.Combine(recordingsDir, "1700000014", "summary.pdf"),
+                Path.Combine(recordingsDir, "1700000014", "summary.png"),
+                Path.Combine(recordingsDir, "1700000014", "summary.pptx"),
+            ], trash.Moved);
+            Assert.Equal("corrected", File.ReadAllText(Path.Combine(recordingsDir, "1700000014", "transcript.txt")));
+            Assert.NotNull(AppState.LoadFileSettings("1700000014", stateDir)!.Speakers); // the names stay
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToTheCorrectionPutsTheUncorrectedCopyBackAsTheTranscript()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000015");
+        try
+        {
+            SaveNames(stateDir, "1700000015", "A", names: true);
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000015", ProcessingStep.Correct, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Equal(6, result.MovedFiles.Count);
+            Assert.Contains(Path.Combine(recordingsDir, "1700000015", "transcript.raw.txt"), result.MovedFiles);
+            Assert.Equal("uncorrected", File.ReadAllText(Path.Combine(recordingsDir, "1700000015", "transcript.txt"))); // the correction's input again
+            Assert.True(File.Exists(Path.Combine(recordingsDir, "1700000015", "speakers.rttm"))); // the diarization stays
+            Assert.True(File.Exists(Path.Combine(recordingsDir, "1700000015", "transcript.tsv"))); // the timing stays
+            Assert.NotNull(AppState.LoadFileSettings("1700000015", stateDir)!.Speakers); // the names stay
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToTheCorrectionKeepsATranscriptNewerThanTheCopy()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000016");
+        try
+        {
+            // the transcript changed since the correction (a speaker re-label with other names)
+            var transcript = Path.Combine(recordingsDir, "1700000016", "transcript.txt");
+            File.SetLastWriteTimeUtc(transcript, new DateTime(2031, 1, 1, 12, 0, 0, DateTimeKind.Utc));
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000016", ProcessingStep.Correct, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Equal("corrected", File.ReadAllText(transcript)); // it is what the next correction starts from
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToTheCorrectionWithoutACopyLeavesTheTranscript()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateLibrary("1700000017", "1700000017.flac", "transcript.txt");
+        try
+        {
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000017", ProcessingStep.Correct, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Empty(result.MovedFiles); // never corrected: nothing of this step to move
+            Assert.True(File.Exists(Path.Combine(recordingsDir, "1700000017", "transcript.txt"))); // the transcript is the correction's input
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(ProcessingStep.Attribute)]
+    [InlineData(ProcessingStep.Enhance)]
+    [InlineData(ProcessingStep.Import)]
+    public async Task ResetAsync_ToAStepBeforeTheCorrectionForgetsTheNames(ProcessingStep step)
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000018");
+        try
+        {
+            SaveNames(stateDir, "1700000018", "A", names: true);
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000018", step, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Contains(Path.Combine(recordingsDir, "1700000018", "speakers.rttm"), result.MovedFiles);
+            Assert.Null(AppState.LoadFileSettings("1700000018", stateDir)!.Speakers); // the naming step asks again
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToTheTranscriptionKeepsTheNamesAndTheDiarization()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000019");
+        try
+        {
+            SaveNames(stateDir, "1700000019", "A", names: true);
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000019", ProcessingStep.Transcribe, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Equal(
+            [
+                Path.Combine(recordingsDir, "1700000019", "summary.json"),
+                Path.Combine(recordingsDir, "1700000019", "summary.md"),
+                Path.Combine(recordingsDir, "1700000019", "summary.pdf"),
+                Path.Combine(recordingsDir, "1700000019", "summary.png"),
+                Path.Combine(recordingsDir, "1700000019", "summary.pptx"),
+                Path.Combine(recordingsDir, "1700000019", "transcript.json"),
+                Path.Combine(recordingsDir, "1700000019", "transcript.raw.txt"),
+                Path.Combine(recordingsDir, "1700000019", "transcript.tsv"),
+                Path.Combine(recordingsDir, "1700000019", "transcript.txt"),
+            ], result.MovedFiles);
+            Assert.True(File.Exists(Path.Combine(recordingsDir, "1700000019", "speakers.rttm"))); // the diarization stays
+            Assert.True(File.Exists(Path.Combine(recordingsDir, "1700000019", "1700000019.enhanced.flac"))); // the enhanced audio stays
+            Assert.NotNull(AppState.LoadFileSettings("1700000019", stateDir)!.Speakers); // the names stay
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToAStepKeepsTheNamesWhenTheTrashFails()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000020");
+        try
+        {
+            SaveNames(stateDir, "1700000020", "A", names: true);
+            var failure = new UnauthorizedAccessException("no access");
+            using var trash = new FakeTrash(path => Path.GetFileName(path) == "transcript.raw.txt" ? failure : null);
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000020", ProcessingStep.Attribute, stateDir);
+
+            Assert.Same(failure, result.Error);
+            Assert.NotNull(AppState.LoadFileSettings("1700000020", stateDir)!.Speakers); // retryable
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToAStepWithoutNamesLeavesTheSettingsAlone()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateFullLibrary("1700000021");
+        try
+        {
+            SaveNames(stateDir, "1700000021", null, names: false);
+            var before = File.ReadAllText(Path.Combine(stateDir, AppState.FileName));
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000021", ProcessingStep.Attribute, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Equal(before, File.ReadAllText(Path.Combine(stateDir, AppState.FileName))); // no rewrite without names
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ResetAsync_ToAStepIsIdempotentWithoutItsFiles()
+    {
+        var (recordingsDir, stateDir, tmp) = CreateLibrary("1700000022", "1700000022.flac");
+        try
+        {
+            using var trash = new FakeTrash();
+            var resetter = new RecordingResetter(trash.MoveAsync);
+
+            var result = await resetter.ResetAsync(recordingsDir, "1700000022", ProcessingStep.Summarize, stateDir);
+
+            Assert.Null(result.Error);
+            Assert.Empty(result.MovedFiles);
+            Assert.Empty(trash.Moved);
+        }
+        finally
+        {
+            tmp.Dispose();
+        }
+    }
 }

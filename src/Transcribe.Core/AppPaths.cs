@@ -65,12 +65,6 @@ public sealed record AppSettings(
 
     /// <summary>The saved profiles (see <see cref="Profile"/>); empty when none saved.</summary>
     public IReadOnlyList<Profile> Profiles { get; init; } = [];
-
-    /// <summary>Whisper inference provider: local by default, OpenAI-compatible API when enabled.</summary>
-    public ApiEndpointSettings WhisperApi { get; init; } = ApiEndpointSettings.WhisperDefault;
-
-    /// <summary>LLM inference provider: local by default, OpenAI-compatible API when enabled.</summary>
-    public ApiEndpointSettings LlamaApi { get; init; } = ApiEndpointSettings.LlamaDefault;
 }
 
 /// <summary>
@@ -276,9 +270,12 @@ public sealed record ResolvedProfile(
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
 /// could contain model selections), schema 12 (profiles could follow the
 /// run-wide audio enhancement), schema 13 (local source handling was
-/// configurable), schema 14 (no per-profile summarization prompt), schema 15 (no OpenAI-compatible API providers) and schema 16 (no summary language) files
-/// load with the defaults filled in; legacy profile model keys and input
-/// handling are ignored and missing audio choices default to on.
+/// configurable), schema 14 (no per-profile summarization prompt), schema 15
+/// (no OpenAI-compatible API providers), schema 16 (no summary language) and
+/// schema 17 (OpenAI-compatible API providers, which are no longer supported)
+/// files load with the defaults filled in; legacy profile model keys, the
+/// API provider entries and input handling are ignored and missing audio
+/// choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
 /// their move into the profile; those are ignored. Saving always writes
 /// <c>transcribe.json</c>.
@@ -286,7 +283,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "transcribe.json";
-    public const int SchemaVersion = 17;
+    public const int SchemaVersion = 18;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -303,6 +300,7 @@ public static class AppState
     private const int LegacySchemaVersion14 = 14;
     private const int LegacySchemaVersion15 = 15;
     private const int LegacySchemaVersion16 = 16;
+    private const int LegacySchemaVersion17 = 17;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -335,7 +333,7 @@ public static class AppState
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
                         or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
-                    or LegacySchemaVersion16)))
+                    or LegacySchemaVersion16 or LegacySchemaVersion17)))
             {
                 return null;
             }
@@ -410,8 +408,6 @@ public static class AppState
             {
                 Files = files,
                 Profiles = profiles,
-                WhisperApi = ParseApi(root, "whisper_api", ApiEndpointSettings.WhisperDefault),
-                LlamaApi = ParseApi(root, "llama_api", ApiEndpointSettings.LlamaDefault),
             };
         }
         catch (Exception)
@@ -661,31 +657,6 @@ public static class AppState
         return entry;
     }
 
-    /// <summary>Reads one API provider entry; old files and malformed entries keep local inference.</summary>
-    private static ApiEndpointSettings ParseApi(JsonElement root, string name, ApiEndpointSettings fallback)
-    {
-        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Object)
-        {
-            return fallback;
-        }
-
-        return new ApiEndpointSettings(
-            GetBool(element, "enabled"),
-            GetString(element, "base_url") ?? fallback.BaseUrl,
-            GetString(element, "model") ?? fallback.Model,
-            GetString(element, "api_key"));
-    }
-
-    /// <summary>The JSON representation of one API provider (the optional key stays local).</summary>
-    private static Dictionary<string, object?> WriteApi(ApiEndpointSettings settings) =>
-        new()
-        {
-            ["enabled"] = settings.Enabled,
-            ["base_url"] = settings.BaseUrl,
-            ["model"] = settings.Model,
-            ["api_key"] = settings.ApiKey,
-        };
-
     private static string? GetString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
@@ -731,8 +702,6 @@ public static class AppState
             ["input_dir"] = settings.InputDir,
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["summary_language"] = settings.SummaryLanguage,
-            ["whisper_api"] = WriteApi(settings.WhisperApi),
-            ["llama_api"] = WriteApi(settings.LlamaApi),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,

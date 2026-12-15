@@ -53,13 +53,39 @@ public sealed record ResourceUsage(
     /// A GPU without its own memory shows its shared memory instead ("VRAM
     /// 3.0 GB (shared)"); what could not be read is "—".
     /// </summary>
-    public string Describe() =>
-        $"CPU {Percent(CpuPercent)} · RAM {Ram()} · GPU {Percent(GpuPercent)} · {Vram()}";
+    public string Describe() => $"CPU {Cpu()} · RAM {Ram()} · GPU {Gpu()} · {Vram()}";
+
+    /// <summary>
+    /// The usage as the fractions (0..1) of the usage bars in the processing
+    /// view (<see cref="ResourceHistory"/>): CPU, RAM, GPU and GPU memory.
+    /// The RAM fraction is the part of the RAM in use; the GPU memory
+    /// fraction relates the dedicated memory to its capacity and, for a GPU
+    /// without its own memory, the shared usage to the RAM. A value that
+    /// could not be read is <see langword="null"/> (a gap in its bar).
+    /// </summary>
+    public (double? Cpu, double? Ram, double? Gpu, double? Vram) Fractions() =>
+        (Fraction(CpuPercent), Ratio(RamUsedBytes, RamTotalBytes), Fraction(GpuPercent),
+         VramTotalBytes is { } total ? Ratio(VramUsedBytes, total) : Ratio(SharedGpuBytes, RamTotalBytes));
+
+    /// <summary>A percentage (0..100) as its fraction (0..1), or <see langword="null"/> when it was not read.</summary>
+    private static double? Fraction(double? percent) =>
+        percent is { } p ? Math.Clamp(p / 100, 0, 1) : null;
+
+    /// <summary>An amount in use as its part of the total (0..1), or <see langword="null"/> when either is unknown.</summary>
+    private static double? Ratio(double? used, long? total) =>
+        used is { } u && total is { } t && t > 0 ? Math.Clamp(u / t, 0, 1) : null;
+
+    /// <summary>The CPU utilization, "37 %" or "—" (not read).</summary>
+    public string Cpu() => Percent(CpuPercent);
+
+    /// <summary>The GPU utilization, "68 %" or "—" (not read).</summary>
+    public string Gpu() => Percent(GpuPercent);
 
     private static string Percent(double? value) =>
         value is { } v ? Math.Round(v).ToString("0", CultureInfo.InvariantCulture) + " %" : "—";
 
-    private string Ram()
+    /// <summary>The RAM in use: "12.5 / 32.0 GB", "12.5 GB" (size unknown) or "—".</summary>
+    public string Ram()
     {
         if (RamUsedBytes <= 0 && RamTotalBytes <= 0)
         {
@@ -69,7 +95,11 @@ public sealed record ResourceUsage(
         return RamTotalBytes > 0 ? $"{Size(RamUsedBytes)} / {Size(RamTotalBytes)}" : Size(RamUsedBytes);
     }
 
-    private string Vram()
+    /// <summary>
+    /// The GPU memory in use: "VRAM 5.0 / 8.0 GB + 512 MB shared", "VRAM
+    /// 3.0 GB (shared)" (a GPU without its own memory) or "VRAM —".
+    /// </summary>
+    public string Vram()
     {
         if (VramTotalBytes is { } total)
         {
@@ -89,6 +119,59 @@ public sealed record ResourceUsage(
         bytes >= MinDedicatedBytes
             ? (bytes / (double)MinDedicatedBytes).ToString("0.0", CultureInfo.InvariantCulture) + " GB"
             : (bytes / (double)(1024 * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
+}
+
+/// <summary>
+/// The recent past of one usage value for a usage bar chart of the
+/// processing view (the fractions of a <see cref="ResourceUsage"/>, see
+/// <see cref="ResourceUsage.Fractions"/>): a ring of the last <see
+/// cref="Capacity"/> samples, newest last. A sample is a fraction 0..1 (the
+/// height of its bar); <see langword="null"/> is a value that could not be
+/// read (a gap).
+/// </summary>
+public sealed class ResourceHistory
+{
+    /// <summary>How many samples a history keeps: two minutes at one sample every two seconds.</summary>
+    public const int Capacity = 60;
+
+    private readonly double?[] _samples = new double?[Capacity];
+    private int _count;
+    private int _next;
+
+    /// <summary>How many samples the history holds (at most <see cref="Capacity"/>).</summary>
+    public int Count => _count;
+
+    /// <summary>Adds the newest sample: a fraction (clamped to 0..1) or <see langword="null"/> for a gap.</summary>
+    public void Add(double? fraction)
+    {
+        _samples[_next] = fraction is { } f ? Math.Clamp(f, 0, 1) : null;
+        _next = (_next + 1) % Capacity;
+        _count = Math.Min(_count + 1, Capacity);
+    }
+
+    /// <summary>Forgets every sample (the next run starts with an empty chart).</summary>
+    public void Clear()
+    {
+        Array.Clear(_samples);
+        _count = 0;
+        _next = 0;
+    }
+
+    /// <summary>
+    /// The samples from the oldest to the newest, each a fraction 0..1 or
+    /// <see langword="null"/> (a gap); fewer than <see cref="Capacity"/> while
+    /// the history fills up.
+    /// </summary>
+    public IReadOnlyList<double?> Samples()
+    {
+        var result = new double?[_count];
+        for (var i = 0; i < _count; i++)
+        {
+            result[i] = _samples[(_next - _count + i + Capacity) % Capacity];
+        }
+
+        return result;
+    }
 }
 
 /// <summary>

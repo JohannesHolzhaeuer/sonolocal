@@ -28,8 +28,6 @@ public sealed partial class DonePage : WizardPage
                 ModelsDir = context.ModelsDir,
                 WhisperModel = context.WhisperModel,
                 LlamaModel = context.LlamaModel,
-                WhisperApi = context.WhisperApi,
-                LlamaApi = context.LlamaApi,
                 SpeakerAttribution = context.SpeakerAttribution,
                 HfToken = context.HfToken,
                 Language = context.Language,
@@ -52,8 +50,8 @@ public sealed partial class DonePage : WizardPage
         if (context.System is { } system)
         {
             lines.Add($"backend:   whisper {context.WhisperBackend} / llama {context.LlamaBackend}");
-            lines.Add($"whisper:   {ProviderName("whisper", context.WhisperModel, context.WhisperApi)}");
-            lines.Add($"llama:     {ProviderName("llama", context.LlamaModel, context.LlamaApi)}");
+            lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
+            lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
             lines.Add($"language:  {LanguageName(context.Language)}");
             lines.Add($"summary:   {SummaryLanguageName(context.SummaryLanguage)}");
@@ -71,9 +69,6 @@ public sealed partial class DonePage : WizardPage
 
     private static string ModelName(string family, string? file) =>
         file is null ? "recommendation" : Models.Resolve(family, file).Name;
-
-    private static string ProviderName(string family, string? file, ApiEndpointSettings api) =>
-        api.Enabled ? $"API {api.Model} @ {api.BaseUrl}" : ModelName(family, file);
 
     private static string LanguageName(string code) =>
         Models.Languages.FirstOrDefault(l => l.Code == code)?.Name ?? code;

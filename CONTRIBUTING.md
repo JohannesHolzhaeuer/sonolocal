@@ -45,9 +45,9 @@ Thanks for your interest in `transcribe`!
 
 ## Hard product constraints
 
-* **Local by default.** Transcription and summarization stay local unless the
-  user explicitly enables an OpenAI-compatible provider. Only then may the
-  selected data leave the machine; the UI must disclose that transfer.
+* **Local only.** Transcription and summarization run locally; no audio,
+  transcript or prompt ever leaves the machine. Network access is limited to
+  downloading tools and models.
 * **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
   `%TEMP%\transcribe`.** The app must never drop build files into the working
   directory or the repo.

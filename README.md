@@ -2,9 +2,8 @@
 
 `transcribe` is a Windows desktop app built with WinUI 3. It imports **audio
 files from this machine**, transcribes them with **Whisper** and summarizes the
-result with **Llama or Qwen**. Inference runs locally by default. As an explicit
-opt-in, Whisper and the LLM can independently use an OpenAI-compatible API on
-another machine.
+result with **Llama or Qwen**. Everything runs locally on this machine; nothing
+leaves it.
 
 ## Installation and release asset
 
@@ -61,10 +60,10 @@ The first start checks the environment and provisions missing components:
    or builds them from source with a self-provisioned toolchain. Tool builds
    are tied to their backend. Local Qwen4 requires **llama.cpp b12969 / v1.1.1
    or newer**; the environment page offers a targeted update when necessary.
-3. **Models & inference** selects local models or OpenAI-compatible providers
-   separately for Whisper and the LLM, sets the local model directory and
-   selects the default recording language and the language the summary is
-   written in (the operating system's language by default).
+3. **Models & inference** selects the local Whisper and Llama/Qwen models and
+   quantizations, sets the local model directory and selects the default
+   recording language and the language the summary is written in (the
+   operating system's language by default).
 4. **Recordings** chooses the directory into which local sources are imported
    as FLAC and where their transcripts and summaries are stored.
 5. **Speakers** optionally enables local speaker attribution using a pinned,
@@ -122,32 +121,6 @@ correct the relabeled transcript again). If CPU
 memory is also insufficient, return to the library and use **Check environment**
 to choose a smaller IQ2 quantization.
 
-
-### Optional OpenAI-compatible APIs
-
-Whisper and LLM inference are configured independently. Each provider accepts:
-
-* an HTTP(S) base URL, normally ending in `/v1`;
-* a remote model name;
-* an optional API key stored locally in `transcribe.json`.
-
-Use different machines or ports when needed. **Load models** calls
-`GET /models` and offers every returned model ID, deduplicated and sorted.
-Model names can also be entered manually, which remains useful for servers that
-do not implement `/models`.
-
-* Whisper uses `POST /audio/transcriptions` with `verbose_json`. Segment times
-  are converted to the local TSV format, so the optional local speaker
-  attribution continues to work.
-* The LLM uses `POST /chat/completions` for summaries and optional spelling
-  correction. Qwen4 model names receive the non-reasoning chat option.
-
-API keys are not printed in logs. **Privacy:** local inference is the default.
-Enabling API Whisper sends the selected audio to its endpoint; enabling the API
-LLM sends transcripts and prompts. The processing page states the active
-endpoints and which data is transferred. No local model or tool is started for
-an API-enabled step.
-
 ## Local recordings workbench
 
 The recordings library is the start view. It lists every imported recording
@@ -157,8 +130,8 @@ the recording id), the audio file's name, the date and the status — the next
 pending step, or "Imported". Finished recordings are light green, the others
 grey. Clicking anywhere on a tile opens its details; each tile also carries
 three icon-only buttons (tooltips and screen reader names describe them):
-**Details**, **Open folder** and **Resume processing** (continues at the first
-unfinished step; the recording keeps its saved settings). **Add audio files ...**
+**Details**, **Open folder** and **Resume processing** (see below; the recording
+keeps its saved settings). **Add audio files ...**
 opens the local input list.
 
 The **details view** of a recording shows the summary card as a picture next
@@ -172,8 +145,18 @@ at the first step; the audio and the applied profile stay. **Delete** moves
 the recording's folder (audio, transcript and summary) to the Recycle Bin and
 forgets its saved per-recording settings.
 
-**Resume processing** keeps every finished step and runs the missing ones; it
-also completes a summary that stopped half-way: a summary whose text is the
+**Resume processing** first asks where the run is to start: **where it
+stopped** (the finished steps stay; the default) or at one of the steps the
+recording's settings enable — improving the audio, the transcription, the
+speaker attribution, the spelling correction or the summary (each marked as
+done or not done). A step moves the outputs of that step and of every later
+one to the Recycle Bin first (the audio and the applied profile stay): a new
+transcription keeps the diarization and the saved speaker names, while a new
+speaker attribution computes the diarization again and asks for the names
+again; resuming at the spelling correction puts the uncorrected copy back as
+the transcript first, so it corrects the original text again. Resuming where
+it stopped keeps every finished step and runs the missing ones; it also
+completes a summary that stopped half-way: a summary whose text is the
 model's card JSON without its card outputs (an interrupted run, or an earlier
 version) gets them rendered, and a summary that was cut off before the card
 was complete is summarized again. A generation that runs out of tokens anyway
@@ -199,7 +182,9 @@ output (the import, the audio improvement), the tool's lines. The progress
 card also shows the machine's usage, refreshed every two seconds while the
 page is open: CPU and GPU utilization, RAM in use and total, and the GPU
 memory (dedicated VRAM with its capacity, or the shared system memory an
-integrated GPU uses). A progress
+integrated GPU uses). Each value is shown with its current reading and as a
+bar strip of its last two minutes — one bar per sample, the newest at the
+right edge, a sample that could not be read leaving a gap. A progress
 percentage is shown for every step that can be measured: ffmpeg conversion
 and enhancement report the encoded position over the source's duration,
 Whisper reports its own percentage, and the spelling correction counts the
@@ -207,12 +192,11 @@ corrected characters against the transcript's length. While the spelling
 correction runs, the corrected part of the transcript is highlighted in light
 green and the not yet corrected rest follows below it; the pane keeps that
 boundary in view while the model writes. Steps without a
-measurable total (speaker attribution, summarization and the API-backed steps)
+measurable total (speaker attribution and summarization)
 show an indeterminate bar while their output still streams live: local Whisper
 adds each completed segment and local llama adds tokens without waiting for a
 newline. The text remains selectable and the pane follows the newest output
-automatically. API-backed steps show their response in the same pane when it
-arrives (their non-streaming API protocol is unchanged). Model downloads are
+automatically. Model downloads are
 reported above the output. Cancellation keeps completed recordings and deletes
 only incomplete inference outputs. Model `.part` files are retained, and
 **Retry** resumes the same run safely.
@@ -332,6 +316,6 @@ never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 ## Status
 
 Local file import, local Whisper/Llama/Qwen inference, Qwen4 quant selections,
-optional OpenAI-compatible APIs, profiles, speaker attribution and the WiX v7
+profiles, speaker attribution and the WiX v7
 MSI are implemented in the current development tree. CI builds and tests the
 solution; the release workflow uploads only the validated MSI asset.
