@@ -43,9 +43,6 @@ public sealed class SetupContext
     /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
     public string? HfToken { get; set; }
 
-    /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect), picked on the Models page.</summary>
-    public string Language { get; set; } = "auto";
-
     public IReadOnlyList<ToolStatus> ToolStatuses { get; set; } = [];
 }
 

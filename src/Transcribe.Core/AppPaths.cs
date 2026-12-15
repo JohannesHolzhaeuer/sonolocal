@@ -29,9 +29,7 @@ public static class AppPaths
 /// the optional whisper initial prompt (see <see cref="WhisperPrompt"/>) -
 /// <see langword="null"/> = no hint; <see cref="SpeakerAttribution"/> turns on
 /// the optional pyannote speaker labels, <see cref="HfToken"/> is the Hugging
-/// Face token they need (<see langword="null"/> = not set); <see cref="Language"/>
-/// is the recording's language (whisper's <c>-l</c> code, <c>auto</c> =
-/// auto-detect) - it is also what the model recommendation considers;
+/// Face token they need (<see langword="null"/> = not set);
 /// <see cref="AudioEnhance"/> is the run-wide audio preprocessing default (on
 /// by default); <see cref="Source"/> is the remembered workbench source
 /// (<see langword="null"/> = ask on the source page); <see cref="InputDir"/>
@@ -52,7 +50,6 @@ public sealed record AppSettings(
     string? WhisperDictionary = null,
     bool SpeakerAttribution = false,
     string? HfToken = null,
-    string Language = "auto",
     bool AudioEnhance = true,
     string? Source = null,
     string? InputDir = null,
@@ -214,14 +211,13 @@ public sealed record Profile(
     /// its explicit audio enhancement choice, its spelling correction always
     /// (the run has no spelling correction), and its VAD settings always. Models are not resolved here:
     /// the environment's selections are supplied to the service for the run.
-    /// Without a profile: the run-wide language and VAD-on with the
-    /// whisper.cpp Silero defaults. The result is final: the values are what
-    /// the run passes to the service for the recording.
+    /// Without a profile: the language is detected (<c>auto</c>) and VAD is on
+    /// with the whisper.cpp Silero defaults. The result is final: the values
+    /// are what the run passes to the service for the recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
-        string? runPrompt, string runLanguage,
-        bool runAttribution, bool runEnhance)
+        string? runPrompt, bool runAttribution, bool runEnhance)
     {
         var profile = file?.Profile is { } name
             ? profiles.FirstOrDefault(p => p.Name == name)
@@ -230,7 +226,7 @@ public sealed record Profile(
         {
             return new ResolvedProfile(
                 null, runPrompt, runAttribution, runEnhance,
-                false, runLanguage, new VadSettings());
+                false, "auto", new VadSettings());
         }
 
         return new ResolvedProfile(
@@ -242,6 +238,16 @@ public sealed record Profile(
             profile.Language,
             profile.Vad);
     }
+
+    /// <summary>
+    /// The recording language the model recommendation assumes for the saved
+    /// <paramref name="profiles"/>: the first concrete non-English language a
+    /// profile names (the recommendation skips the English-centric models for
+    /// it), or <c>auto</c> when no profile does (no language preference then).
+    /// The language is a profile setting; without one, whisper detects it.
+    /// </summary>
+    public static string RecommendationLanguage(IReadOnlyList<Profile> profiles) =>
+        profiles.Select(p => p.Language).FirstOrDefault(Models.IsNonEnglish) ?? "auto";
 }
 
 /// <summary>
@@ -268,9 +274,9 @@ public sealed record ResolvedProfile(
 /// (technical values from older files; they no longer source anything), which
 /// models the workbench should use, the optional whisper initial-prompt
 /// settings, the optional speaker attribution (Hugging Face token), the
-/// default recording language, the remembered workbench source, the custom
-/// model directory, and the per-recording settings (the applied profile + the
-/// speaker names), so later starts do not ask again.
+/// remembered workbench source, the custom model directory, and the
+/// per-recording settings (the applied profile + the speaker names), so later
+/// starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
@@ -279,11 +285,12 @@ public sealed record ResolvedProfile(
 /// could contain model selections), schema 12 (profiles could follow the
 /// run-wide audio enhancement), schema 13 (local source handling was
 /// configurable), schema 14 (no per-profile summarization prompt), schema 15
-/// (no OpenAI-compatible API providers), schema 16 (no summary language) and
+/// (no OpenAI-compatible API providers), schema 16 (no summary language),
 /// schema 17 (OpenAI-compatible API providers, which are no longer supported)
-/// files load with the defaults filled in; legacy profile model keys, the
-/// API provider entries and input handling are ignored and missing audio
-/// choices default to on.
+/// and schema 18 (a run-wide recording language, which is a profile setting
+/// now and is ignored) files load with the defaults filled in; legacy profile
+/// model keys, the API provider entries, the run-wide language and input
+/// handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
 /// their move into the profile; those are ignored. Saving always writes
 /// <c>transcribe.json</c>.
@@ -291,7 +298,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "transcribe.json";
-    public const int SchemaVersion = 18;
+    public const int SchemaVersion = 19;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -309,6 +316,7 @@ public static class AppState
     private const int LegacySchemaVersion15 = 15;
     private const int LegacySchemaVersion16 = 16;
     private const int LegacySchemaVersion17 = 17;
+    private const int LegacySchemaVersion18 = 18;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -341,7 +349,7 @@ public static class AppState
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
                         or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
-                    or LegacySchemaVersion16 or LegacySchemaVersion17)))
+                    or LegacySchemaVersion16 or LegacySchemaVersion17 or LegacySchemaVersion18)))
             {
                 return null;
             }
@@ -355,12 +363,6 @@ public static class AppState
             if (backend is not null && !LegacyBackends.Contains(backend, StringComparer.Ordinal))
             {
                 backend = LegacyBackends[0];
-            }
-
-            var language = GetString(root, "language");
-            if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
-            {
-                language = "auto"; // a code the catalog does not know must not break the run
             }
 
             // the summary language: only a language the summary can be written in counts;
@@ -407,7 +409,6 @@ public static class AppState
                 GetString(root, "whisper_dictionary"),
                 GetBool(root, "speaker_attribution"),
                 GetString(root, "hf_token"),
-                language ?? "auto",
                 GetBool(root, "audio_enhance", true),
                 source,
                 GetString(root, "input_dir"),
@@ -717,7 +718,6 @@ public static class AppState
             ["whisper_dictionary"] = settings.WhisperDictionary,
             ["speaker_attribution"] = settings.SpeakerAttribution,
             ["hf_token"] = settings.HfToken,
-            ["language"] = settings.Language,
             ["audio_enhance"] = settings.AudioEnhance,
             ["source"] = settings.Source,
             ["input_dir"] = settings.InputDir,

@@ -44,7 +44,7 @@ public class AppStateTests
         using var dir = new TempDir();
         AppState.Save(new AppSettings(
             @"D:\recordings", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "local",
+            "osteochondroma, pain therapy", true, "hf_abc123", true, Source: "local",
             ModelsDir: @"E:\models",
             SummaryLanguage: "en")
         {
@@ -70,7 +70,6 @@ public class AppStateTests
         Assert.Equal("osteochondroma, pain therapy", settings.WhisperDictionary);
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
-        Assert.Equal("de", settings.Language);
         Assert.True(settings.AudioEnhance);
         Assert.Equal(@"E:\models", settings.ModelsDir);
         Assert.Equal("en", settings.SummaryLanguage);
@@ -87,7 +86,7 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(18, AppState.SchemaVersion);
+        Assert.Equal(19, AppState.SchemaVersion);
     }
 
     [Fact]
@@ -192,27 +191,19 @@ public class AppStateTests
     }
 
     [Fact]
-    public void Load_Schema4FillsTheLanguageDefault()
+    public void Load_Schema18IgnoresTheRunWideLanguage()
     {
+        // the run-wide recording language is a profile setting now: an
+        // older file's entry is ignored (and dropped on save)
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, AppState.FileName),
-            """{"schema": 4, "recordings_dir": "D:\\recordings", "speaker_attribution": true}""");
+            """{"schema": 18, "recordings_dir": "D:\\recordings", "language": "de", "speaker_attribution": true}""");
         var settings = AppState.Load(dir.Path)!;
         Assert.True(settings.SpeakerAttribution);
-        Assert.Equal("auto", settings.Language);
-    }
-
-    [Theory]
-    [InlineData("\"xx\"")]  // a string not in the catalog: must not break the run
-    [InlineData("42")]      // not a string
-    public void Load_UnknownLanguageFallsBackToAuto(string languageJson)
-    {
-        using var dir = new TempDir();
-        File.WriteAllText(
-            Path.Combine(dir.Path, AppState.FileName),
-            $"{{\"schema\": 5, \"recordings_dir\": \"D:\\recordings\", \"language\": {languageJson}}}");
-        Assert.Equal("auto", AppState.Load(dir.Path)!.Language);
+        AppState.Save(settings, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        Assert.False(document.RootElement.TryGetProperty("language", out _));
     }
 
     [Fact]
@@ -443,7 +434,6 @@ public class AppStateTests
             Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 5, "recordings_dir": "D:\\recordings", "language": "de"}""");
         var loaded = AppState.Load(dir.Path)!;
-        Assert.Equal("de", loaded.Language);
         Assert.Empty(loaded.Files);
     }
 
@@ -921,21 +911,33 @@ public class AppStateTests
     }
 
     [Fact]
+    public void RecommendationLanguage_FollowsTheProfilesLanguages()
+    {
+        // no profiles, or none with a concrete language: no preference
+        Assert.Equal("auto", Profile.RecommendationLanguage([]));
+        Assert.Equal("auto", Profile.RecommendationLanguage([new("p")]));
+        Assert.Equal("auto", Profile.RecommendationLanguage([new("p", Language: "en"), new("q", Language: "auto")]));
+        // the first profile with a concrete non-English language decides
+        Assert.Equal("fr", Profile.RecommendationLanguage([new("p", Language: "fr"), new("q", Language: "de")]));
+        Assert.Equal("de", Profile.RecommendationLanguage([new("p", Language: "en"), new("q", Language: "de")]));
+    }
+
+    [Fact]
     public void Profile_ResolveWithoutAProfileKeepsTheRunValues()
     {
         var resolved = Profile.Resolve(new FileSettings(Profile: "Missing"), [new Profile("Other")],
-            "run prompt", "run lang", false, true);
+            "run prompt", false, true);
         Assert.Null(resolved.Profile);
         Assert.Equal("run prompt", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance);
         // the run has no spelling correction of its own
         Assert.False(resolved.SpellingCorrection);
-        // without a profile the run's language applies and VAD is on by default
-        Assert.Equal("run lang", resolved.Language);
+        // without a profile the language is detected and VAD is on by default
+        Assert.Equal("auto", resolved.Language);
         Assert.NotNull(resolved.Vad);
         // no file at all is the same
-        Assert.Null(Profile.Resolve(null, [], "p", "run lang", true, false).Profile);
+        Assert.Null(Profile.Resolve(null, [], "p", true, false).Profile);
     }
 
     [Fact]
@@ -943,7 +945,7 @@ public class AppStateTests
     {
         var profile = new Profile(
             "p", "de", "doctor", "word", true, ["Mutter"], SpellingCorrection: true);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", "run lang", false, true);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", false, true);
         Assert.Same(profile, resolved.Profile);
         Assert.NotEqual("run prompt", resolved.InitialPrompt); // the profile's hint wins
         Assert.Contains("doctor appointment", resolved.InitialPrompt);
@@ -962,7 +964,7 @@ public class AppStateTests
         // without a hint a profile means NO hint (the empty string, not the
         // run-wide prompt); models are supplied separately by the environment
         var profile = new Profile("p");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", false, false);
         Assert.Equal("", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance);
@@ -976,7 +978,7 @@ public class AppStateTests
         bool profileEnhance, bool runEnhance, bool expected)
     {
         var profile = new Profile("p", AudioEnhance: profileEnhance);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, runEnhance);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, runEnhance);
         Assert.Equal(expected, resolved.AudioEnhance);
     }
 
@@ -984,11 +986,11 @@ public class AppStateTests
     public void Profile_ResolveAppliesTheSpellingCorrection()
     {
         var on = new Profile("p", SpellingCorrection: true);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [on], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [on], null, false, false);
         Assert.True(resolved.SpellingCorrection);
 
         var off = new Profile("p", SpellingCorrection: false);
-        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], null, "run lang", false, false);
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], null, false, false);
         Assert.False(resolved.SpellingCorrection);
     }
 
@@ -1014,10 +1016,10 @@ public class AppStateTests
     public void Profile_ResolveVadFollowsTheProfile(bool profileVad)
     {
         var profile = new Profile("p", VadEnabled: profileVad);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, false);
         Assert.Equal(profileVad, resolved.Vad is not null);
         // without a profile VAD is on (the run has no VAD of its own)
-        var noProfile = Profile.Resolve(new FileSettings(), [], null, "run lang", false, false);
+        var noProfile = Profile.Resolve(new FileSettings(), [], null, false, false);
         Assert.NotNull(noProfile.Vad);
     }
 
@@ -1025,7 +1027,7 @@ public class AppStateTests
     public void Profile_ResolveVadCarriesTheProfileParameters()
     {
         var profile = new Profile("p", VadEnabled: true, VadThreshold: 0.8, VadOverlap: 0.3);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, false);
         Assert.Equal(0.8, resolved.Vad!.Threshold);
         Assert.Equal(0.3, resolved.Vad.SamplesOverlap);
         Assert.Equal(200, resolved.Vad.MinSpeechDurationMs); // the rest stay at the defaults

@@ -16,11 +16,6 @@
                 <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                            Text="The RAM-based local recommendation is preselected. Qwen4 quantizations include room for context; their large n-gram table stays on SSD. Everything runs on this machine." />
                 <StackPanel Spacing="4">
-                    <TextBlock Text="language of the recordings" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch"
-                              SelectionChanged="OnLanguageChanged" />
-                </StackPanel>
-                <StackPanel Spacing="4">
                     <TextBlock Text="language of the summary" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="SummaryLanguageBox" HorizontalAlignment="Stretch"
                               SelectionChanged="OnSummaryLanguageChanged" />

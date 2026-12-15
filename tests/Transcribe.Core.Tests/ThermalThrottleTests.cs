@@ -47,6 +47,16 @@ public class ThermalThrottleTests
     }
 
     [Fact]
+    public void LimitChoices_Offers50To100InStepsOf5AndKeepsASavedValueVisible()
+    {
+        Assert.Equal([50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], ThermalThrottle.LimitChoices(null));
+        Assert.Equal([50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], ThermalThrottle.LimitChoices(75)); // in the list
+        Assert.Equal([50, 55, 60, 65, 70, 73, 75, 80, 85, 90, 95, 100], ThermalThrottle.LimitChoices(73)); // inserted
+        Assert.Equal([45, 50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100], ThermalThrottle.LimitChoices(45)); // below
+        Assert.Equal([50, 55, 60, 65, 70, 75, 80, 85, 90, 95, 100, 120], ThermalThrottle.LimitChoices(120)); // above
+    }
+
+    [Fact]
     public void Tick_WithoutALimitLeavesTheToolRunning()
     {
         var seam = new PauseSeam();

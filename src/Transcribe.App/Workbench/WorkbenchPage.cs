@@ -82,7 +82,7 @@ public sealed class WorkbenchContext
 {
     public string BaseDir { get; init; } = AppPaths.BaseDir;
 
-    /// <summary>The detected machine (for the per-language model recommendation); <see langword="null"/> when not detected.</summary>
+    /// <summary>The detected machine (for the model recommendation); <see langword="null"/> when not detected.</summary>
     public SystemInfo? System { get; set; }
 
     /// <summary>The machine-wide backend the tools are installed for (for display).</summary>
@@ -126,9 +126,6 @@ public sealed class WorkbenchContext
     public string RecordingType { get; set; } = "general";
 
     public string? Dictionary { get; set; }
-
-    /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect).</summary>
-    public string Language { get; set; } = "auto";
 
     /// <summary>The language the summary card is written in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the operating system's language).</summary>
     public string? SummaryLanguage { get; set; }

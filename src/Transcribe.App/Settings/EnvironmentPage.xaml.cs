@@ -79,7 +79,7 @@ public sealed partial class EnvironmentPage : SettingsPage
                 .ToList();
         });
         var settings = AppState.Load(baseDir);
-        var recommendedLlama = Models.Recommend(_system, _llamaBackend, settings?.Language ?? "auto").Llama;
+        var recommendedLlama = Models.Recommend(_system, _llamaBackend, Profile.RecommendationLanguage(settings?.Profiles ?? [])).Llama;
         var selectedLlama = Models.Resolve("llama", settings?.LlamaModel ?? recommendedLlama.File);
         _toolsIncomplete = statuses.Any(s => !s.Ok);
         _qwen4NeedsUpdate = LlamaRuntime.IsQwen4(selectedLlama)

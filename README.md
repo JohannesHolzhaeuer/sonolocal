@@ -61,9 +61,12 @@ The first start checks the environment and provisions missing components:
    are tied to their backend. Local Qwen4 requires **llama.cpp b12969 / v1.1.1
    or newer**; the environment page offers a targeted update when necessary.
 3. **Models & inference** selects the local Whisper and Llama/Qwen models and
-   quantizations, sets the local model directory and selects the default
-   recording language and the language the summary is written in (the
-   operating system's language by default).
+   quantizations, sets the local model directory and the language the summary
+   is written in (the operating system's language by default). The language of
+   the recordings is a profile setting (see below): without a profile, whisper
+   detects it. The model recommendation follows the profiles: the English-centric
+   Llama 3.2 models are skipped as soon as a profile is for a non-English
+   language.
 4. **Recordings** chooses the directory into which local sources are imported
    as FLAC and where their transcripts and summaries are stored.
 5. **Speakers** optionally enables local speaker attribution using a pinned,

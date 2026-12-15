@@ -97,6 +97,24 @@ public sealed class ThermalThrottle : IDisposable
     /// </summary>
     public const int ResumeBelowLimit = 3;
 
+    /// <summary>
+    /// The temperatures the user picks the limit from: 50 °C to 100 °C in
+    /// steps of 5 °C. A saved limit outside that list (an older file, or a
+    /// value typed in an earlier version) is inserted at its place, so the
+    /// limit in effect stays visible and changeable.
+    /// </summary>
+    public static IReadOnlyList<int> LimitChoices(int? saved)
+    {
+        var choices = Enumerable.Range(0, 11).Select(i => 50 + (i * 5)).ToList();
+        if (saved is { } value && !choices.Contains(value))
+        {
+            choices.Add(value);
+            choices.Sort();
+        }
+
+        return choices;
+    }
+
     private readonly Action<Process, bool> _setPaused;
     private readonly object _gate = new(); // the tool's thread attaches, the sampling thread ticks
     private Process? _process;

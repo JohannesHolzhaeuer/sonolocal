@@ -297,12 +297,12 @@ public sealed partial class MainWindow : Window
             : Provisioner.ToolBackendFor(envState, "llama") ?? _workbenchContext.Backend;
 
         var settings = AppState.Load(_service.BaseDir);
-        var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
+        var recommendationLanguage = Profile.RecommendationLanguage(settings?.Profiles ?? []);
+        var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, recommendationLanguage);
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
-        _workbenchContext.Language = settings?.Language ?? "auto";
         _workbenchContext.SummaryLanguage = settings?.SummaryLanguage;
         _workbenchContext.AudioEnhance = settings?.AudioEnhance ?? true;
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
@@ -466,7 +466,7 @@ public sealed partial class MainWindow : Window
     {
         var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
         var resolved = Profile.Resolve(
-            settings, _workbenchContext.Profiles, null, _workbenchContext.Language,
+            settings, _workbenchContext.Profiles, null,
             _workbenchContext.SpeakerAttribution, _workbenchContext.AudioEnhance);
         var dir = _workbenchContext.RecordingsDir;
         var choices = new List<ResumeChoice>

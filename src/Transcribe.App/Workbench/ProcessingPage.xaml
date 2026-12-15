@@ -110,16 +110,17 @@
                 </Grid>
                 <!-- the temperature limit: the hottest sensor (CPU or GPU) may
                      not exceed it - above it the tool pauses until it cooled
-                     down; empty = no limit -->
+                     down; the list offers 50 to 100 °C in steps of 5 °C and
+                     "no limit" -->
                 <Grid x:Name="ThermalRow" ColumnSpacing="8" Visibility="Collapsed">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="Temperature limit (°C), empty = none" FontSize="12" VerticalAlignment="Center" />
-                    <NumberBox Grid.Column="1" x:Name="LimitBox" Minimum="1" Maximum="150" Width="120" SpinButtonPlacementMode="Compact"
-                               ValueChanged="OnLimitChanged" AutomationProperties.Name="maximum temperature in degrees Celsius" />
+                    <TextBlock Grid.Column="0" Text="Temperature limit" FontSize="12" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1" x:Name="LimitBox" MinWidth="140" HorizontalContentAlignment="Stretch"
+                              SelectionChanged="OnLimitChanged" AutomationProperties.Name="maximum temperature" />
                     <TextBlock Grid.Column="2" x:Name="ThermalText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" VerticalAlignment="Center"
                                AutomationProperties.Name="temperatures and cooling" />
                 </Grid>

@@ -40,14 +40,14 @@ public sealed partial class ModelsPage : WizardPage
 
         _context = context;
         var settings = AppState.Load(context.BaseDir);
-        context.Language = settings?.Language ?? "auto";
         context.SummaryLanguage = settings?.SummaryLanguage;
         context.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(context.BaseDir);
         ModelDirBox.Text = context.ModelsDir;
-        _recommendation = Models.Recommend(context.System, context.Backend, context.Language);
+        // the recommendation follows the profiles' languages (the recording
+        // language is a profile setting now)
+        _recommendation = Models.Recommend(context.System, context.Backend, Profile.RecommendationLanguage(settings?.Profiles ?? []));
 
         _loading = true;
-        LanguageBox.ItemsSource = Models.Languages.Select(l => new ComboItem(l.Name, l.Code)).ToList();
         // the summary language: the operating system's language first, then the catalog (without auto)
         var osLanguage = SummaryCardPrompt.LanguageName(null, CultureInfo.CurrentUICulture) ?? "the transcript's language";
         SummaryLanguageBox.ItemsSource = new List<ComboItem> { new($"Operating system language ({osLanguage})", "") }
@@ -55,7 +55,6 @@ public sealed partial class ModelsPage : WizardPage
             .ToList();
         WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
         LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
-        Select(LanguageBox, context.Language);
         Select(SummaryLanguageBox, context.SummaryLanguage ?? "");
         Select(WhisperBox, settings?.WhisperModel ?? _recommendation.Whisper.File);
         Select(LlamaBox, settings?.LlamaModel ?? _recommendation.Llama.File);
@@ -105,27 +104,6 @@ public sealed partial class ModelsPage : WizardPage
             ApplyToContext();
             RaiseStateChanged();
         }
-    }
-
-    private void OnLanguageChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || _context is not { } context || context.System is null
-            || LanguageBox.SelectedItem is not ComboItem language)
-        {
-            return;
-        }
-
-        context.Language = language.Value;
-        _recommendation = Models.Recommend(context.System, context.Backend, language.Value);
-        var selectedFile = (LlamaBox.SelectedItem as ComboItem)?.Value
-            ?? context.LlamaModel
-            ?? _recommendation.Llama.File;
-        var selected = Models.Resolve("llama", selectedFile);
-        Select(
-            LlamaBox,
-            Models.LlamaForRecordingLanguage(selected, context.System, context.Backend, language.Value).File);
-        ApplyToContext();
-        RaiseStateChanged();
     }
 
     /// <summary>The summary language: the first entry (an empty value) is the default, the operating system's language.</summary>

@@ -17,7 +17,7 @@
             <TextBlock Text="Profiles" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
         <TextBlock FontSize="13" Opacity="0.75" TextWrapping="Wrap"
-                   Text="A profile bundles the settings for one kind of recording. In the file list, each recording can pick a profile; without one, the run-wide defaults apply." />
+                   Text="A profile bundles the settings for one kind of recording, including its language. In the file list, each recording can pick a profile; without one, the language is detected automatically and the defaults apply." />
         <Grid ColumnSpacing="16">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="280" />

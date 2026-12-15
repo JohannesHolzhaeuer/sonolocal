@@ -124,12 +124,17 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
-        // the saved limit (once): the box applies it to the throttle itself
-        if (!_suppressLimitEvents && double.IsNaN(LimitBox.Value))
+        // the saved limit (once): the list is built from it and the box
+        // applies the selected entry to the throttle itself
+        if (!_suppressLimitEvents && LimitBox.Items.Count == 0)
         {
             _suppressLimitEvents = true;
             var saved = AppState.Load(context.BaseDir)?.MaxTemperature;
-            LimitBox.Value = saved is { } limit ? limit : double.NaN;
+            var items = LimitItems(saved);
+            LimitBox.ItemsSource = items;
+            LimitBox.SelectedItem = saved is { } value
+                ? items.First(i => i.Limit == value)
+                : items[0];
             _suppressLimitEvents = false;
         }
 
@@ -194,13 +199,18 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
-    /// Applies the temperature limit the user entered: the throttle compares
+    /// Applies the temperature limit the user picked: the throttle compares
     /// the hottest sensor with it (a paused tool runs again without a
     /// limit), and it is saved in transcribe.json.
     /// </summary>
-    private void OnLimitChanged(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    private void OnLimitChanged(object sender, SelectionChangedEventArgs e)
     {
-        var limit = double.IsNaN(sender.Value) ? (int?)null : (int)sender.Value;
+        if (LimitBox.SelectedItem is not LimitItem item)
+        {
+            return;
+        }
+
+        var limit = item.Limit;
         _throttle.Limit = limit;
         if (_suppressLimitEvents || _context is not { } context)
         {
@@ -208,6 +218,19 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
 
         AppState.SaveMaxTemperature(limit, context.BaseDir);
+    }
+
+    /// <summary>The entries of the limit list: "no limit", then every choice with its unit.</summary>
+    private static List<LimitItem> LimitItems(int? saved) =>
+    [
+        new LimitItem(null, "No limit"),
+        .. ThermalThrottle.LimitChoices(saved).Select(c => new LimitItem(c, $"{c} °C")),
+    ];
+
+    /// <summary>One entry of the limit list: the limit in °C (<see langword="null"/> = no limit) and its text.</summary>
+    private sealed record LimitItem(int? Limit, string Text)
+    {
+        public override string ToString() => Text;
     }
 
     /// <summary>
@@ -385,14 +408,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         {
             // the recording's profile (language, VAD, whisper hint, speaker
             // attribution) overrides the run-wide values; models always come
-            // from environment setup. Without a profile the run-wide language
-            // and VAD-on defaults apply (see Profile.Resolve)
+            // from environment setup. Without a profile the language is
+            // detected and the VAD-on defaults apply (see Profile.Resolve)
             var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
             var done = await _recordings.ProcessItemsAsync(
                 context.Items.Select(i =>
                 {
                     var resolved = Profile.Resolve(
-                        i.Settings, context.Profiles, runPrompt, context.Language,
+                        i.Settings, context.Profiles, runPrompt,
                         context.SpeakerAttribution, context.AudioEnhance);
                     return i.Item with
                     {
