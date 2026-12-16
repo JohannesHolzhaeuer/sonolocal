@@ -272,7 +272,13 @@ measurable total (speaker attribution and summarization)
 show an indeterminate bar while their output still streams live: local Whisper
 adds each completed segment and local llama adds tokens without waiting for a
 newline. The text remains selectable and the pane follows the newest output
-automatically. Model downloads are
+automatically. The rendering of the summary card's picture and PDF that
+follows the summary is reported the same way: the status line names the stage
+(starting the renderer, loading the card page, capturing the picture, printing
+the PDF) and the bar fills with it. A rendering that fails or does not finish
+within a minute is skipped — the status line says so and the summary stays
+valid without the picture — so a hung WebView2 cannot block the run. Model
+downloads are
 reported above the output. Cancellation keeps completed recordings and deletes
 only incomplete inference outputs. Model `.part` files are retained, and
 **Retry** resumes the same run safely.
@@ -299,7 +305,8 @@ under the buttons says how it goes on: switch to OneNote and paste it there
 with Ctrl+V to insert the picture. The picture shown there (and on the
 recording's tile) is `summary.png`, created offline with WebView2 right after
 the summary and rendered again on demand when it is missing; **PDF** opens
-`summary.pdf` with its default viewer. When the WebView2 runtime is not
+`summary.pdf` with its default viewer (the PDF is rendered again first when
+it is missing or older than the card). When the WebView2 runtime is not
 installed, the summary stays valid without the image and the status line
 reports the skipped image.
 

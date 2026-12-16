@@ -44,7 +44,7 @@ internal static class RecordingActions
             return "";
         }
 
-        await CardImageRenderer.RenderAsync(entry.CardPath, entry.ImagePath, entry.PdfPath);
+        await CardImageRenderer.RenderAsync(entry.CardPath, entry.ImagePath, entry.PdfPath, static _ => { }, CancellationToken.None);
         return "Rendered the summary card image and the PDF.";
     }
 
@@ -93,7 +93,7 @@ internal static class RecordingActions
             {
                 try
                 {
-                    await CardImageRenderer.RenderAsync(entry.CardPath, entry.ImagePath, entry.PdfPath);
+                    await CardImageRenderer.RenderAsync(entry.CardPath, entry.ImagePath, entry.PdfPath, static _ => { }, CancellationToken.None);
                 }
                 catch (Exception)
                 {
