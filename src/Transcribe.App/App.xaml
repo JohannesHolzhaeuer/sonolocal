@@ -8,6 +8,59 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- The app's own theme-dependent colors: the library tile of a
+                 finished recording is light green. The dark theme uses a
+                 tinted green that keeps the (white) text readable; high
+                 contrast uses no tint (the check mark and "Imported" carry the
+                 state) and the system highlight as its border. The other
+                 surfaces use WinUI's card brushes (a translucent layer that
+                 is slightly brighter than the Mica window background, like
+                 the cards of the Windows Settings app). -->
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="FinishedBackgroundBrush" Color="#D9F0D9" />
+                    <SolidColorBrush x:Key="FinishedBorderBrush" Color="#A3D1A6" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="FinishedBackgroundBrush" Color="#1E5A38" />
+                    <SolidColorBrush x:Key="FinishedBorderBrush" Color="#2F7A4E" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <!-- no tint in high contrast: the check mark and "Imported"
+                         carry the state, and the text keeps its system color -->
+                    <SolidColorBrush x:Key="FinishedBackgroundBrush" Color="Transparent" />
+                    <SolidColorBrush x:Key="FinishedBorderBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <!-- The header's icon buttons as cards: the light grey hairline border
+                 and the card background around the subtle button (hover and
+                 press keep WinUI's subtle button feedback). -->
+            <Style x:Key="CardButtonStyle" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <!-- One item of the settings page (like a card of the Windows
+                 Settings app): the card brushes around the item's content -->
+            <Style x:Key="SettingsCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16,12" />
+            </Style>
+            <!-- The heading of a settings card: the item's name -->
+            <Style x:Key="SettingsCardTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+            </Style>
+            <!-- The description under a settings card's heading -->
+            <Style x:Key="SettingsCardNoteStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Opacity" Value="0.7" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

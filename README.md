@@ -2,9 +2,8 @@
 
 `transcribe` is a Windows desktop app built with WinUI 3. It imports **audio
 files from this machine**, transcribes them with **Whisper** and summarizes the
-result with **Llama or Qwen**. Inference runs locally by default. As an explicit
-opt-in, Whisper and the LLM can independently use an OpenAI-compatible API on
-another machine.
+result with **Llama or Qwen**. Everything runs locally on this machine; nothing
+leaves it.
 
 ## Installation and release asset
 
@@ -60,11 +59,14 @@ The first start checks the environment and provisions missing components:
 2. **Tools** installs whisper.cpp and llama.cpp from matching prebuilt binaries
    or builds them from source with a self-provisioned toolchain. Tool builds
    are tied to their backend. Local Qwen4 requires **llama.cpp b12969 / v1.1.1
-   or newer**; the environment page offers a targeted update when necessary.
-3. **Models & inference** selects local models or OpenAI-compatible providers
-   separately for Whisper and the LLM, sets the local model directory and
-   selects the default recording language and the language the summary is
-   written in (the operating system's language by default).
+   or newer**; the Llama section of the settings offers a targeted update when necessary.
+3. **Models & inference** selects the local Whisper and Llama/Qwen models and
+   quantizations, sets the local model directory and the language the summary
+   is written in (the operating system's language by default). The language of
+   the recordings is a profile setting (see below): without a profile, whisper
+   detects it. The model recommendation follows the profiles: the English-centric
+   Llama 3.2 models are skipped as soon as a profile is for a non-English
+   language.
 4. **Recordings** chooses the directory into which local sources are imported
    as FLAC and where their transcripts and summaries are stored.
 5. **Speakers** optionally enables local speaker attribution using a pinned,
@@ -73,8 +75,9 @@ The first start checks the environment and provisions missing components:
 
 Later starts check installed whisper.cpp and llama.cpp releases in the background.
 A dialog offers each available update with its installed and latest versions;
-**Update now** uses the tool's existing backend and shows progress in Environment,
-while **Not now** leaves the offer available there. The startup check never blocks
+**Update now** uses the tool's existing backend and shows progress in the tool's
+section of the settings, while **Not now** leaves the offer available there
+(the gear button's dot). The startup check never blocks
 the library and does not offer updates during inference. The pinned ffmpeg and
 speaker-attribution dependencies are not moved to unverified upstream versions.
 
@@ -112,51 +115,93 @@ local summaries and spelling corrections automatically retry the same model on
 the CPU (`-ngl 0`), without another download. The **Recordings** button on the
 processing page returns to the library, including after a crash; during
 inference it waits for cancellation and file cleanup to finish before a new run
-can be selected. **Retry** resumes the same run with the current settings, and
+can be selected. Once a run has ended, **Show details** opens the details view
+of the recording whose step ran last (the card shown above the button).
+**Retry** resumes the same run with the current settings, and
 **Change profile ...** next to it picks the profile (language, attribution,
 spelling correction, enhancement, summary instructions) the leftover steps run
 with - completed steps are kept. A resumed run does not ask for speaker names
-again when every speaker is already named; the saved names are kept. If CPU
-memory is also insufficient, return to the library and use **Check environment**
-to choose a smaller IQ2 quantization.
+again when every speaker is already named; the saved names are kept, and the
+spelling correction already made for them is kept too (only changed names
+correct the relabeled transcript again). If CPU
+memory is also insufficient, open **Settings** (the gear button), go to the
+Llama section and choose a smaller IQ2 quantization.
 
+## Settings
 
-### Optional OpenAI-compatible APIs
+The gear button in the title bar opens the settings, laid out like the Windows
+Settings app: the sections in a list on the left, each with its icon, and the
+selected section's content on the right.
 
-Whisper and LLM inference are configured independently. Each provider accepts:
-
-* an HTTP(S) base URL, normally ending in `/v1`;
-* a remote model name;
-* an optional API key stored locally in `transcribe.json`.
-
-Use different machines or ports when needed. **Load models** calls
-`GET /models` and offers every returned model ID, deduplicated and sorted.
-Model names can also be entered manually, which remains useful for servers that
-do not implement `/models`.
-
-* Whisper uses `POST /audio/transcriptions` with `verbose_json`. Segment times
-  are converted to the local TSV format, so the optional local speaker
-  attribution continues to work.
-* The LLM uses `POST /chat/completions` for summaries and optional spelling
-  correction. Qwen4 model names receive the non-reasoning chat option.
-
-API keys are not printed in logs. **Privacy:** local inference is the default.
-Enabling API Whisper sends the selected audio to its endpoint; enabling the API
-LLM sends transcripts and prompts. The processing page states the active
-endpoints and which data is transferred. No local model or tool is started for
-an API-enabled step.
+* **Info**: the transcribe version and its folders, the detected hardware with
+  the compute backends picked for it, and every installed component (whisper.cpp,
+  llama.cpp, ffmpeg, the speaker attribution) with the selected models. **Run the
+  setup wizard again** restarts the first-start setup.
+* **Directories**: the recordings directory (the imported audio and everything
+  made from it) and the models directory, each with a folder picker and Save.
+* **Whisper** / **Llama**: the status of the tool (version, backend, folder), the
+  model to use (saved with the selection; the machine's recommendation is
+  preselected), **Set up / update whisper.cpp** or **llama.cpp** (offered when
+  the tool is missing or a newer release is available), **Download model** for
+  the selected model and **Test model**, which runs the model once where it
+  will run (whisper transcribes a few seconds of silence, llama answers a
+  one-line prompt) and reports how long it took. A download shows its exact
+  progress: the bytes received of the file's size, the percentage, the speed
+  and the estimated time left (the bar spins only while the server does not
+  tell the size).
+* **Huggingface**: the access token the speaker attribution needs to download
+  pyannote's models (shown masked once saved).
+* **Pyannote**: the status of the speaker attribution, whether recordings
+  without a profile get speaker labels, and **Set up / update pyannote**.
+* **Temperature**: the CPU and GPU temperatures as they are read right now
+  (refreshed every two seconds while the section is shown) and the
+  **temperature limit** the processing keeps the machine below by stepping
+  the APU's power down at it (see below); the processing view's limit list
+  shows the same value.
+* **Profiles**: the profile selection and management (see below).
 
 ## Local recordings workbench
 
-The recordings library is the start view. It lists every imported recording,
-whether processing is finished and the next pending step. **Add audio files ...**
-opens the local input list. **Resume processing** continues at the first
-unfinished step; **Reset** (after a confirmation) moves the recording's generated
-files (transcript, speaker attribution, summary, card) to the Recycle Bin and
-forgets its saved speaker names, so the next run starts at the first step — the
-audio and the applied profile stay. **Delete** on an entry moves the recording's
-folder (audio, transcript and summary) to the Recycle Bin and forgets its saved
-per-recording settings.
+The recordings library is the start view. It lists every imported recording
+as a tile: the rendered summary card as its picture (an audio glyph until
+there is one), the title (the summary card's title once there is a card, else
+the recording id), the audio file's name, the date and the status — the next
+pending step, or "Imported". The date is the recording's start; a date picker
+in the details view sets another day (the recording keeps its time of day),
+and the library is sorted by that date, newest first. Finished recordings are light green, the others
+grey. Clicking anywhere on a tile opens its details; each tile also carries
+three icon-only buttons (tooltips and screen reader names describe them):
+**Details**, **Open folder** and **Resume processing** (see below; the recording
+keeps its saved settings). **Add audio files ...**
+opens the local input list.
+
+The **details view** of a recording shows the summary card as a picture next
+to the readable summary, with icon-only buttons to **export the summary to
+OneNote** (the card's picture on the clipboard, a plain summary as text), **open the PDF** (`summary.pdf`), **open the folder** in Explorer,
+**Resume processing** (the same as the tile's button) and — after a
+confirmation — **Reset** and **Delete**. **Reset** moves the
+recording's generated files (transcript, speaker attribution, summary, card)
+to the Recycle Bin and forgets its saved speaker names, so the next run starts
+at the first step; the audio and the applied profile stay. **Delete** moves
+the recording's folder (audio, transcript and summary) to the Recycle Bin and
+forgets its saved per-recording settings.
+
+**Resume processing** first asks where the run is to start: **where it
+stopped** (the finished steps stay; the default) or at one of the steps the
+recording's settings enable — improving the audio, the transcription, the
+speaker attribution, the spelling correction or the summary (each marked as
+done or not done). A step moves the outputs of that step and of every later
+one to the Recycle Bin first (the audio and the applied profile stay): a new
+transcription keeps the diarization and the saved speaker names, while a new
+speaker attribution computes the diarization again and asks for the names
+again; resuming at the spelling correction puts the uncorrected copy back as
+the transcript first, so it corrects the original text again. Resuming where
+it stopped keeps every finished step and runs the missing ones; it also
+completes a summary that stopped half-way: a summary whose text is the
+model's card JSON without its card outputs (an interrupted run, or an earlier
+version) gets them rendered, and a summary that was cut off before the card
+was complete is summarized again. A generation that runs out of tokens anyway
+keeps the complete part of its card.
 
 The following input methods are available:
 
@@ -169,25 +214,64 @@ move directly, other formats are converted with a self-provisioned ffmpeg
 build. Conversion output replaces the source only after success. Existing
 library entries keep their paths and can resume from the first unfinished step.
 
-Before starting, select the files and optional per-file profile. The live run
-shows model downloads, milestones, diagnostics, and a progress percentage for
-every step that can be measured: ffmpeg conversion and enhancement report the
-encoded position over the source's duration, Whisper reports its own
-percentage, and the spelling correction counts the corrected characters
-against the transcript's length. Steps without a measurable total (speaker
-attribution, summarization and the API-backed steps) show an indeterminate
-bar while their output still streams live. Side-by-side **Transcript** and
-**Summary** panes mirror `transcript.txt` and `summary.md` as they grow: local
-Whisper adds each completed segment and local llama adds tokens without waiting
-for a newline. The text remains selectable and the panes follow the newest
-output automatically. API-backed steps show their response in the same panes
-when it arrives (their non-streaming API protocol is unchanged). Cancellation
-keeps completed recordings and deletes only incomplete inference outputs.
-Model `.part` files are retained, and **Retry** resumes the same run safely.
+Before starting, select the files and optional per-file profile. The
+processing page shows the **current step only**: its title and the model
+estimate, a status line with the newest milestone, and the step's output —
+the live text (the transcript while it is transcribed, attributed or
+corrected; the summary while it is written) or, for a step without a text
+output (the import, the audio improvement), the tool's lines. The progress
+card also shows the machine's usage, refreshed every two seconds while the
+page is open: CPU and GPU utilization, RAM in use and total, and the GPU
+memory (dedicated VRAM with its capacity, or the shared system memory an
+integrated GPU uses). Each value is shown with its current reading and as a
+bar strip of its last two minutes — one bar per sample, the newest at the
+right edge, a sample that could not be read leaving a gap. The clock line
+shows the time the run has taken so far and — as long as steps are still
+estimated — the estimated total and the time left. Where the machine
+exposes temperature sensors (the ACPI thermal zones of the CPU and the
+graphics device, or the NVIDIA/AMD driver's GPU sensor, which also covers
+integrated AMD graphics; all read without
+administrator rights) the temperatures join the CPU and GPU readings, and a
+**temperature limit** can be set. When the hottest sensor reaches it, the app
+first lowers the APU's power budget with the power settings Windows lets an
+app change (no driver, no administrator rights): the power mode switches to
+"Best power efficiency", the processor boost is disabled and the energy
+preference goes to maximum efficiency — the tool keeps running, slower and
+cooler, and the full power returns once the temperature dropped a few
+degrees below the limit. Your own power settings are kept in a recovery file
+while they are changed and put back when the run ends (or, after a crash, at
+the next start); they are machine-wide, so other programs run on less power
+too during that time. Only when the temperature still rises 5 °C above the
+limit does the tool of the current step pause until it cooled down. The limit
+is watched for the whole run, whichever page is shown; it is picked in the
+processing view or in the settings' Temperature section. Without a readable
+sensor the limit says so. A progress
+percentage is shown for every step that can be measured: ffmpeg conversion
+and enhancement report the encoded position over the source's duration,
+Whisper reports its own percentage, and the spelling correction counts the
+corrected characters against the transcript's length. A model that has to
+be downloaded first shows the download's exact progress instead: the bar
+fills with the file's bytes and the line under it names the bytes received
+of the size, the percentage, the speed and the estimated time left (the bar
+spins only while the server does not tell the size). While the spelling
+correction runs, the corrected part of the transcript is highlighted in light
+green and the not yet corrected rest follows below it; the pane keeps that
+boundary in view while the model writes, and the errors found so far (the
+transcript's text and its correction, one line per error) are listed above
+the transcript. Steps without a
+measurable total (speaker attribution and summarization)
+show an indeterminate bar while their output still streams live: local Whisper
+adds each completed segment and local llama adds tokens without waiting for a
+newline. The text remains selectable and the pane follows the newest output
+automatically. Model downloads are
+reported above the output. Cancellation keeps completed recordings and deletes
+only incomplete inference outputs. Model `.part` files are retained, and
+**Retry** resumes the same run safely.
 
 The summary is a **summary card**: the LLM is asked for a structured card (a
 title, an overview, tinted sections with optional badges and sub-items, key
-figures, open tasks, the next steps in order and the open points) instead of
+figures, open tasks, the next steps in order - each with the person responsible
+for it when the transcript names one - and the open points) instead of
 free-form prose. The standard prompt states what the card does in so many
 words: summarize the recording, name the speakers (in the overview), list the
 important points (the sections), the todos (the tasks) and the open questions
@@ -200,17 +284,20 @@ summary instead. A
 profile's *additional summarization instructions* are appended to the card
 schema.
 
-In the library, **OneNote** shares a summary card as formatted, editable
-content (a plain summary as text). **Image** opens the card rendered as a
-picture (`summary.png`, created offline with WebView2 right after the
-summary; rendered again on demand when it is missing). When the WebView2
-runtime is not installed, the summary stays valid without the image and the
-milestone log reports the skipped image.
+In the details view, **OneNote** copies the summary card's picture to the
+clipboard (a plain summary is copied as text) without any message; a hint
+under the buttons says how it goes on: switch to OneNote and paste it there
+with Ctrl+V to insert the picture. The picture shown there (and on the
+recording's tile) is `summary.png`, created offline with WebView2 right after
+the summary and rendered again on demand when it is missing; **PDF** opens
+`summary.pdf` with its default viewer. When the WebView2 runtime is not
+installed, the summary stays valid without the image and the status line
+reports the skipped image.
 
 The card is also written as **`summary.pptx`** (an editable PowerPoint slide:
 every element is a native shape, no picture) and **`summary.pdf`** (the same
 page as the picture, printed with selectable text, one page the size of the
-card). The processing page shows the card picture under the summary once a
+card). The processing page shows the card picture under the output once a
 run is done.
 
 Example output layout:
@@ -240,8 +327,10 @@ Example output layout:
 
 Profiles can select the recording language, Whisper prompt hints, local speaker
 attribution, optional audio enhancement, optional spelling correction, custom
-summary instructions and Voice Activity Detection (VAD) settings. Model and
-provider selection remains environment-wide rather than profile-specific.
+summary instructions and Voice Activity Detection (VAD) settings. Model
+selection remains environment-wide rather than profile-specific (the Whisper
+and Llama sections of the settings). Profiles are managed in the Profiles
+section of the settings, which the file list's **Profiles** button opens.
 
 Audio enhancement applies a high-pass filter and loudness normalization and
 writes an enhanced 16 kHz / 16-bit FLAC next to the original. VAD uses the small
@@ -260,9 +349,10 @@ Speaker attribution (pyannote) guesses the number of speakers by default. A
 profile can set the expected **number of speakers** instead: the clustering
 then looks for exactly that many, which keeps it from merging acoustically
 similar voices into one speaker. The progress bar follows the pipeline's
-stages: it is indeterminate while the audio is segmented (the longest step),
-then shows the stage boundaries — embeddings, clustering, the speaker
-timeline — as the run advances.
+stages: it advances while the audio is segmented (the longest step) and while
+the speaker embeddings are computed (one pass per speech chunk and speaker
+candidate; without a count from the pipeline it stays at the stage boundary),
+then shows the clustering and the speaker timeline as the run advances.
 
 Every processing step is idempotent. Existing non-empty outputs are skipped,
 and transcripts older than a speaker relabel are corrected again when needed.
@@ -297,6 +387,6 @@ never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 ## Status
 
 Local file import, local Whisper/Llama/Qwen inference, Qwen4 quant selections,
-optional OpenAI-compatible APIs, profiles, speaker attribution and the WiX v7
+profiles, speaker attribution and the WiX v7
 MSI are implemented in the current development tree. CI builds and tests the
 solution; the release workflow uploads only the validated MSI asset.

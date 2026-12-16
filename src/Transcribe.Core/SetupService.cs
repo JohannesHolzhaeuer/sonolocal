@@ -49,8 +49,9 @@ public sealed class SetupService
     /// <paramref name="backendsByTool"/> holds the backend per tool (the two
     /// do not always share one - e.g. llama on an Intel GPU runs SYCL while
     /// whisper runs Vulkan/CPU); a tool without an entry uses the CPU
-    /// backend. Reports milestone lines and current-download byte counts
-    /// through the callbacks. <paramref name="forceToolUpdates"/> names installed
+    /// backend. Reports milestone lines and each download's progress (the
+    /// bytes received so far and the total size) through the callbacks.
+    /// <paramref name="forceToolUpdates"/> names installed
     /// tools to replace with the newest usable release even when their checks pass.
     /// </summary>
     public async Task<IReadOnlyList<ToolStatus>> EnsureToolsAsync(
@@ -58,7 +59,7 @@ public sealed class SetupService
         SystemInfo system,
         bool dryRun = false,
         Action<string>? milestone = null,
-        Action<long>? downloadProgress = null,
+        Action<long, long?>? downloadProgress = null,
         Provisioner? provisioner = null,
         IReadOnlyCollection<string>? forceToolUpdates = null)
     {
@@ -68,18 +69,46 @@ public sealed class SetupService
         foreach (var spec in Tools.All)
         {
             var backend = backendsByTool.TryGetValue(spec.Name, out var b) ? b : "cpu";
-            milestone($"checking {spec.Name} ({backend}) ...");
-            statuses.Add(
-                await provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun,
-                        force: forceToolUpdates?.Contains(spec.Name) == true)
-                    .ConfigureAwait(false));
+            statuses.Add(await EnsureAsync(spec, backend, system, dryRun, milestone, provisioner,
+                    force: forceToolUpdates?.Contains(spec.Name) == true)
+                .ConfigureAwait(false));
         }
 
         return statuses;
     }
 
+    /// <summary>
+    /// Ensures one tool (<paramref name="tool"/>: "whisper" or "llama") is
+    /// installed for <paramref name="backend"/>: the settings page's
+    /// per-tool action. <paramref name="force"/> replaces an installed tool
+    /// with the newest usable release (an update).
+    /// </summary>
+    public async Task<ToolStatus> EnsureToolAsync(
+        string tool,
+        string backend,
+        SystemInfo system,
+        bool dryRun = false,
+        Action<string>? milestone = null,
+        Action<long, long?>? downloadProgress = null,
+        Provisioner? provisioner = null,
+        bool force = false)
+    {
+        milestone ??= _ => { };
+        provisioner ??= CreateProvisioner(milestone, downloadProgress);
+        return await EnsureAsync(Tools.ByName(tool), backend, system, dryRun, milestone, provisioner, force)
+            .ConfigureAwait(false);
+    }
+
+    private static Task<ToolStatus> EnsureAsync(
+        ToolSpec spec, string backend, SystemInfo system, bool dryRun,
+        Action<string> milestone, Provisioner provisioner, bool force)
+    {
+        milestone($"checking {spec.Name} ({backend}) ...");
+        return provisioner.EnsureAsync(spec, backend, system.OsName, system.Arch, dryRun, force);
+    }
+
     [ExcludeFromCodeCoverage] // default wiring around the network seams; covered via injected Provisioner
-    private Provisioner CreateProvisioner(Action<string> milestone, Action<long>? downloadProgress) =>
+    private Provisioner CreateProvisioner(Action<string> milestone, Action<long, long?>? downloadProgress) =>
         new(
             BaseDir,
             milestone: milestone,
@@ -89,7 +118,7 @@ public sealed class SetupService
                     uri, dest, (done, total) =>
                     {
                         progress?.Invoke(done, total);
-                        downloadProgress(done);
+                        downloadProgress(done, total);
                     }, ct));
 
     /// <summary>

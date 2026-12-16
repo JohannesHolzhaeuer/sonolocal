@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Transcribe.App.Settings;
 using Transcribe.App.Wizard;
 using Transcribe.App.Workbench;
@@ -14,14 +16,20 @@ namespace Transcribe.App;
 /// <summary>
 /// The main window. Two modes share the page host and the navigation bar:
 /// the setup wizard (first start / environment problems) and the workbench
-/// (a wizard-like processing run: source, source page, output, processing).
-/// The settings pages (the profiles, the environment check) are non-modal:
-/// they are shown over the current page, which stays alive underneath.
-/// "Check environment" in the header is always available.
+/// (the recordings library, the audio file list, the processing run and a
+/// recording's details). The settings page is non-modal: it is shown over the
+/// current page, which stays alive underneath. The gear button in the header
+/// is always available.
 /// </summary>
 public sealed partial class MainWindow : Window
 {
     private enum Mode { Wizard, Workbench }
+
+    // the workbench pages, by index of _workbenchPages
+    private const int LibraryIndex = 0;
+    private const int FileListIndex = 1;
+    private const int ProcessingIndex = 2;
+    private const int DetailIndex = 3;
 
     private readonly SetupService _service;
     private readonly SetupContext _wizardContext;
@@ -30,23 +38,37 @@ public sealed partial class MainWindow : Window
 
     private readonly WizardPage[] _wizardPages;
     private readonly WorkbenchPage[] _workbenchPages;
-    private readonly EnvironmentPage _environmentPage;
-    private readonly ProfilesPage _profilesPage;
+    private readonly SettingsPage _settingsPage;
     private Mode _mode;
     private int _wizardIndex;
     private WizardPage? _wizardCurrent;
     private int _workbenchIndex;
     private WorkbenchPage? _workbenchCurrent;
 
-    // the settings page currently shown (over the mode's page), and the
-    // mode/page it returns to (recorded once, so switching between the two
-    // settings pages keeps the original return target)
-    private SettingsPage? _settingsCurrent;
+    // whether the settings page is shown (over the mode's page), and the
+    // mode/page it returns to
+    private bool _settingsOpen;
     private (Mode Mode, int Index)? _settingsReturn;
 
     public MainWindow()
     {
         InitializeComponent();
+        // The Mica material of Windows 11 app windows (the Settings app
+        // look): the pages sit on it and their items are the cards. On
+        // Windows 10 it falls back to the solid window background.
+        SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
+        // The header row is the title bar (AppTitleBar): the window's content
+        // extends into the title bar, so the Mica material reaches the top
+        // edge and only the caption buttons (minimize, maximize, close) are
+        // drawn by the system - the look of the Windows 11 apps. The header's
+        // buttons stay clickable; dragging the rest of the header moves the
+        // window. The tall caption buttons match the 48 px header.
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        }
         // ApplicationIcon embeds the Win32 executable icon, but WinUI does not
         // automatically use it for the title bar/Alt-Tab. Set both via AppWindow.
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "app.ico"));
@@ -66,7 +88,9 @@ public sealed partial class MainWindow : Window
             // ProcessingPage coalesces these full snapshots before marshalling to the UI thread.
             liveOutput: update => _workbenchCurrent?.ShowLiveOutput(update),
             // the summary card image is rendered offline right after the summary
-            cardImageRenderer: CardImageRenderer.RenderAsync);
+            cardImageRenderer: CardImageRenderer.RenderAsync,
+            // the step that is about to run: the processing page shows its output only
+            stepStarted: update => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowStepStarted(update)));
 
         _wizardPages =
         [
@@ -83,46 +107,43 @@ public sealed partial class MainWindow : Window
             new SourcePage(),
             new LocalPage(this),
             new ProcessingPage(_recordings),
+            new DetailPage(),
         ];
-        ((ProcessingPage)_workbenchPages[2]).RestartRequested += OnRestartRequested;
-        ((ProcessingPage)_workbenchPages[2]).HomeRequested += OnRestartRequested;
+        var processing = (ProcessingPage)_workbenchPages[ProcessingIndex];
+        // a run that ended in a crash while the APU's power was reduced: the
+        // user's power settings come back before anything else
+        PowerStepDown.Recover(PowerStepDown.RecoveryFile(AppPaths.BaseDir));
+        // the saved temperature limit applies from the start: the processing
+        // view and the settings' temperature section show the throttle's value
+        processing.Throttle.Limit = AppState.Load(_service.BaseDir)?.MaxTemperature;
+        processing.RestartRequested += OnRestartRequested;
+        processing.HomeRequested += OnRestartRequested;
+        processing.DetailsRequested += OnDetailsRequested;
         // The processing page fills the page area: its MinHeight follows the page
-        // viewport, so the transcript/summary panes and the run log take the
-        // remaining height instead of fixed heights (the page sizes those rows
-        // itself). A maximized window shows every element without scrolling; when
-        // the window is too small for the content the page grows beyond the
-        // viewport and the window scrolls instead of clipping.
-        ((ProcessingPage)_workbenchPages[2]).SetBinding(FrameworkElement.MinHeightProperty, new Microsoft.UI.Xaml.Data.Binding
+        // viewport, so the output pane takes the remaining height instead of a
+        // fixed height (the page sizes that row itself). A maximized window shows
+        // every element without scrolling; when the window is too small for the
+        // content the page grows beyond the viewport and the window scrolls
+        // instead of clipping.
+        processing.SetBinding(FrameworkElement.MinHeightProperty, new Microsoft.UI.Xaml.Data.Binding
         {
             Source = PageScroll,
             Path = new PropertyPath(nameof(ScrollViewer.ViewportHeight)),
         });
-        var library = (SourcePage)_workbenchPages[0];
+        var library = (SourcePage)_workbenchPages[LibraryIndex];
         library.ImportRequested += (_, _) =>
         {
-            _workbenchPages[0].CommitSelection(_workbenchContext);
-            _ = EnterWorkbench(1);
+            _workbenchPages[LibraryIndex].CommitSelection(_workbenchContext);
+            _ = EnterWorkbench(FileListIndex);
         };
-        library.ResumeRequested += (_, item) =>
-        {
-            // the recording's saved settings stay: its profile decides the
-            // leftover steps (the processing page's "Change profile ..."
-            // button adjusts it before the next run)
-            var settings = AppState.LoadFileSettings(item.Id, _workbenchContext.BaseDir) ?? new FileSettings();
-            _workbenchContext.Items =
-            [
-                new WorkbenchItem(item, item.Id, "resume", true, null)
-                {
-                    Settings = settings,
-                },
-            ];
-            ((ProcessingPage)_workbenchPages[2]).Reset();
-            _ = EnterWorkbench(2);
-        };
-        _environmentPage = new EnvironmentPage(_service);
-        _profilesPage = new ProfilesPage();
-        _environmentPage.WizardRequested += OnEnvironmentWizardRequested;
-        _profilesPage.ProfilesSaved += OnProfilesSaved;
+        library.ResumeRequested += (_, item) => ResumeRecording(item.Id);
+        ((DetailPage)_workbenchPages[DetailIndex]).ResumeRequested += (_, id) => ResumeRecording(id);
+        library.DetailsRequested += OnDetailsRequested;
+        ((DetailPage)_workbenchPages[DetailIndex]).BackRequested += (_, _) => _ = EnterWorkbench(LibraryIndex);
+        _settingsPage = new SettingsPage(this, _service, processing.Throttle);
+        _settingsPage.ProfilesSaved += OnProfilesSaved;
+        _settingsPage.WizardRequested += OnSettingsWizardRequested;
+        _settingsPage.DirectoriesChanged += OnDirectoriesChanged;
         foreach (var page in _workbenchPages)
         {
             page.NewProfileRequested += OnNewProfileRequested;
@@ -158,19 +179,19 @@ public sealed partial class MainWindow : Window
         {
             var updates = await Task.Run(() =>
                 new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync());
-            _environmentPage.SetAvailableUpdates(updates);
+            _settingsPage.SetAvailableUpdates(updates);
             if (updates.Count == 0)
             {
                 ToolUpdateIndicator.Visibility = Visibility.Collapsed;
-                ToolTipService.SetToolTip(CheckEnvironmentButton, "Check the environment");
+                ToolTipService.SetToolTip(SettingsButton, "Settings");
                 return;
             }
 
             ToolUpdateIndicator.Visibility = Visibility.Visible;
             var versions = string.Join("\n", updates.Select(u => $"{u.Spec.Name}: {u.InstalledVersion} → {u.LatestVersion}"));
             ToolTipService.SetToolTip(
-                CheckEnvironmentButton,
-                $"Tool updates available: {versions.Replace("\n", ", ")}. Check the environment.");
+                SettingsButton,
+                $"Tool updates available: {versions.Replace("\n", ", ")}. Open the settings.");
             var processing = (ProcessingPage)_workbenchPages[2];
             if (!offerUpdates || processing.IsRunning)
             {
@@ -196,8 +217,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            await OpenSettingsAsync(_environmentPage);
-            await _environmentPage.ApplyAvailableUpdatesAsync();
+            await OpenSettingsAsync();
+            await _settingsPage.ApplyAvailableUpdatesAsync();
             await CheckToolUpdatesAsync(offerUpdates: false);
         }
         catch (Exception)
@@ -237,8 +258,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateWizardNav()
     {
-        // a settings page is over the wizard: its nav (Back only) is up
-        if (_settingsCurrent is not null)
+        // the settings page is over the wizard: its nav (Back only) is up
+        if (_settingsOpen)
         {
             return;
         }
@@ -277,16 +298,12 @@ public sealed partial class MainWindow : Window
             : Provisioner.ToolBackendFor(envState, "llama") ?? _workbenchContext.Backend;
 
         var settings = AppState.Load(_service.BaseDir);
-        var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, settings?.Language ?? "auto");
+        var recommendationLanguage = Profile.RecommendationLanguage(settings?.Profiles ?? []);
+        var recommendation = SetupService.RecommendModels(system, _workbenchContext.Backend, recommendationLanguage);
         _workbenchContext.WhisperModel = settings?.WhisperModel ?? recommendation.Whisper.File;
         _workbenchContext.LlamaModel = settings?.LlamaModel ?? recommendation.Llama.File;
-        _workbenchContext.WhisperApi = settings?.WhisperApi ?? ApiEndpointSettings.WhisperDefault;
-        _workbenchContext.LlamaApi = settings?.LlamaApi ?? ApiEndpointSettings.LlamaDefault;
-        _recordings.WhisperApi = _workbenchContext.WhisperApi;
-        _recordings.LlamaApi = _workbenchContext.LlamaApi;
         _workbenchContext.RecordingType = settings?.WhisperRecordingType ?? "general";
         _workbenchContext.Dictionary = settings?.WhisperDictionary;
-        _workbenchContext.Language = settings?.Language ?? "auto";
         _workbenchContext.SummaryLanguage = settings?.SummaryLanguage;
         _workbenchContext.AudioEnhance = settings?.AudioEnhance ?? true;
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
@@ -339,15 +356,21 @@ public sealed partial class MainWindow : Window
 
     private int WorkbenchStepIndex() => _workbenchIndex;
 
+    /// <summary>
+    /// The pages that carry their own buttons (the library, the processing
+    /// page and a recording's details): the nav bar stays hidden on them.
+    /// </summary>
+    private bool PageHasOwnNavigation => _workbenchIndex is LibraryIndex or ProcessingIndex or DetailIndex;
+
     private void UpdateWorkbenchNav()
     {
-        // a settings page is over the workbench: its nav (Back only) is up
-        if (_settingsCurrent is not null)
+        // the settings page is over the workbench: its nav (Back only) is up
+        if (_settingsOpen)
         {
             return;
         }
 
-        if (_workbenchIndex == 0)
+        if (PageHasOwnNavigation)
         {
             NavBar.Visibility = Visibility.Collapsed;
             return;
@@ -355,23 +378,15 @@ public sealed partial class MainWindow : Window
 
         NavBar.Visibility = Visibility.Visible;
         BackButton.Visibility = Visibility.Visible;
-        if (_workbenchIndex == 2)
-        {
-            // the processing page carries its own buttons
-            NavBar.Visibility = Visibility.Collapsed;
-            return;
-        }
-
         NextButton.Visibility = Visibility.Visible;
-        NavBar.Visibility = Visibility.Visible;
         var steps = WorkbenchSteps();
         var step = WorkbenchStepIndex();
         StepText.Text = $"{steps[step]}  ({step + 1} of {steps.Length})";
-        BackButton.IsEnabled = _workbenchIndex != 0;
+        BackButton.IsEnabled = _workbenchIndex != LibraryIndex;
         // the file list is the last step before the run starts
         SetNextAction(
-            _workbenchIndex == 1 ? "Transcribe" : "Next",
-            _workbenchIndex == 1 ? Symbol.Play : Symbol.Forward);
+            _workbenchIndex == FileListIndex ? "Transcribe" : "Next",
+            _workbenchIndex == FileListIndex ? Symbol.Play : Symbol.Forward);
         NextButton.IsEnabled = _workbenchCurrent?.CanGoForward(_workbenchContext) ?? false;
     }
 
@@ -387,18 +402,186 @@ public sealed partial class MainWindow : Window
     private void OnRestartRequested(object? sender, EventArgs e)
     {
         _workbenchContext.Items.Clear();
-        ((ProcessingPage)_workbenchPages[2]).Reset();
+        ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
         // like the start: a remembered source skips the source page
         _ = EnterWorkbench(WorkbenchEntryPage());
     }
+
+    /// <summary>
+    /// Shows a recording's details: the library tile (a click on the tile or
+    /// its details button) and the processing page's "Show details" (once a
+    /// run ended) ask for them.
+    /// </summary>
+    private void OnDetailsRequested(object? sender, LibraryEntry entry)
+    {
+        ((DetailPage)_workbenchPages[DetailIndex]).Show(entry);
+        _ = EnterWorkbench(DetailIndex);
+    }
+
+    /// <summary>
+    /// Processes the steps a recording of the library is still missing (the
+    /// library tile's and the detail view's "Resume processing"). A dialog
+    /// asks where the run is to start: where the recording stopped (its
+    /// finished steps stay) or at one of the steps the recording's settings
+    /// enable - the outputs of that step and of every later one are moved to
+    /// the Recycle Bin first (see <see cref="RecordingResetter"/>). The
+    /// recording's saved settings stay, so its profile decides the leftover
+    /// steps (the processing page's "Change profile ..." button adjusts it
+    /// before the next run).
+    /// </summary>
+    private async void ResumeRecording(string id)
+    {
+        if (!await ChooseResumeStepAsync(id))
+        {
+            return;
+        }
+
+        var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
+        _workbenchContext.Items =
+        [
+            new WorkbenchItem(new RecordingService.WorkItem(id, "local"), id, "resume", true, null)
+            {
+                Settings = settings,
+            },
+        ];
+        ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
+        _ = EnterWorkbench(ProcessingIndex);
+    }
+
+    /// <summary>A choice of the resume dialog: no step (where the recording stopped) or the step the run starts at.</summary>
+    private sealed record ResumeChoice(ProcessingStep? Step, string Title)
+    {
+        public override string ToString() => Title;
+    }
+
+    /// <summary>
+    /// The steps a run can be resumed at, in the pipeline's order, with the
+    /// labels of the processing page (see <see cref="RecordingResetter.ResumeSteps"/>).
+    /// </summary>
+    private static readonly (ProcessingStep Step, string Label)[] ResumeSteps =
+    [
+        (ProcessingStep.Enhance, "Improve audio"),
+        (ProcessingStep.Transcribe, "Transcription"),
+        (ProcessingStep.Attribute, "Speaker attribution"),
+        (ProcessingStep.Correct, "Spelling correction"),
+        (ProcessingStep.Summarize, "Summary"),
+    ];
+
+    /// <summary>
+    /// Asks where the run of <paramref name="id"/> starts and, for a step,
+    /// moves the outputs of that step and of every later one to the Recycle
+    /// Bin. Returns whether the run may start: the dialog was confirmed and
+    /// the reset, if one was chosen, succeeded (or the user chose to resume
+    /// anyway after a reset that stopped halfway).
+    /// </summary>
+    private async Task<bool> ChooseResumeStepAsync(string id)
+    {
+        var settings = AppState.LoadFileSettings(id, _workbenchContext.BaseDir) ?? new FileSettings();
+        var resolved = Profile.Resolve(
+            settings, _workbenchContext.Profiles, null,
+            _workbenchContext.SpeakerAttribution, _workbenchContext.AudioEnhance);
+        var dir = _workbenchContext.RecordingsDir;
+        var choices = new List<ResumeChoice>
+        {
+            new(null, "Where it stopped (finished steps stay)"),
+        };
+        foreach (var (step, label) in ResumeSteps)
+        {
+            if (IsStepEnabled(step, resolved))
+            {
+                var state = RecordingResetter.HasOutputs(dir, id, step) ? "done - redone" : "not done";
+                choices.Add(new ResumeChoice(step, $"{label} ({state})"));
+            }
+        }
+
+        var box = new ComboBox
+        {
+            ItemsSource = choices,
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Resume processing",
+            Content = new StackPanel
+            {
+                Spacing = 12,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"{id}: at which step should the run start? The outputs of that "
+                            + "step and of every later one are moved to the Recycle Bin first; the "
+                            + "audio stays.",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    box,
+                },
+            },
+            PrimaryButtonText = "Resume",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        {
+            return false;
+        }
+
+        if (box.SelectedItem is not ResumeChoice { Step: { } from })
+        {
+            return true; // where it stopped
+        }
+
+        var result = await new RecordingResetter(NativeTrash.MoveToTrashAsync)
+            .ResetAsync(dir, id, from, _workbenchContext.BaseDir);
+        if (result.Error is null)
+        {
+            return true;
+        }
+
+        // the reset stopped halfway: the files moved so far are gone already;
+        // the run can still start (its steps produce what is missing) or be
+        // retried later
+        var failure = new ContentDialog
+        {
+            XamlRoot = Content.XamlRoot,
+            Title = "Could not reset the recording",
+            Content = new TextBlock
+            {
+                Text = $"{id}: {result.Error.Message}\n\n{result.MovedFiles.Count} file(s) were moved "
+                    + "already. Resume anyway (the missing steps run again) or try again later?",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Resume anyway",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await failure.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    /// <summary>
+    /// Whether a run with <paramref name="resolved"/> executes the step: the
+    /// transcription and the summary always run; the optional steps only
+    /// when the recording's settings (its profile, else the run-wide values)
+    /// enable them.
+    /// </summary>
+    private static bool IsStepEnabled(ProcessingStep step, ResolvedProfile resolved) => step switch
+    {
+        ProcessingStep.Enhance => resolved.AudioEnhance,
+        ProcessingStep.Attribute => resolved.AttributeSpeakers,
+        ProcessingStep.Correct => resolved.SpellingCorrection,
+        _ => true,
+    };
 
     // -- navigation bar -----------------------------------------------------------
 
     private void OnBack(object sender, RoutedEventArgs e)
     {
-        // a settings page: Back returns to the page it came from (discarding
-        // any changes the user made on it)
-        if (_settingsCurrent is not null)
+        // the settings page: Back returns to the page it came from
+        // (discarding any unsaved changes made on the profiles section)
+        if (_settingsOpen)
         {
             _ = CloseSettingsAsync();
             return;
@@ -411,7 +594,7 @@ public sealed partial class MainWindow : Window
                 _ = ShowWizardPage(_wizardIndex - 1);
             }
         }
-        else if (_workbenchIndex != 0 && _workbenchIndex != 2)
+        else if (_workbenchIndex == FileListIndex)
         {
             _ = EnterWorkbench(WorkbenchBackTarget());
         }
@@ -419,14 +602,6 @@ public sealed partial class MainWindow : Window
 
     private async void OnNext(object sender, RoutedEventArgs e)
     {
-        // the settings page's action button (the profiles' "Save"); the page's
-        // event handler updates the context and returns to the page below
-        if (_settingsCurrent is { } settingsPage)
-        {
-            await settingsPage.InvokeActionAsync();
-            return;
-        }
-
         if (_mode == Mode.Wizard)
         {
             if (_wizardIndex == _wizardPages.Length - 1)
@@ -442,13 +617,13 @@ public sealed partial class MainWindow : Window
 
         switch (_workbenchIndex)
         {
-            case 0:
-                _ = EnterWorkbench(1);
+            case LibraryIndex:
+                _ = EnterWorkbench(FileListIndex);
                 break;
-            case 1:
+            case FileListIndex:
                 // the file list's "Transcribe" starts the run with the marked files
                 _workbenchCurrent?.CommitSelection(_workbenchContext);
-                _ = EnterWorkbench(2);
+                _ = EnterWorkbench(ProcessingIndex);
                 break;
         }
     }
@@ -469,79 +644,79 @@ public sealed partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
     }
 
-    // -- settings pages (profiles, environment) --------------------------------------
+    // -- settings page -------------------------------------------------------------
 
-    private async void OnCheckEnvironment(object sender, RoutedEventArgs e)
-    {
-        // the environment check is a page over the current one (not a modal
-        // dialog), so the page below stays alive: a workbench's file rows and
-        // a run in progress survive the detour and keep reporting
-        await OpenSettingsAsync(_environmentPage);
-    }
+    private async void OnOpenSettings(object sender, RoutedEventArgs e) => await OpenSettingsAsync();
 
     /// <summary>
-    /// Shows <paramref name="page"/> in the settings card over the current
-    /// page. The current page is not left (no LoadAsync re-run, no state
-    /// loss); "Back" in the nav bar returns to it.
+    /// Shows the settings page over the current page. The current page is not
+    /// left (no LoadAsync re-run, no state loss); "Back" in the nav bar returns
+    /// to it.
     /// </summary>
-    private async Task OpenSettingsAsync(SettingsPage page)
+    private async Task OpenSettingsAsync()
     {
         _settingsReturn ??= _mode == Mode.Wizard
             ? (Mode.Wizard, _wizardIndex)
             : (Mode.Workbench, _workbenchIndex);
-        _settingsCurrent = page;
-        SettingsHost.Content = page;
+        _settingsOpen = true;
+        SettingsHost.Content = _settingsPage;
         SettingsCard.Visibility = Visibility.Visible;
+        // the page below stays alive (its run keeps reporting into it) but
+        // is not shown while the settings page is up
+        PageCard.Visibility = Visibility.Collapsed;
         NavBar.Visibility = Visibility.Visible;
-        StepText.Text = page.Title;
+        BackButton.Visibility = Visibility.Visible;
+        StepText.Text = SettingsPage.Title;
         BackButton.IsEnabled = true;
-        // the page's action (the profiles' "Save") replaces "Next": pinned at
-        // the window's bottom while the page content scrolls
-        if (page.ActionLabel is { } label)
-        {
-            NextButton.Visibility = Visibility.Visible;
-            SetNextAction(label, Symbol.Save);
-            NextButton.IsEnabled = true;
-        }
-        else
-        {
-            NextButton.Visibility = Visibility.Collapsed;
-        }
+        NextButton.Visibility = Visibility.Collapsed;
 
-        await page.LoadAsync(_workbenchContext);
+        await _settingsPage.LoadAsync(_workbenchContext);
     }
 
     private Task CloseSettingsAsync()
     {
         var target = _settingsReturn;
         _settingsReturn = null;
-        _settingsCurrent = null;
+        _settingsOpen = false;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
+        PageCard.Visibility = Visibility.Visible;
         return target is { } t
             ? t.Mode == Mode.Wizard ? ShowWizardPage(t.Index) : EnterWorkbench(t.Index)
             : Task.CompletedTask;
     }
 
-    private void OnNewProfileRequested(object? sender, EventArgs e) => _ = OpenSettingsAsync(_profilesPage);
-
-    private async void OnProfilesSaved(object? sender, ProfilesPage.SavedProfiles e)
+    private async void OnNewProfileRequested(object? sender, EventArgs e)
     {
+        _settingsPage.ShowProfiles();
+        await OpenSettingsAsync();
+    }
+
+    private void OnProfilesSaved(object? sender, ProfilesSection.SavedProfiles e)
+    {
+        // the settings stay open; the page below kept its rows (the settings
+        // page is an overlay): update their profile boxes to the saved list
+        // (and a rename's new name)
         _workbenchContext.Profiles = e.Profiles;
-        await CloseSettingsAsync();
-        // the page below kept its rows (the settings page is an overlay);
-        // update their profile boxes to the saved list (and a rename's new name)
         _workbenchCurrent?.RefreshProfiles(e.Profiles, e.RenamedFrom, e.RenamedTo);
     }
 
-    private async void OnEnvironmentWizardRequested(object? sender, EventArgs e)
+    private void OnDirectoriesChanged(object? sender, EventArgs e)
+    {
+        // the run works with the service's folders: they follow the context
+        _recordings.RecordingsDir = _workbenchContext.RecordingsDir;
+        _recordings.ModelsDir = _workbenchContext.ModelsDir;
+    }
+
+    private async void OnSettingsWizardRequested(object? sender, EventArgs e)
     {
         // into the wizard: the settings page (and its return target) is
         // dropped, wizard Back goes to the wizard's previous page
         _settingsReturn = null;
-        _settingsCurrent = null;
+        _settingsOpen = false;
         SettingsHost.Content = null;
         SettingsCard.Visibility = Visibility.Collapsed;
+        PageCard.Visibility = Visibility.Visible;
         await ShowWizardPage(0);
     }
 

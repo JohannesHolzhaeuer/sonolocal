@@ -3,38 +3,60 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="transcribe">
-    <Grid Padding="24">
+    <!-- The window shows the Mica material (set in the constructor); the pages
+         sit directly on it and their items are the cards (WinUI's card brushes:
+         a translucent layer slightly brighter than the background, like the
+         cards of the Windows Settings app). The content extends into the title
+         bar (ExtendsContentIntoTitleBar, see the constructor): the header row is
+         the title bar (AppTitleBar) - the Windows 11 look, the Mica material
+         reaching the top edge and the caption buttons the only system-drawn
+         part. The title bar spans the window's full width so dragging works
+         everywhere on it; the page and the navigation bar keep their margins. -->
+    <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="0,0,0,16">
+        <!-- the title bar: the app icon and name on the left, the header
+             buttons on the right - right of the window's caption buttons
+             (minimize, maximize, close), which the system draws over the
+             title bar's right end (the margin keeps the buttons clear of
+             them). Interactive elements in the title bar stay clickable; the
+             rest of it drags the window. -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Height="48" Padding="24,0,24,0">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <Border Width="32" Height="32" CornerRadius="8"
-                        Background="{ThemeResource SubtleFillColorSecondary}">
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
                     <FontIcon Glyph="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="18"
                               HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8"
-                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                        HorizontalAlignment="Right" VerticalAlignment="Center"
+                        Margin="0,0,148,0">
                 <!-- icon buttons: the name for UI Automation and the tooltip carry
-                     what the glyph used to say as text -->
+                     what the glyph used to say as text. Both glyphs sit in a
+                     22 x 22 box, so the two buttons are the same size -->
                 <Button x:Name="OpenFolderButton"
-                        Style="{StaticResource SubtleButtonStyle}"
+                        Style="{StaticResource CardButtonStyle}"
                         AutomationProperties.Name="Open recordings folder"
                         ToolTipService.ToolTip="Open the recordings folder"
                         Click="OnOpenRecordingsFolder">
-                    <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                    <Grid Width="22" Height="22">
+                        <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
                 </Button>
-                <Button x:Name="CheckEnvironmentButton"
-                        Style="{StaticResource SubtleButtonStyle}"
-                        AutomationProperties.Name="Check environment"
-                        ToolTipService.ToolTip="Check the environment"
-                        Click="OnCheckEnvironment">
+                <Button x:Name="SettingsButton"
+                        Style="{StaticResource CardButtonStyle}"
+                        AutomationProperties.Name="Settings"
+                        ToolTipService.ToolTip="Settings"
+                        Click="OnOpenSettings">
                     <Grid Width="22" Height="22">
                         <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="16"
                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -48,18 +70,14 @@
             </StackPanel>
         </Grid>
 
-        <Border
-            Grid.Row="1"
-            Padding="24"
-            CornerRadius="8"
-            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-            <!-- The pages are fixed-size stacks; on a small screen (or at the
-                 minimum window size) the taller ones (Output with the speaker
-                 attribution panel) do not all fit. The ScrollViewer keeps every
-                 element reachable instead of clipping the bottom of the page.
-                 Horizontal scrolling stays disabled: the pages wrap instead of
-                 overflowing. The full-width stretching happens one level down
-                 (the PageHost's HorizontalContentAlignment, see below). -->
+        <!-- The pages are fixed-size stacks; on a small screen (or at the
+             minimum window size) the taller ones (Output with the speaker
+             attribution panel) do not all fit. The ScrollViewer keeps every
+             element reachable instead of clipping the bottom of the page.
+             Horizontal scrolling stays disabled: the pages wrap instead of
+             overflowing. The full-width stretching happens one level down
+             (the PageHost's HorizontalContentAlignment, see below). -->
+        <Border x:Name="PageCard" Grid.Row="1" Margin="24,8,24,0">
             <ScrollViewer
                 x:Name="PageScroll"
                 VerticalScrollBarVisibility="Auto"
@@ -70,33 +88,25 @@
             </ScrollViewer>
         </Border>
 
-        <!-- the settings pages (profiles, environment) shown over the current
-             page instead of a modal dialog: declared after the page card so
-             it renders above it, the page below stays alive (a workbench's
-             file rows, a run in progress). The card's brush is translucent
-             (it is meant to sit on the window background), so the outer
-             border is an OPAQUE window-background mask: the card renders
-             exactly like the page card and nothing below shows through.
-             SolidBackgroundFillColorBaseBrush is the WinUI 3 window
-             background (the UWP-era SolidFillColorDefaultBrush does not
-             exist in WinUI 3; a missing ThemeResource fail-fasts the app
-             on XAML load) -->
+        <!-- the settings page shown over the current page instead of a modal
+             dialog: declared after the page card so it renders above it.
+             While it is open the page card is collapsed (see
+             OpenSettingsAsync), so nothing of it shows through; the page below
+             stays alive (a workbench's file rows, a run in progress). The page
+             scrolls its own content column (its section list stays in place),
+             so there is no ScrollViewer here; "Back" in the nav bar returns to
+             the page below. -->
         <Border
             x:Name="SettingsCard"
             Grid.Row="1"
-            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+            Margin="24,8,24,0"
             Visibility="Collapsed">
-            <Border
-                Padding="24"
-                CornerRadius="8"
-                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-                <ScrollViewer
-                    VerticalScrollBarVisibility="Auto"
-                    HorizontalScrollBarVisibility="Disabled">
-                    <!-- same HorizontalContentAlignment fix as the PageHost -->
-                    <ContentControl x:Name="SettingsHost" HorizontalContentAlignment="Stretch" />
-                </ScrollViewer>
-            </Border>
+            <!-- both alignments must be Stretch (a ContentControl defaults to
+                 Top/Left): the page fills the card, so its content column
+                 scrolls inside it -->
+            <ContentControl x:Name="SettingsHost"
+                            HorizontalContentAlignment="Stretch"
+                            VerticalContentAlignment="Stretch" />
         </Border>
 
         <StackPanel
@@ -104,7 +114,7 @@
             Grid.Row="2"
             Orientation="Horizontal"
             HorizontalAlignment="Right"
-            Margin="0,16,0,0">
+            Margin="0,16,24,24">
             <TextBlock x:Name="StepText" Margin="0,0,16,0" VerticalAlignment="Center" />
             <Button x:Name="BackButton" MinWidth="110" Margin="0,0,8,0" Click="OnBack">
                 <StackPanel Orientation="Horizontal" Spacing="6">

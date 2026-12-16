@@ -85,6 +85,37 @@ public class ProcessRunnerTests
     }
 
     [Fact]
+    public void Run_AnnouncesTheProcessToTheThermalThrottle()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var started = new List<Process>();
+        var exited = 0;
+        ProcessControl.Started = started.Add;
+        ProcessControl.Exited = () => exited++;
+        try
+        {
+            var (rc, _, _) = ProcessRunner.Run(
+                ["powershell", "-NoProfile", "-Command", "[Console]::Out.Write('x')"],
+                5000, cancellationToken: CancellationToken.None);
+
+            Assert.Equal(0, rc);
+        }
+        finally
+        {
+            ProcessControl.Started = null;
+            ProcessControl.Exited = null;
+        }
+
+        // the process was announced while it ran and its end was announced once
+        var process = Assert.Single(started);
+        Assert.Equal(1, exited);
+    }
+
+    [Fact]
     public void DefaultRunner_TimesOutAHungProcess()
     {
         if (!OperatingSystem.IsWindows())

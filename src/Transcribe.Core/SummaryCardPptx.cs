@@ -256,9 +256,26 @@ public static class SummaryCardPptx
     private static XElement[] StepsParagraphs(string? heading, IReadOnlyList<CardStep> steps)
     {
         var paragraphs = HeadingParagraphs(heading, CardTone.Success);
-        paragraphs.AddRange(steps.Select((step, index) => step.When is { Length: > 0 }
-            ? new XElement(A + "p", Run($"{index + 1}. {step.Text} ", 1100, false), Run($"({step.When})", 1000, false, "5A6272"))
-            : Paragraph($"{index + 1}. {step.Text}", 1100, false)));
+        paragraphs.AddRange(steps.Select((step, index) =>
+        {
+            var runs = new List<XElement>();
+            if (step.Assignee.Length > 0)
+            {
+                runs.Add(Run($"{index + 1}. ", 1100, false));
+                runs.Add(Run(step.Assignee + ": ", 1100, true));
+                runs.Add(Run(step.Text, 1100, false));
+            }
+            else
+            {
+                runs.Add(Run($"{index + 1}. {step.Text}", 1100, false));
+            }
+            if (step.When is { Length: > 0 } when)
+            {
+                runs.Add(Run($" ({when})", 1000, false, "5A6272"));
+            }
+
+            return new XElement(A + "p", runs);
+        }));
         return [.. paragraphs];
     }
 

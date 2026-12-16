@@ -44,12 +44,10 @@ public class AppStateTests
         using var dir = new TempDir();
         AppState.Save(new AppSettings(
             @"D:\recordings", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
-            "osteochondroma, pain therapy", true, "hf_abc123", "de", true, Source: "local",
+            "osteochondroma, pain therapy", true, "hf_abc123", true, Source: "local",
             ModelsDir: @"E:\models",
             SummaryLanguage: "en")
         {
-            WhisperApi = new ApiEndpointSettings(true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"),
-            LlamaApi = new ApiEndpointSettings(true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"),
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
                 ["rec1"] = new FileSettings(Profile: "German doctors"),
@@ -72,7 +70,6 @@ public class AppStateTests
         Assert.Equal("osteochondroma, pain therapy", settings.WhisperDictionary);
         Assert.True(settings.SpeakerAttribution);
         Assert.Equal("hf_abc123", settings.HfToken);
-        Assert.Equal("de", settings.Language);
         Assert.True(settings.AudioEnhance);
         Assert.Equal(@"E:\models", settings.ModelsDir);
         Assert.Equal("en", settings.SummaryLanguage);
@@ -89,11 +86,7 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(17, AppState.SchemaVersion);
-        Assert.Equal(new ApiEndpointSettings(
-            true, "http://whisper-host:8080/v1", "whisper-large-v3", "whisper-key"), settings.WhisperApi);
-        Assert.Equal(new ApiEndpointSettings(
-            true, "http://llama-host:8081/v1", "qwen4-35b-a3b", "llama-key"), settings.LlamaApi);
+        Assert.Equal(19, AppState.SchemaVersion);
     }
 
     [Fact]
@@ -169,7 +162,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(AppState.SchemaVersion, document.RootElement.GetProperty("schema").GetInt32());
         var entry = document.RootElement.GetProperty("profiles")[0];
         Assert.False(entry.TryGetProperty("whisper_model", out _));
         Assert.False(entry.TryGetProperty("llama_model", out _));
@@ -198,27 +191,19 @@ public class AppStateTests
     }
 
     [Fact]
-    public void Load_Schema4FillsTheLanguageDefault()
+    public void Load_Schema18IgnoresTheRunWideLanguage()
     {
+        // the run-wide recording language is a profile setting now: an
+        // older file's entry is ignored (and dropped on save)
         using var dir = new TempDir();
         File.WriteAllText(
             Path.Combine(dir.Path, AppState.FileName),
-            """{"schema": 4, "recordings_dir": "D:\\recordings", "speaker_attribution": true}""");
+            """{"schema": 18, "recordings_dir": "D:\\recordings", "language": "de", "speaker_attribution": true}""");
         var settings = AppState.Load(dir.Path)!;
         Assert.True(settings.SpeakerAttribution);
-        Assert.Equal("auto", settings.Language);
-    }
-
-    [Theory]
-    [InlineData("\"xx\"")]  // a string not in the catalog: must not break the run
-    [InlineData("42")]      // not a string
-    public void Load_UnknownLanguageFallsBackToAuto(string languageJson)
-    {
-        using var dir = new TempDir();
-        File.WriteAllText(
-            Path.Combine(dir.Path, AppState.FileName),
-            $"{{\"schema\": 5, \"recordings_dir\": \"D:\\recordings\", \"language\": {languageJson}}}");
-        Assert.Equal("auto", AppState.Load(dir.Path)!.Language);
+        AppState.Save(settings, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        Assert.False(document.RootElement.TryGetProperty("language", out _));
     }
 
     [Fact]
@@ -449,7 +434,6 @@ public class AppStateTests
             Path.Combine(dir.Path, AppState.FileName),
             """{"schema": 5, "recordings_dir": "D:\\recordings", "language": "de"}""");
         var loaded = AppState.Load(dir.Path)!;
-        Assert.Equal("de", loaded.Language);
         Assert.Empty(loaded.Files);
     }
 
@@ -486,6 +470,51 @@ public class AppStateTests
         Assert.Equal("Ok", loaded.Files["messy"].Speakers!["c"]);
         Assert.Null(loaded.Files["noobject"].Speakers);
         Assert.Null(loaded.Files["none"].Speakers);
+    }
+
+    [Fact]
+    public void SaveFileSettings_KeepsThePickedDate()
+    {
+        using var dir = new TempDir();
+        var picked = new DateTime(2026, 12, 15, 10, 32, 0);
+        AppState.SaveFileSettings("rec1", new FileSettings(Date: picked), dir.Path);
+
+        Assert.Equal(picked, AppState.LoadFileSettings("rec1", dir.Path)!.Date);
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path)!.Profile);
+        Assert.Contains("2026-12-15T10:32:00", File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+    }
+
+    [Fact]
+    public void SaveFileSettings_WithoutADateDropsIt()
+    {
+        using var dir = new TempDir();
+        AppState.SaveFileSettings("rec1", new FileSettings(Date: new DateTime(2026, 12, 15)), dir.Path);
+        AppState.SaveFileSettings("rec1", new FileSettings(Profile: "A"), dir.Path);
+
+        Assert.Null(AppState.LoadFileSettings("rec1", dir.Path)!.Date);
+        Assert.DoesNotContain("\"date\"", File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+    }
+
+    [Fact]
+    public void Load_FileSettingsParseTheDate()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """
+            {"schema": 18, "recordings_dir": "D:\\recordings", "profiles": [{"name": "p"}], "files": {
+                "dated": {"date": "2026-12-15T10:32:00", "profile": "p"},
+                "dateonly": {"date": "2026-12-15"},
+                "number": {"date": 20261215},
+                "none": {}
+            }}
+            """);
+        var loaded = AppState.Load(dir.Path)!;
+        Assert.Equal(new DateTime(2026, 12, 15, 10, 32, 0), loaded.Files["dated"].Date);
+        Assert.Equal("p", loaded.Files["dated"].Profile); // the other settings survive
+        Assert.Null(loaded.Files["dateonly"].Date); // not the saved format
+        Assert.Null(loaded.Files["number"].Date);
+        Assert.Null(loaded.Files["none"].Date);
     }
 
     [Fact]
@@ -551,21 +580,29 @@ public class AppStateTests
         Assert.Null(AppState.Load(dir.Path)!.Source);
     }
 
-    [Fact]
-    public void Load_IncompleteApiObjectUsesTheProviderDefaults()
+    [Theory]
+    [InlineData(16)]
+    [InlineData(17)]
+    public void Load_ApiProviderEntriesOfOlderSchemasAreIgnored(int schema)
     {
+        // schema 15 to 17 files could carry OpenAI-compatible API providers
+        // (base URL, model, key); they are no longer supported: the entries
+        // are ignored on load and dropped on save
         using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, AppState.FileName);
         File.WriteAllText(
-            Path.Combine(dir.Path, AppState.FileName),
-            """{"schema": 16, "recordings_dir": "D:\\recordings", "whisper_api": {"enabled": true, "api_key": "secret"}, "llama_api": "invalid"}""");
+            path,
+            $$"""{"schema": {{schema}}, "recordings_dir": "D:\\recordings", "whisper_api": {"enabled": true, "api_key": "secret"}, "llama_api": "invalid"}""");
 
         var settings = AppState.Load(dir.Path)!;
 
-        Assert.Equal(ApiEndpointSettings.DefaultBaseUrl, settings.WhisperApi.BaseUrl);
-        Assert.Equal(ApiEndpointSettings.WhisperDefault.Model, settings.WhisperApi.Model);
-        Assert.True(settings.WhisperApi.Enabled);
-        Assert.Equal("secret", settings.WhisperApi.ApiKey);
-        Assert.Equal(ApiEndpointSettings.LlamaDefault, settings.LlamaApi);
+        Assert.Equal(@"D:\recordings", settings.RecordingsDir);
+        AppState.Save(settings, dir.Path);
+        using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var saved = document.RootElement;
+        Assert.False(saved.TryGetProperty("whisper_api", out _));
+        Assert.False(saved.TryGetProperty("llama_api", out _));
+        Assert.Equal(AppState.SchemaVersion, saved.GetProperty("schema").GetInt32());
     }
 
     [Fact]
@@ -625,7 +662,7 @@ public class AppStateTests
         AppState.Save(settings, dir.Path);
         using var document = System.Text.Json.JsonDocument.Parse(
             File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
-        Assert.Equal(17, document.RootElement.GetProperty("schema").GetInt32());
+        Assert.Equal(AppState.SchemaVersion, document.RootElement.GetProperty("schema").GetInt32());
         Assert.False(document.RootElement.TryGetProperty("input_handling", out _));
     }
 
@@ -649,6 +686,63 @@ public class AppStateTests
         Assert.Null(forgotten.InputDir);
         Assert.Null(AppState.LoadInputDir(dir.Path));
         Assert.Equal(@"D:\recordings", forgotten.RecordingsDir);
+    }
+
+    [Fact]
+    public void Load_ReadsTheTemperatureLimitAndIgnoresNonsense()
+    {
+        using var dir = new TempDir();
+        var path = Path.Combine(dir.Path, AppState.FileName);
+        File.WriteAllText(path, """{"schema": 18, "recordings_dir": "D:\\recordings", "max_temperature": 75}""");
+        Assert.Equal(75, AppState.Load(dir.Path)!.MaxTemperature);
+
+        // missing, not a whole number, or out of range: no limit
+        foreach (var json in new[] { "\"max_temperature\": 0", "\"max_temperature\": 151", "\"max_temperature\": -5", "\"max_temperature\": 75.5", "\"max_temperature\": \"hot\"" })
+        {
+            File.WriteAllText(path, $$"""{"schema": 18, "recordings_dir": "D:\\recordings", {{json}}}""");
+            Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+        }
+
+        File.WriteAllText(path, """{"schema": 18, "recordings_dir": "D:\\recordings"}""");
+        Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+    }
+
+    [Fact]
+    public void SaveMaxTemperature_RemembersAndClearsKeepingTheOtherSettings()
+    {
+        using var dir = new TempDir();
+        AppState.SaveRecordingsDir(@"D:\recordings", dir.Path);
+        AppState.SaveMaxTemperature(80, dir.Path);
+
+        var saved = AppState.Load(dir.Path)!;
+        Assert.Equal(80, saved.MaxTemperature);
+        Assert.Equal(@"D:\recordings", saved.RecordingsDir);
+
+        AppState.SaveMaxTemperature(null, dir.Path);
+        Assert.Null(AppState.Load(dir.Path)!.MaxTemperature);
+        Assert.Equal(@"D:\recordings", AppState.Load(dir.Path)!.RecordingsDir);
+    }
+
+    [Fact]
+    public void SaveMaxTemperature_WithoutASettingsFileStartsFromTheDefaults()
+    {
+        using var dir = new TempDir();
+        Assert.Null(AppState.Load(dir.Path)); // no transcribe.json yet
+
+        AppState.SaveMaxTemperature(70, dir.Path);
+
+        var saved = AppState.Load(dir.Path)!;
+        Assert.Equal(70, saved.MaxTemperature);
+        Assert.Equal(AppPaths.DefaultRecordingsDir, saved.RecordingsDir);
+    }
+
+    [Fact]
+    public void Save_RoundTripsTheTemperatureLimit()
+    {
+        using var dir = new TempDir();
+        var settings = new AppSettings(@"D:\recordings", "cpu", null, null, null) with { MaxTemperature = 70 };
+        AppState.Save(settings, dir.Path);
+        Assert.Equal(70, AppState.Load(dir.Path)!.MaxTemperature);
     }
 
     [Fact]
@@ -817,21 +911,33 @@ public class AppStateTests
     }
 
     [Fact]
+    public void RecommendationLanguage_FollowsTheProfilesLanguages()
+    {
+        // no profiles, or none with a concrete language: no preference
+        Assert.Equal("auto", Profile.RecommendationLanguage([]));
+        Assert.Equal("auto", Profile.RecommendationLanguage([new("p")]));
+        Assert.Equal("auto", Profile.RecommendationLanguage([new("p", Language: "en"), new("q", Language: "auto")]));
+        // the first profile with a concrete non-English language decides
+        Assert.Equal("fr", Profile.RecommendationLanguage([new("p", Language: "fr"), new("q", Language: "de")]));
+        Assert.Equal("de", Profile.RecommendationLanguage([new("p", Language: "en"), new("q", Language: "de")]));
+    }
+
+    [Fact]
     public void Profile_ResolveWithoutAProfileKeepsTheRunValues()
     {
         var resolved = Profile.Resolve(new FileSettings(Profile: "Missing"), [new Profile("Other")],
-            "run prompt", "run lang", false, true);
+            "run prompt", false, true);
         Assert.Null(resolved.Profile);
         Assert.Equal("run prompt", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance);
         // the run has no spelling correction of its own
         Assert.False(resolved.SpellingCorrection);
-        // without a profile the run's language applies and VAD is on by default
-        Assert.Equal("run lang", resolved.Language);
+        // without a profile the language is detected and VAD is on by default
+        Assert.Equal("auto", resolved.Language);
         Assert.NotNull(resolved.Vad);
         // no file at all is the same
-        Assert.Null(Profile.Resolve(null, [], "p", "run lang", true, false).Profile);
+        Assert.Null(Profile.Resolve(null, [], "p", true, false).Profile);
     }
 
     [Fact]
@@ -839,7 +945,7 @@ public class AppStateTests
     {
         var profile = new Profile(
             "p", "de", "doctor", "word", true, ["Mutter"], SpellingCorrection: true);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", "run lang", false, true);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", false, true);
         Assert.Same(profile, resolved.Profile);
         Assert.NotEqual("run prompt", resolved.InitialPrompt); // the profile's hint wins
         Assert.Contains("doctor appointment", resolved.InitialPrompt);
@@ -858,7 +964,7 @@ public class AppStateTests
         // without a hint a profile means NO hint (the empty string, not the
         // run-wide prompt); models are supplied separately by the environment
         var profile = new Profile("p");
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], "run prompt", false, false);
         Assert.Equal("", resolved.InitialPrompt);
         Assert.False(resolved.AttributeSpeakers);
         Assert.True(resolved.AudioEnhance);
@@ -872,7 +978,7 @@ public class AppStateTests
         bool profileEnhance, bool runEnhance, bool expected)
     {
         var profile = new Profile("p", AudioEnhance: profileEnhance);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, runEnhance);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, runEnhance);
         Assert.Equal(expected, resolved.AudioEnhance);
     }
 
@@ -880,11 +986,11 @@ public class AppStateTests
     public void Profile_ResolveAppliesTheSpellingCorrection()
     {
         var on = new Profile("p", SpellingCorrection: true);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [on], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [on], null, false, false);
         Assert.True(resolved.SpellingCorrection);
 
         var off = new Profile("p", SpellingCorrection: false);
-        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], null, "run lang", false, false);
+        resolved = Profile.Resolve(new FileSettings(Profile: "p"), [off], null, false, false);
         Assert.False(resolved.SpellingCorrection);
     }
 
@@ -910,10 +1016,10 @@ public class AppStateTests
     public void Profile_ResolveVadFollowsTheProfile(bool profileVad)
     {
         var profile = new Profile("p", VadEnabled: profileVad);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, false);
         Assert.Equal(profileVad, resolved.Vad is not null);
         // without a profile VAD is on (the run has no VAD of its own)
-        var noProfile = Profile.Resolve(new FileSettings(), [], null, "run lang", false, false);
+        var noProfile = Profile.Resolve(new FileSettings(), [], null, false, false);
         Assert.NotNull(noProfile.Vad);
     }
 
@@ -921,7 +1027,7 @@ public class AppStateTests
     public void Profile_ResolveVadCarriesTheProfileParameters()
     {
         var profile = new Profile("p", VadEnabled: true, VadThreshold: 0.8, VadOverlap: 0.3);
-        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, "run lang", false, false);
+        var resolved = Profile.Resolve(new FileSettings(Profile: "p"), [profile], null, false, false);
         Assert.Equal(0.8, resolved.Vad!.Threshold);
         Assert.Equal(0.3, resolved.Vad.SamplesOverlap);
         Assert.Equal(200, resolved.Vad.MinSpeechDurationMs); // the rest stay at the defaults

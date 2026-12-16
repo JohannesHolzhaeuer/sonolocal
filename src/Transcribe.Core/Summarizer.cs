@@ -27,16 +27,24 @@ public static class Summarizer
     /// </summary>
     public const int MaxContext = 32768;
 
-    /// <summary>Maximum number of summary tokens to generate.</summary>
-    public const int MaxTokens = 1024;
+    /// <summary>
+    /// Maximum number of summary tokens to generate. The summary card (title,
+    /// overview, up to six sections with badges and items, key figures, tasks,
+    /// next steps and open points) needs roughly 1200 to 1800 tokens in
+    /// practice; 1024 cut the card off in the middle of its JSON, which then
+    /// failed to parse and left the raw text as the summary. 4096 leaves room
+    /// for a long card.
+    /// </summary>
+    public const int MaxTokens = 4096;
 
     /// <summary>
     /// Longest transcript embedded in the prompt. At ~3 chars/token (a
     /// conservative estimate; measured German transcripts tokenize at ~4) this
-    /// keeps the default instructions + transcript + output budget inside
-    /// <see cref="MaxContext"/>.
+    /// keeps the card instructions + transcript + output budget inside
+    /// <see cref="MaxContext"/>: (80000 + instructions) / 3 + <see
+    /// cref="MaxTokens"/> + 512 stays below 32768.
     /// </summary>
-    public const int MaxTranscriptChars = 90000;
+    public const int MaxTranscriptChars = 80000;
 
     /// <summary>End-of-transcript marker; the model output is extracted after the last occurrence.</summary>
     public const string Marker = "TRANSCRIPT>>>";

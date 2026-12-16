@@ -138,7 +138,8 @@ public class RecordingServiceTests : IDisposable
             Action<LiveOutputUpdate>? liveOutput = null,
             ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
             Func<ToolSpec, ToolStatus>? checkTool = null,
-            Func<string, string, string, Task>? cardImageRenderer = null)
+            Func<string, string, string, Task>? cardImageRenderer = null,
+            Action<ProcessingStepUpdate>? stepStarted = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -155,7 +156,7 @@ public class RecordingServiceTests : IDisposable
             LlamaModel = Models.LlamaModels[0].File;
             Service = CreateService(
                 findTool, progress, streaming, logLine, lineStreaming, liveOutput, chunkStreaming, checkTool,
-                cardImageRenderer);
+                cardImageRenderer, stepStarted);
         }
 
         private RecordingService CreateService(
@@ -163,7 +164,8 @@ public class RecordingServiceTests : IDisposable
             Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
             Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
-            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, string, Task>? cardImageRenderer) =>
+            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, string, Task>? cardImageRenderer,
+            Action<ProcessingStepUpdate>? stepStarted) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -172,6 +174,7 @@ public class RecordingServiceTests : IDisposable
                 logLine: logLine,
                 liveOutput: liveOutput,
                 cardImageRenderer: cardImageRenderer,
+                stepStarted: stepStarted,
                 seams: new RecordingService.RecordingServiceSeams
                 {
                     Runner = ModelRunner.Run,
@@ -576,6 +579,53 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CorrectTranscriptAsync_ShowsTheCorrectedPartWhileCorrecting()
+    {
+        var updates = new List<LiveOutputUpdate>();
+        using var s = new Setup(
+            null,
+            liveOutput: updates.Add,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("\nHel");
+                onStdoutChunk!("lo Welt");
+                return (0, CorrectionStdout, "");
+            });
+        // "hallo welt" (10 chars) is the input the model re-emits
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "hallo welt");
+
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        // the transcript being corrected, the empty start, the two growing
+        // corrected parts over the rest of the input, then the whole
+        // corrected transcript
+        Assert.Equal(
+            [
+                ("hallo welt", null),
+                ("hallo welt", 0),
+                ("Hello welt", 3),
+                ("Hello Welt", 10),
+                ("CORRECTED TEXT\n", 15),
+            ],
+            updates.Select(u => (u.Text, u.FinishedLength)));
+        Assert.All(updates, u => Assert.Equal(LiveOutputKind.Transcript, u.Kind));
+        // the errors are the words the correction changed: none before the
+        // model writes, none while the changed word is the last one (it may
+        // still be growing), "hallo" once "Welt" follows, and all of them in
+        // the finished transcript
+        Assert.Equal(
+            [
+                null,
+                Array.Empty<SpellingCorrection>(),
+                Array.Empty<SpellingCorrection>(),
+                new[] { new SpellingCorrection("hallo", "Hello") },
+                [new SpellingCorrection("hallo", "CORRECTED"), new SpellingCorrection("welt", "TEXT")],
+            ],
+            updates.Select(u => u.Corrections));
+    }
+
+    [Fact]
     public async Task CorrectTranscriptAsync_GpuRetryRestartsTheProgress()
     {
         var seen = new List<double?>();
@@ -705,6 +755,7 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal([(cardPath, imagePath, pdfPath)], rendered);
         Assert.Equal("png", File.ReadAllText(imagePath));
         Assert.Equal("pdf", File.ReadAllText(pdfPath));
+        Assert.Contains("1730000000: summary card image and PDF written (summary.png, summary.pdf)", s.Milestones);
         Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image/PDF skipped", StringComparison.Ordinal));
     }
 
@@ -1477,6 +1528,75 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SummarizeAsync_CompletesAnExistingCardWithoutItsOutputs()
+    {
+        // an older version (or an interrupted run) left the model's card JSON
+        // as the summary, without the card outputs
+        using var s = new Setup(
+            null,
+            cardImageRenderer: (_, imagePath, pdfPath) =>
+            {
+                WriteRecordingFile(imagePath, "png");
+                WriteRecordingFile(pdfPath, "pdf");
+                return Task.CompletedTask;
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        var cardJson = CardStdout[CardStdout.IndexOf('{')..(CardStdout.LastIndexOf('}') + 1)];
+        WriteRecordingFile(Recordings.SummaryPath(s.RecordingsDir, "1730000000"), cardJson);
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(Recordings.SummaryPath(s.RecordingsDir, "1730000000"), summary);
+        Assert.Empty(s.ModelRunner.Commands); // the card is there: no model run
+        Assert.Contains("1730000000: completing the summary card outputs", s.Milestones);
+        var card = SummaryCardParser.Parse(File.ReadAllText(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.NotNull(card);
+        Assert.Equal("Kurztest", card.Title);
+        Assert.Equal(SummaryCardMarkdown.Render(card) + "\n", File.ReadAllText(summary));
+        Assert.Equal("png", File.ReadAllText(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000")));
+        Assert.Equal("pdf", File.ReadAllText(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Theory]
+    [InlineData("{\"title\": \"Kurztest\",\n  \"tasks\": [\n    { \"assignee\": \"Team\", \"text\": \"Blut abnehmen\" }\n")] // cut off after the last complete task
+    [InlineData("{\"title\": \"Kurztest\",\n  \"tasks\": [\n    { \"assignee\"")] // cut off inside a task: only the card's start is complete
+    public async Task SummarizeAsync_SummarizesAgainWhenTheExistingSummaryIsAnIncompleteCard(string incomplete)
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        WriteRecordingFile(Recordings.SummaryPath(s.RecordingsDir, "1730000000"), incomplete);
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(Recordings.SummaryPath(s.RecordingsDir, "1730000000"), summary);
+        Assert.Single(s.ModelRunner.Commands); // the model ran again
+        Assert.Contains("1730000000: the existing summary is an incomplete card - summarizing again", s.Milestones);
+        Assert.StartsWith("# Kurztest", File.ReadAllText(summary));
+        Assert.True(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_KeepsTheCompletePartOfACardTheGenerationCutOff()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        // the generation ran out of tokens right after the task: the task
+        // list and the object stay open
+        s.ModelRunner.LlamaOutput = CardStdout.Replace(" } ]\n}\n", " }\n", StringComparison.Ordinal);
+
+        var summary = await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Single(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: the summary card was cut off - keeping its complete part", s.Milestones);
+        var card = SummaryCardParser.Parse(File.ReadAllText(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.NotNull(card);
+        Assert.Equal("Kurztest", card.Title);
+        Assert.Equal("Blut abnehmen", Assert.Single(card.Tasks).Text);
+        Assert.StartsWith("# Kurztest", File.ReadAllText(summary));
+    }
+
+    [Fact]
     public async Task ProcessItemsAsync_SkipsExistingTranscriptAndSummary()
     {
         using var s = new Setup(null);
@@ -1496,6 +1616,9 @@ public class RecordingServiceTests : IDisposable
     // -- speaker attribution --------------------------------------------------------------
 
     private const string AttributedTranscript = "Speaker 1: Hallo\nSpeaker 2: Welt\n";
+
+    /// <summary>The attributed transcript after its spelling correction (the correction fixed "Hallo" and "Welt").</summary>
+    private const string CorrectedTranscript = "Speaker 1: Hello\nSpeaker 2: World\n";
 
     /// <summary>The whisper TSV next to a transcript (the per-line times).</summary>
     private static string TsvPath(string recordingsDir, string id) =>
@@ -1749,6 +1872,98 @@ public class RecordingServiceTests : IDisposable
 
         Assert.Equal("Anna: Hallo\nBen: Welt\n", File.ReadAllText(transcript));
         Assert.Empty(s.ModelRunner.Commands);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_KeepsTheCorrectedTranscriptOnAResumedRun()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        // the transcript was attributed and then corrected: its raw copy holds
+        // the attributed text the correction started from
+        MarkCorrected(s.RecordingsDir, "1730000000", CorrectedTranscript);
+
+        await s.Service.AttributeSpeakersAsync("1730000000", s.Whisper, null, "hf_1", cancellationToken: CancellationToken.None);
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        // the relabel reproduces the raw copy: the corrected transcript is its newer version and stays
+        Assert.Equal(CorrectedTranscript, File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Empty(s.ModelRunner.Commands); // a resumed run does not correct the same text again
+        Assert.Contains("1730000000: transcript already corrected", s.Milestones);
+    }
+
+    /// <summary>
+    /// Gives the recording the files of an attributed and spelling-corrected
+    /// transcript: the corrected text as the transcript (two minutes ago) and
+    /// the attributed text it started from as the raw copy (one minute ago).
+    /// </summary>
+    private static void MarkCorrected(string recordingsDir, string id, string corrected)
+    {
+        var transcript = Recordings.TranscriptPath(recordingsDir, id);
+        var raw = Recordings.RawTranscriptPath(recordingsDir, id);
+        WriteRecordingFile(transcript, corrected);
+        WriteRecordingFile(raw, AttributedTranscript);
+        File.SetLastWriteTimeUtc(transcript, DateTime.UtcNow.AddMinutes(-2));
+        File.SetLastWriteTimeUtc(raw, DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
+    public async Task RelabelSpeakers_CorrectsTheRelabeledTranscriptAgainWhenTheNamesChanged()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        MarkCorrected(s.RecordingsDir, "1730000000", CorrectedTranscript);
+        AppState.SaveFileSettings("1730000000", new FileSettings()
+        {
+            Speakers = new Dictionary<string, string>
+            {
+                ["SPEAKER_00"] = "Anna",
+                ["SPEAKER_01"] = "Ben",
+            },
+        }, s.BaseDir);
+
+        s.Service.RelabelSpeakers("1730000000");
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        // the new names differ from the ones the correction started from: the
+        // uncorrected text with them is written and corrected again
+        Assert.Single(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: transcript corrected", s.Milestones);
+    }
+
+    [Fact]
+    public async Task RelabelSpeakers_KeepsTheCorrectedTranscriptWhenTheNamesDidNotChange()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        MarkCorrected(s.RecordingsDir, "1730000000", CorrectedTranscript);
+
+        s.Service.RelabelSpeakers("1730000000");
+        await s.Service.CorrectTranscriptAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(CorrectedTranscript, File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Empty(s.ModelRunner.Commands);
+        Assert.Contains("1730000000: transcript already corrected", s.Milestones);
+    }
+
+    [Fact]
+    public void RelabelSpeakers_WritesAMissingTranscript()
+    {
+        using var s = new Setup(null);
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(TsvPath(s.RecordingsDir, "1730000000"), s.ModelRunner.WhisperTsv);
+        WriteRecordingFile(Diarization.RtFileFor(s.RecordingsDir, "1730000000"), s.ModelRunner.PyannoteRttm);
+        WriteRecordingFile(Recordings.RawTranscriptPath(s.RecordingsDir, "1730000000"), AttributedTranscript);
+
+        var transcript = s.Service.RelabelSpeakers("1730000000");
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
     }
 
     [Fact]
@@ -2396,6 +2611,50 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task ProcessItemsAsync_ReportsEveryStepBeforeItRuns()
+    {
+        List<ProcessingStepUpdate> steps = [];
+        using var s = new Setup(null, stepStarted: steps.Add);
+        s.PyannoteInstalled = true;
+        var source = Path.Combine(s.BaseDir, "talk.mp3");
+        File.WriteAllText(source, "mp3");
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("talk", "local", SourceFile: source, AudioEnhance: true,
+                    AttributeSpeakers: true, Spelling: new RecordingService.SpellingSettings(s.Llama, "Osteochondrom")),
+                new RecordingService.WorkItem("1730000000", "local"),
+            ],
+            s.Whisper, s.Llama, attributeSpeakers: true, hfToken: "hf_1", cancellationToken: CancellationToken.None);
+
+        // every optional step of the first recording (the import with the id
+        // the file name implies), then the second one without the item
+        // overrides (the run-wide attribution still applies to it)
+        Assert.Equal(
+            [
+                ("talk", ProcessingStep.Import),
+                ("talk", ProcessingStep.Enhance),
+                ("talk", ProcessingStep.Transcribe),
+                ("talk", ProcessingStep.Attribute),
+                ("talk", ProcessingStep.Correct),
+                ("talk", ProcessingStep.Summarize),
+                ("1730000000", ProcessingStep.Transcribe),
+                ("1730000000", ProcessingStep.Attribute),
+                ("1730000000", ProcessingStep.Summarize),
+            ],
+            steps.Select(u => (u.RecordingId, u.Step)));
+    }
+
+    [Fact]
+    public void ProcessItemsAsync_ReportsNoStepsWithoutAListener()
+    {
+        // the default service has no step listener: the run stays silent
+        using var s = new Setup(null);
+        Assert.Null(s.Service.StepStarted);
+    }
+
+    [Fact]
     public async Task ProcessItemsAsync_CorrectionUsesTheItemModelAndTheSummaryTheRunModel()
     {
         using var s = new Setup(null);
@@ -2584,6 +2843,8 @@ public class RecordingServiceTests : IDisposable
         Assert.False(File.Exists(Diarization.RtFileFor(s.RecordingsDir, "1730000000")));
     }
 
+    private static readonly string[] DiarizationStages = ["segmentation", "embeddings", "clustering", "diarization"];
+
     [Fact]
     public async Task AttributeSpeakersAsync_ReportsTheDiarizationStagesAsProgress()
     {
@@ -2593,7 +2854,7 @@ public class RecordingServiceTests : IDisposable
             progress: progressValues.Add,
             lineStreaming: (cmd, _, _, onStderrLine, _) =>
             {
-                foreach (var stage in new[] { "segmentation", "embeddings", "clustering", "diarization" })
+                foreach (var stage in DiarizationStages)
                 {
                     onStderrLine!($"pyannote stage: {stage}\n");
                 }
@@ -2664,4 +2925,89 @@ public class RecordingServiceTests : IDisposable
                 s.Whisper, s.Llama, cancellationToken: cts.Token));
         Assert.Empty(s.ModelRunner.Commands);
     }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4RejectsAnOldLocalRuntime()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var service = CreateService(dir, version: "b12675");
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("b12969", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+        Assert.False(File.Exists(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4WithAnUnknownRuntimeVersionRejects()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var service = CreateService(dir, version: null);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("(installed: unknown)", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+        Assert.False(File.Exists(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4RejectsOldRuntimeThroughDefaultProvisioning()
+    {
+        // without seams the service checks the installed tool itself
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        dir.CreateFile("tools/llama/llama-cli.exe", "");
+        dir.CreateFile("tools/llama/manifest.json", """{"version": "b12675"}""");
+        var service = new RecordingService(dir.Path, dir.Path);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() =>
+            service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("b12675", exc.Message);
+        Assert.Contains("update llama.cpp", exc.Hint);
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_Qwen4ReceivesItsRuntimeProfile()
+    {
+        using var dir = new TempDir();
+        dir.CreateFile("rec/transcript.txt", "Das Transkript");
+        var commands = new List<string[]>();
+        var service = CreateService(dir, commands: commands);
+        var qwen4 = Models.LlamaModels.Single(m => m.Name.Contains("IQ4_XS", StringComparison.Ordinal));
+
+        await service.SummarizeAsync("rec", qwen4, cancellationToken: CancellationToken.None);
+
+        var command = Assert.Single(commands);
+        Assert.Equal("qwen4", qwen4.RuntimeProfile);
+        Assert.Contains("--lazy-mode", command);
+        Assert.Contains("--reasoning", command);
+        Assert.Equal("SUMMARY TEXT\n", File.ReadAllText(Recordings.SummaryPath(dir.Path, "rec")));
+    }
+
+    /// <summary>
+    /// A service whose llama reports the given version (a fake runner that
+    /// answers with a summary; every other seam is the default).
+    /// </summary>
+    private static RecordingService CreateService(TempDir dir, string? version = "b12969", List<string[]>? commands = null) =>
+        new(dir.Path, dir.Path, seams: new RecordingService.RecordingServiceSeams
+        {
+            CheckTool = _ => new ToolStatus(Tools.Llama, true, Version: version),
+            Runner = (command, _, _) =>
+            {
+                commands?.Add(command);
+                return (0, LlamaStdout);
+            },
+            EnsureModel = (model, _) => Task.FromResult(model.File),
+            FindTool = spec => spec.Name,
+        });
 }

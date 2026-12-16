@@ -6,8 +6,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 `transcribe` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK)**
 that imports local audio files, transcribes them with **Whisper** and summarizes
-them with **Llama/Qwen**. Local inference is the default; explicitly enabled
-OpenAI-compatible APIs can handle either step on another machine.
+them with **Llama/Qwen**. Everything runs locally on the machine; nothing leaves it.
 
 Distribution & self-provisioning design:
 
@@ -29,7 +28,7 @@ Distribution & self-provisioning design:
   release (except the manually attached, Store-signed one above).
   `Package.appxmanifest` has package and application descriptions.
 * On **first start** a **setup wizard** checks the tools, provisions missing
-  Whisper/llama runtimes, selects local models or API providers and chooses
+  Whisper/llama runtimes, selects the local models and chooses
   the local recordings directory.
 * Runtime tools go to **`%APPDATA%\transcribe`**; models default to its
   `models` subdirectory, with an optional custom model directory saved in
@@ -44,15 +43,20 @@ Distribution & self-provisioning design:
   (profiles do not select models) and persist in `transcribe.json`.
 
 **Current feature set:** local audio import via picker, drag/drop or input
-directory becomes FLAC in per-recording subdirectories. Local or explicitly
-configured remote inference then transcribes it and summarizes it as a
+directory becomes FLAC in per-recording subdirectories. Local inference then
+transcribes it and summarizes it as a
 structured **summary card** (title, tinted sections, badges, key figures,
 tasks; `summary.md` is rendered from `summary.json`), with optional
 speaker attribution/naming, spelling correction and all outputs next to the
-audio. The card is shared to OneNote as formatted HTML and rendered to
-`summary.png` offline with WebView2; recordings can be deleted to the
-Recycle Bin from the library. Qwen4 split downloads and quant selection,
-`/models` remote selection, cancellation/idempotence and MSI-only release
+audio. The card is copied to OneNote as a picture and rendered to
+`summary.png`/`summary.pdf` offline with WebView2; recordings can be reset
+(from a chosen step) or deleted to the
+Recycle Bin from the library, and the details view opens from a library
+tile or at the end of a run. The processing page shows the machine's usage
+(CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
+clock with the estimated time left and the spelling errors found so far; an
+optional temperature limit first steps the APU's power down at the limit and pauses the tool 5 °C above it. Qwen4 split downloads
+and quant selection, cancellation/idempotence and MSI-only release
 packaging are part of this tree.
 
 ## Repository layout
@@ -72,10 +76,18 @@ packaging are part of this tree.
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
 │   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
-│   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte progress
+│   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte snapshots (per percent change and per second, with their time)
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
-│   ├── OpenAiApi.cs                 # optional OpenAI-compatible whisper transcription + chat completion clients
 │   ├── Recordings.cs                # local audio input, per-recording layout and library listing
+│   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths)
+│   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
+│   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
+│   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
+│   ├── ThermalThrottle.cs          # the temperature limit in two stages: reduces the APU's power at it, pauses the tool process 5 °C above it (hysteresis); samples the sensors itself during a run
+│   ├── PowerStepDown.cs            # the APU power step-down: the Windows power mode / boost / energy preference (no driver, no admin rights) + the recovery file for a crash
+│   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
+│   ├── DownloadRate.cs             # a download's speed (10 s window) and time left from the byte snapshots; the display line
+│   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
 │   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
@@ -92,12 +104,13 @@ packaging are part of this tree.
 │   ├── SummaryCardPptxParts.cs    # the fixed OOXML parts (content types, rels, master/layout/theme)
 │   ├── RecordingService.cs          # local input → transcribe → attribute → name → correct → summarize → card
 │   ├── RecordingDeleter.cs         # moves a recording to the (injected) trash + forgets its settings
-│   ├── RecordingResetter.cs       # moves a recording's generated files to the trash + forgets its speaker names (re-process from the first step)
+│   ├── RecordingResetter.cs       # moves a recording's generated files to the trash (from the first step or from a chosen step) + forgets its speaker names
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 17)
-│   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning)
+│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 19)
+│   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning); EnsureToolAsync sets up one tool
+│   ├── ModelTest.cs                 # "Test model": a short real run of a whisper model (silent WAV) or a llama model (one-line prompt)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
@@ -105,16 +118,18 @@ packaging are part of this tree.
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
-│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings pages
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
 │   ├── CardImageRenderer.cs        # summary.json → summary.png + summary.pdf via an off-screen WebView2 (own STA thread)
 │   ├── NativeTrash.cs             # WinRT StorageFolder delete = Recycle Bin (the deleter's trash seam)
-│   ├── Settings/                    # non-modal settings pages shown over the current page:
-│   │                                #   environment check + setup, profiles (SettingsPage base)
+│   ├── Settings/                    # the settings page (SettingsPage: a section list on the left like the
+│   │                                #   Windows Settings app) + SettingsSection base, SettingsState (the shared
+│   │                                #   machine/tool/settings snapshot) and the sections Info, Directories,
+│   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
-│   │                                #   Source (library), Local (local audio list) and Processing
+│   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (920 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
@@ -124,12 +139,10 @@ packaging are part of this tree.
    `Transcribe.Core` (net11.0, no WinUI/Windows-App-SDK imports; OS/network
    I/O goes through injectable seams). The `Transcribe.App` UI layer is not
    unit-tested (it is excluded from Codecov via `codecov.yml`).
-2. **Local by default.** Transcription and summarization run locally unless
-   the user explicitly enables the corresponding OpenAI-compatible API
-   provider. Only then may the selected audio (whisper API) or transcript and
-   prompts (LLM API) leave the machine; the settings and processing UI must
-   disclose this transfer and API keys stay in `transcribe.json`. Other network
-   access is limited to downloading tools/models or cloning source repos.
+2. **Local only.** Transcription and summarization run locally; no audio,
+   transcript or prompt ever leaves the machine (the OpenAI-compatible API
+   providers were removed). Network access is limited to downloading
+   tools/models or cloning source repos.
 3. **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
    `%TEMP%\transcribe`.** Never drop build files into the working directory
    or the repo.

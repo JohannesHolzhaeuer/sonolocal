@@ -1,31 +1,96 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Threading;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Transcribe.Core;
+using Windows.Foundation;
 using Windows.Storage.Streams;
 
 namespace Transcribe.App.Workbench;
 
 /// <summary>
-/// Step 4: the run itself. Shows the per-model estimates, live progress,
-/// selectable live copies of the growing transcript/summary files and the
-/// diagnostic log; when everything is done, "Start again" goes back to the
-/// source selection.
+/// The run itself. Shows the current step and its output only: the step's
+/// live text (the transcript while it is transcribed, attributed or
+/// corrected; the summary while it is written) or, for a step without a
+/// text output (the import, the audio improvement), the tool's lines. The
+/// status line carries the newest milestone, the progress card the step's
+/// progress and the model downloads. When everything is done, the card
+/// image is shown; "Show details" opens the details view of that
+/// recording and "Start again" goes back to the library.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
+
+    /// <summary>Raised when the user asks for the details of the recording whose step ran last.</summary>
+    public event EventHandler<LibraryEntry>? DetailsRequested;
+
+    // the thermal throttle: above the temperature limit (LimitBox, saved in
+    // transcribe.json) it first reduces the APU's power (the Windows power
+    // step-down, PowerStepDown; the user's settings are kept in a recovery
+    // file until the run's end) and pauses the tool process of the current
+    // step (see ProcessControl) only as the safety net further above the
+    // limit, until the hottest sensor cooled down; it takes its own
+    // temperature samples for the duration of a run (RunAsync starts them
+    // before the first tool and stops them when the run ends - which also
+    // restores the user's power settings), so the limit holds whichever page
+    // is shown
+    private readonly ThermalThrottle _throttle = new(power: PowerStepDown.Create(AppPaths.BaseDir));
+
+    // the current model download's estimate (speed, time left) for the bar and
+    // the line under it (ShowModelDownloadProgress); the bar shows the
+    // download's exact progress while the file comes in and the step's own
+    // progress takes over afterwards (EndDownload)
+    private readonly DownloadRate _downloadRate = new();
+    private bool _downloading;
+
+    // the throttle's hooks into the process runner (kept for the comparison at the end of a run)
+    private readonly Action<Process> _onToolStarted;
+    private readonly Action _onToolExited;
+
+    // the machine's usage in the progress card (ResourceBars): read off the
+    // UI thread every two seconds while the page is shown; every value's
+    // history (two minutes) is drawn as a bar strip
+    private readonly ResourceMonitor _resources = new();
+    private readonly ResourceHistory _cpuHistory = new();
+    private readonly ResourceHistory _ramHistory = new();
+    private readonly ResourceHistory _gpuHistory = new();
+    private readonly ResourceHistory _vramHistory = new();
+    private readonly UsageBars _cpuBars;
+    private readonly UsageBars _ramBars;
+    private readonly UsageBars _gpuBars;
+    private readonly UsageBars _vramBars;
+    private readonly DispatcherTimer _resourceTimer;
+    private int _resourceReadBusy;
+
+    // the lines of the current step (its milestones and tool lines) arrive
+    // from background threads at token rate; buffer them and flush as one
+    // batch on the UI thread instead of re-laying-out per line
     private readonly object _logLock = new();
     private readonly StringBuilder _logPending = new();
     private int _logFlushScheduled;
+
+    // the live text snapshots arrive from background threads too; only the
+    // newest per output file is kept until the UI thread drains them
     private readonly object _liveLock = new();
     private readonly Dictionary<LiveOutputKind, LiveOutputUpdate> _livePending = new();
     private int _liveFlushScheduled;
-    private string? _liveRecordingId;
-    private string? _pendingLiveRecordingId;
+
+    // the current step (see ShowStepStarted), the recording it runs for, and
+    // the newest live snapshot per kind of that recording (UI thread only)
+    private ProcessingStep? _step;
+    private string? _stepRecordingId;
+    private Dictionary<LiveOutputKind, LiveOutputUpdate> _liveLast = [];
+    private Dictionary<ProcessingStep, string> _estimates = [];
+
+    // the run's clock (elapsed time, the estimate of the whole run and of what
+    // is left), created when a run starts (UI thread only)
+    private RunTimer? _runTimer;
+    private readonly DispatcherTimer _clockTimer;
 
     private WorkbenchContext? _context;
     private bool _started;
@@ -44,12 +109,29 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         InitializeComponent();
         _recordings = recordings;
-        // A fixed element that changes its height (the status line wrapping,
-        // the estimate lines) re-sizes the flexible rows: the page's own size
-        // does not change when the rows compensate, so it cannot be the trigger.
+        _onToolStarted = _throttle.Attach;
+        _onToolExited = _throttle.Detach;
+        // a limit picked in the settings applies to this throttle (also in
+        // the middle of a run); the box follows it - its own change only
+        // re-selects its entry
+        _throttle.LimitChanged += limit => DispatcherQueue.TryEnqueue(() => SelectLimit(limit));
+        _cpuBars = new UsageBars(CpuBarsStrip, CpuBars);
+        _ramBars = new UsageBars(RamBarsStrip, RamBars);
+        _gpuBars = new UsageBars(GpuBarsStrip, GpuBars);
+        _vramBars = new UsageBars(VramBarsStrip, VramBars);
+        // A fixed element that changes its height (the status line wrapping)
+        // re-sizes the flexible row: the page's own size does not change when
+        // the row compensates, so it cannot be the trigger.
         StatusBox.SizeChanged += OnFixedElementSizeChanged;
         ProgressCard.SizeChanged += OnFixedElementSizeChanged;
         Loaded += OnPageLoaded;
+        Unloaded += OnPageUnloaded;
+        _resourceTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _resourceTimer.Tick += (_, _) => _ = RefreshResourcesAsync();
+        // the clock ticks every second (the usage probes are the expensive part
+        // and keep their two-second rhythm)
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += (_, _) => RefreshClock();
     }
 
     public override string Title => "Processing";
@@ -57,11 +139,23 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// <summary>Whether inference is running and its local tool files must remain untouched.</summary>
     internal bool IsRunning => _running;
 
+    /// <summary>The run's temperature limit owner (shared with the settings' temperature section).</summary>
+    internal ThermalThrottle Throttle => _throttle;
+
     public override bool CanGoForward(WorkbenchContext context) => false;
 
     public override Task LoadAsync(WorkbenchContext context)
     {
         _context = context;
+        // the list (once) from the limit in effect - the saved one, applied
+        // when the main window was created - and the box shows it; the box
+        // applies a later selection to the throttle itself
+        if (LimitBox.Items.Count == 0)
+        {
+            LimitBox.ItemsSource = ThermalThrottle.LimitOptions(_throttle.Limit);
+            SelectLimit(_throttle.Limit);
+        }
+
         if (!_started && context.Items.Count > 0)
         {
             _started = true;
@@ -72,31 +166,24 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
-    /// Sizes the live panes (two shares) and the run log (one share) from the
-    /// height the fixed elements leave inside the page viewport, so a page that
-    /// fills the viewport shows everything without an inner element growing
-    /// beyond it. The row minimums keep both usable on a small window; the page
-    /// then grows beyond the viewport and the window scrolls instead of clipping.
+    /// Sizes the output pane from the height the fixed elements leave inside
+    /// the page viewport, so a page that fills the viewport shows everything
+    /// without an inner element growing beyond it. The row's minimum keeps the
+    /// pane usable on a small window; the page then grows beyond the viewport
+    /// and the window scrolls instead of clipping.
     /// </summary>
     private void SizeFlexibleRows()
     {
-        const double panesMinimum = 150;
-        const double logMinimum = 60;
+        const double outputMinimum = 150;
         var fixedHeight = HeadingPanel.ActualHeight + StatusBox.ActualHeight + ProgressCard.ActualHeight
-            + LogHeader.ActualHeight + ActionButtons.ActualHeight + (6 * LayoutRoot.RowSpacing);
+            + ActionButtons.ActualHeight + (4 * LayoutRoot.RowSpacing);
         // MinHeight follows the page viewport (MainWindow binds it); the page's
-        // own size is not used because it grows when the rows leave the viewport.
+        // own size is not used because it grows when the row leaves the viewport.
         var available = MinHeight - fixedHeight;
-        var panes = Math.Max(panesMinimum, available * 2 / 3);
-        var log = Math.Max(logMinimum, available - panes);
-        if (PanesRow.Height.Value != panes)
+        var output = Math.Max(outputMinimum, available);
+        if (OutputRow.Height.Value != output)
         {
-            PanesRow.Height = new GridLength(panes);
-        }
-
-        if (LogRow.Height.Value != log)
-        {
-            LogRow.Height = new GridLength(log);
+            OutputRow.Height = new GridLength(output);
         }
     }
 
@@ -104,11 +191,132 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     private void OnFixedElementSizeChanged(object sender, SizeChangedEventArgs e) => SizeFlexibleRows();
 
-    private void OnPageLoaded(object sender, RoutedEventArgs e) => SizeFlexibleRows();
+    private void OnPageLoaded(object sender, RoutedEventArgs e)
+    {
+        SizeFlexibleRows();
+        // the usage line follows the processing while the page is shown; the
+        // first sample starts the utilization rates (they need two samples)
+        _resourceTimer.Start();
+        _clockTimer.Start();
+        _ = RefreshResourcesAsync();
+        RefreshClock();
+    }
+
+    private void OnPageUnloaded(object sender, RoutedEventArgs e)
+    {
+        _resourceTimer.Stop();
+        _clockTimer.Stop();
+    }
+
+    /// <summary>
+    /// Applies the temperature limit the user picked: the throttle compares
+    /// the hottest sensor with it (a paused tool runs again without a
+    /// limit), and it is saved in transcribe.json.
+    /// </summary>
+    private void OnLimitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        // the box shows the limit in effect when the section loads: that
+        // selection is not a change (the event may arrive after the load)
+        if (LimitBox.SelectedItem is not TemperatureLimitChoice item || item.Limit == _throttle.Limit)
+        {
+            return;
+        }
+
+        var limit = item.Limit;
+        _throttle.Limit = limit;
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        AppState.SaveMaxTemperature(limit, context.BaseDir);
+    }
+
+    /// <summary>Shows the throttle's limit in the box (it changed elsewhere), without saving it again.</summary>
+    private void SelectLimit(int? limit) => LimitBox.SelectedItem = TemperatureLimitChoice.Of(limit);
+
+    /// <summary>
+    /// Shows the run's clock: the time elapsed since the run started and - as
+    /// long as a step is still estimated - the estimated complete duration of
+    /// the run and the time left. A finished run shows its elapsed time.
+    /// </summary>
+    private void RefreshClock()
+    {
+        if (_runTimer is not { } timer || !timer.IsStarted)
+        {
+            ClockText.Text = "";
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var elapsed = "Elapsed " + RunTimer.Format(timer.ElapsedSeconds(now));
+        ClockText.Text = timer.HasEstimate
+            ? $"{elapsed} — total ≈ {RunTimer.Format(timer.TotalSeconds(now))} — left ≈ {RunTimer.Format(timer.RemainingSeconds(now))}"
+            : elapsed;
+    }
+
+    /// <summary>
+    /// Refreshes the usage bars (CPU, RAM, GPU, GPU memory): the probes run
+    /// off the UI thread; a tick while a read is still running is skipped.
+    /// Every sample joins its value's history, which the bars show.
+    /// </summary>
+    private async Task RefreshResourcesAsync()
+    {
+        if (Interlocked.CompareExchange(ref _resourceReadBusy, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var usage = await Task.Run(() => _resources.Read());
+            var fractions = usage.Fractions();
+            _cpuHistory.Add(fractions.Cpu);
+            _ramHistory.Add(fractions.Ram);
+            _gpuHistory.Add(fractions.Gpu);
+            _vramHistory.Add(fractions.Vram);
+            _cpuBars.Show(_cpuHistory.Samples());
+            _ramBars.Show(_ramHistory.Samples());
+            _gpuBars.Show(_gpuHistory.Samples());
+            _vramBars.Show(_vramHistory.Samples());
+            CpuLabel.Text = "CPU " + usage.Cpu();
+            RamLabel.Text = "RAM " + usage.Ram();
+            GpuLabel.Text = "GPU " + usage.Gpu();
+            VramLabel.Text = usage.Vram();
+            ResourceBars.Visibility = Visibility.Visible;
+            // while a run lasts the throttle's own sampling decides with the
+            // temperatures (it keeps going when another page is shown) and
+            // reports its last status; between runs this sample ticks it, so
+            // the line follows the readings shown
+            var thermal = _running ? _throttle.Status : _throttle.Tick(usage.Temperatures);
+            ThermalText.Text = thermal?.Describe() ?? "";
+            ThermalRow.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _resourceReadBusy, 0);
+        }
+    }
+
+    /// <summary>Empties the usage bars (the next run starts with an empty chart).</summary>
+    private void ClearResources()
+    {
+        _cpuHistory.Clear();
+        _ramHistory.Clear();
+        _gpuHistory.Clear();
+        _vramHistory.Clear();
+        _cpuBars.Show([]);
+        _ramBars.Show([]);
+        _gpuBars.Show([]);
+        _vramBars.Show([]);
+        ThermalText.Text = "";
+        ResourceBars.Visibility = Visibility.Collapsed;
+    }
 
     /// <summary>Releases the cancellation source owned by this page.</summary>
     public void Dispose()
     {
+        _throttle.Dispose();
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
@@ -126,14 +334,22 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _runTask = null;
         StatusText.Text = "";
         ModelDownloadText.Text = "";
-        LogText.Text = "";
-        TranscriptTitle.Text = "Transcript";
-        SummaryTitle.Text = "Summary";
-        TranscriptText.Text = "";
-        SummaryText.Text = "";
+        RecordingText.Text = "";
+        StepTitle.Text = "Output";
+        StepDetail.Text = "";
+        OutputText.Text = "";
+        FinishedText.Text = "";
+        FinishedBox.Visibility = Visibility.Collapsed;
+        ErrorsTitle.Text = "";
+        ErrorsText.Text = "";
+        ErrorsBox.Visibility = Visibility.Collapsed;
         SummaryImage.Source = null;
         SummaryImage.Visibility = Visibility.Collapsed;
-        _liveRecordingId = null;
+        _step = null;
+        _stepRecordingId = null;
+        _runTimer = null;
+        ClockText.Text = "";
+        _liveLast = [];
         lock (_logLock)
         {
             _logPending.Clear();
@@ -142,16 +358,17 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         lock (_liveLock)
         {
             _livePending.Clear();
-            _pendingLiveRecordingId = null;
         }
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
         Interlocked.Exchange(ref _liveFlushScheduled, 0);
         StartAgainText.Text = "Start again";
         StartAgainButton.IsEnabled = false;
+        DetailsButton.IsEnabled = false;
         ProfileButton.IsEnabled = false;
         NameSpeakersButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
+        ClearResources();
         // the home button must never carry a dead state into the next run
         HomeButton.IsEnabled = true;
     }
@@ -167,35 +384,52 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin");
         var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        WhisperEta.Text = context.WhisperApi.Enabled
-            ? $"whisper API {context.WhisperApi.Model} — {context.WhisperApi.BaseUrl}"
-            : "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context);
-        LlamaEta.Text = context.LlamaApi.Enabled
-            ? $"LLM API {context.LlamaApi.Model} — {context.LlamaApi.BaseUrl}"
-            : "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context);
+        _estimates = new Dictionary<ProcessingStep, string>
+        {
+            [ProcessingStep.Transcribe] = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
+            [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
+        };
+        RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
+
+        // the run's clock: the steps still to do with their estimates (the
+        // audio length comes from the recordings directory, or for a file the
+        // run imports from that file)
+        _runTimer = new RunTimer(ProcessingEstimate.ForRun(
+            context.Items.Select(i => (
+                i.Item.Id, i.Item.SourceFile, i.Item.AudioEnhance,
+                i.Item.AttributeSpeakers ?? context.SpeakerAttribution, i.Item.Spelling is not null)),
+            context.RecordingsDir, whisper, llama, context.WhisperBackend, context.LlamaBackend));
+        _runTimer.Start(DateTimeOffset.UtcNow);
+        RefreshClock();
 
         _retryAvailable = false;
         _running = true;
         var cts = new CancellationTokenSource();
         _cts = cts;
+        // the throttle follows the tools of this run from its very start (a
+        // tool that started before it listened would never be paused) and
+        // samples the temperatures itself while the run lasts (every two
+        // seconds, like the usage line)
+        ProcessControl.Started = _onToolStarted;
+        ProcessControl.Exited = _onToolExited;
+        var sampling = CancellationTokenSource.CreateLinkedTokenSource(cts.Token);
+        _ = Task.Run(() => _throttle.SampleAsync(_resources.ReadTemperatures, TimeSpan.FromSeconds(2), sampling.Token));
         SetButtons();
-        LogText.Text = "";
         ModelDownloadText.Text = "";
-        StatusText.Text = PrivacyStatus(context);
         // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
         try
         {
             // the recording's profile (language, VAD, whisper hint, speaker
             // attribution) overrides the run-wide values; models always come
-            // from environment setup. Without a profile the run-wide language
-            // and VAD-on defaults apply (see Profile.Resolve)
+            // from environment setup. Without a profile the language is
+            // detected and the VAD-on defaults apply (see Profile.Resolve)
             var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
             var done = await _recordings.ProcessItemsAsync(
                 context.Items.Select(i =>
                 {
                     var resolved = Profile.Resolve(
-                        i.Settings, context.Profiles, runPrompt, context.Language,
+                        i.Settings, context.Profiles, runPrompt,
                         context.SpeakerAttribution, context.AudioEnhance);
                     return i.Item with
                     {
@@ -225,12 +459,15 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 return; // Home already cancelled/reset this run
             }
 
+            var hasPicture = await ShowSummaryImageAsync(context);
             StatusText.Text = $"All done — {done} recording(s) processed. "
-                + $"Transcript and summary are next to the audio in {context.RecordingsDir}.";
+                + (hasPicture
+                    ? "Transcript, summary, card picture (summary.png) and PDF (summary.pdf) are next to the audio in "
+                    : "Transcript and summary are next to the audio in ")
+                + $"{context.RecordingsDir}.";
             ProgressBar.IsIndeterminate = false;
             ProgressBar.Value = 100;
             ProgressText.Text = "100%";
-            await ShowSummaryImageAsync(context);
         }
         catch (OperationCanceledException)
         {
@@ -253,16 +490,27 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             StatusText.Text = "Stopped: " + exc.Message;
             var hint = exc switch
             {
-                                ProcessingException p => p.Hint,
+                ProcessingException p => p.Hint,
                 _ => "",
             };
             if (hint.Length > 0)
             {
-                Log("hint: " + hint);
+                OutputText.Text = (OutputText.Text.Length > 0 ? OutputText.Text + "\n" : "") + "hint: " + hint;
             }
         }
         finally
         {
+            _running = false; // the page's own samples tick the throttle again from now on
+            _throttle.Detach(); // resumes a tool the last sample paused
+            if (ReferenceEquals(ProcessControl.Started, _onToolStarted))
+            {
+                ProcessControl.Started = null;
+                ProcessControl.Exited = null;
+            }
+
+            sampling.Cancel();
+            _runTimer?.Finish();
+            RefreshClock();
             cts.Dispose();
             if (ReferenceEquals(_cts, cts))
             {
@@ -274,23 +522,31 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
-    /// Shows the rendered summary card (<c>summary.png</c>) under the summary
-    /// text once the run is done: the card of the recording whose live output
-    /// was shown last (or the last item when nothing was streamed), when it
-    /// has one. The image is decoded from memory so the file stays writable
-    /// for the next run.
+    /// The recording whose step ran last (else the run's last item): the one
+    /// whose card image is shown at the end and whose details "Show details"
+    /// opens.
     /// </summary>
-    private async Task ShowSummaryImageAsync(WorkbenchContext context)
+    private string? LastRecordingId => _stepRecordingId
+        ?? (_context is { Items.Count: > 0 } context ? context.Items[^1].Item.Id : null);
+
+    /// <summary>
+    /// Shows the rendered summary card (<c>summary.png</c>) under the output
+    /// once the run is done: the card of the recording whose step ran last
+    /// (or the last item when nothing was announced), when it has one. The
+    /// image is decoded from memory so the file stays writable for the next
+    /// run. Returns whether a picture was shown.
+    /// </summary>
+    private async Task<bool> ShowSummaryImageAsync(WorkbenchContext context)
     {
         try
         {
             SummaryImage.Source = null;
             SummaryImage.Visibility = Visibility.Collapsed;
-            var id = _liveRecordingId ?? (context.Items.Count > 0 ? context.Items[^1].Item.Id : null);
+            var id = LastRecordingId;
             var imagePath = id is null ? null : Recordings.SummaryImagePath(context.RecordingsDir, id);
             if (imagePath is null || !File.Exists(imagePath))
             {
-                return;
+                return false;
             }
 
             using var memory = new InMemoryRandomAccessStream();
@@ -304,29 +560,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             await bitmap.SetSourceAsync(memory);
             SummaryImage.Source = bitmap;
             SummaryImage.Visibility = Visibility.Visible;
-            SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            return true;
         }
         catch (Exception)
         {
             // the picture is a bonus: a run that is done stays done
+            return false;
         }
-    }
-
-    private static string PrivacyStatus(WorkbenchContext context)
-    {
-        if (!context.WhisperApi.Enabled && !context.LlamaApi.Enabled)
-        {
-            return "working ... this runs locally; nothing leaves the machine.";
-        }
-
-        if (context.WhisperApi.Enabled && context.LlamaApi.Enabled)
-        {
-            return $"working ... audio and transcripts are sent to the configured APIs ({context.WhisperApi.BaseUrl} / {context.LlamaApi.BaseUrl}).";
-        }
-
-        return context.WhisperApi.Enabled
-            ? $"working ... audio is sent to {context.WhisperApi.BaseUrl}; summaries stay local."
-            : $"working ... audio stays local; transcripts are sent to {context.LlamaApi.BaseUrl}.";
     }
 
     private static string Estimate(ModelInfo model, string backend, WorkbenchContext context)
@@ -344,6 +585,9 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         StartAgainText.Text = _retryAvailable ? "Retry" : "Start again";
         StartAgainButton.IsEnabled = !_running;
+        // the details of the processed recording can be opened once the run
+        // ended (done, stopped or cancelled: the details show what exists)
+        DetailsButton.IsEnabled = !_running && _context is { Items.Count: > 0 };
         // the profile can be changed between runs (Retry applies the new
         // settings to the steps that still run)
         ProfileButton.IsEnabled = !_running && _context is { Items.Count: > 0 };
@@ -358,24 +602,164 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     // -- feedback from the service -------------------------------------------------
 
+    /// <summary>The step's label and the kind of text it streams (null: its lines are shown instead).</summary>
+    private static (string Label, LiveOutputKind? Kind) StepView(ProcessingStep step) => step switch
+    {
+        ProcessingStep.Import => ("Importing audio", null),
+        ProcessingStep.Enhance => ("Improving audio", null),
+        ProcessingStep.Transcribe => ("Transcript", LiveOutputKind.Transcript),
+        ProcessingStep.Attribute => ("Speaker attribution", LiveOutputKind.Transcript),
+        ProcessingStep.Correct => ("Spelling correction", LiveOutputKind.Transcript),
+        _ => ("Summary", LiveOutputKind.Summary),
+    };
+
+    /// <summary>
+    /// Switches the pane to the step that is about to run: the previous
+    /// step's output makes room for this step's (the text it continues when
+    /// it has one — a resumed transcript or an existing summary).
+    /// </summary>
+    public override void ShowStepStarted(ProcessingStepUpdate update)
+    {
+        EndDownload();
+        var (label, kind) = StepView(update.Step);
+        if (_stepRecordingId != update.RecordingId)
+        {
+            // another recording than the current step's: its text is history
+            _liveLast.Clear();
+        }
+
+        _step = update.Step;
+        _stepRecordingId = update.RecordingId;
+        _runTimer?.StepStarted(update.Step, DateTimeOffset.UtcNow);
+        RefreshClock();
+        StepTitle.Text = $"{label} — {update.RecordingId}";
+        StepDetail.Text = _estimates.TryGetValue(update.Step, out var estimate) ? estimate : "";
+        SummaryImage.Source = null;
+        SummaryImage.Visibility = Visibility.Collapsed;
+        if (kind is { } k && _liveLast.TryGetValue(k, out var last))
+        {
+            ShowOutput(last);
+        }
+        else
+        {
+            ShowOutput(new LiveOutputUpdate(update.RecordingId, LiveOutputKind.Transcript, ""));
+        }
+    }
+
+    /// <summary>
+    /// Shows a text snapshot. Its finished prefix (the corrected part of a
+    /// transcript while the spelling correction runs) is highlighted; the
+    /// rest follows below it.
+    /// </summary>
+    private void ShowOutput(LiveOutputUpdate update)
+    {
+        ShowErrors(update);
+        var finished = update.FinishedLength is { } length ? Math.Clamp(length, 0, update.Text.Length) : 0;
+        if (finished > 0)
+        {
+            FinishedText.Text = update.Text[..finished];
+            FinishedBox.Visibility = Visibility.Visible;
+            OutputText.Text = update.Text[finished..];
+            // Follow the writing position, not the end of the text: the
+            // boundary between the corrected part and the rest stays in
+            // view (the end of the corrected part at 60 % of the pane height,
+            // the not yet corrected text below it). The heights are read
+            // after a layout pass, so they reflect the text just shown.
+            OutputScroll.UpdateLayout();
+            OutputScroll.ScrollToVerticalOffset(Math.Max(0, FinishedBox.ActualHeight - (OutputScroll.ViewportHeight * 0.6)));
+            return;
+        }
+
+        FinishedText.Text = "";
+        FinishedBox.Visibility = Visibility.Collapsed;
+        OutputText.Text = update.Text;
+        OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+    }
+
+    /// <summary>
+    /// Shows the spelling errors the update reports (the spelling correction
+    /// step) above the transcript - one line per error, the transcript's text
+    /// and its correction - or hides the list when the update reports none.
+    /// The list grows while the correction writes; once the whole transcript
+    /// is corrected the title says so.
+    /// </summary>
+    private void ShowErrors(LiveOutputUpdate update)
+    {
+        if (update.Corrections is not { } errors)
+        {
+            ErrorsBox.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var done = update.FinishedLength >= update.Text.Length;
+        if (errors.Count == 0)
+        {
+            ErrorsTitle.Text = done ? "Spelling errors found: none" : "Spelling errors found so far: none";
+            ErrorsText.Text = "";
+        }
+        else
+        {
+            ErrorsTitle.Text = done
+                ? $"Spelling errors found: {errors.Count}"
+                : $"Spelling errors found so far: {errors.Count}";
+            // an empty side is a word the correction inserted or removed
+            ErrorsText.Text = string.Join(Environment.NewLine, errors.Select(error =>
+                $"{(error.Original is "" ? "(nothing)" : error.Original)} → {(error.Corrected is "" ? "(nothing)" : error.Corrected)}"));
+        }
+
+        ErrorsBox.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>The newest milestone is the status line; a step without a text output shows it in the pane too.</summary>
     public override void ShowMilestone(string line)
     {
         ModelDownloadText.Text = "";
+        // a new line of the run: the next download (another file, a retry)
+        // starts with a fresh estimate
+        EndDownload();
+        StatusText.Text = line;
         Log(line);
     }
 
-    public override void ShowLogLine(string line) => Log(line);
+    /// <summary>A step without a text output shows the tool's lines in its pane.</summary>
+    public override void ShowLogLine(string line)
+    {
+        EndDownload(); // the tool runs: its output replaces the download's progress
+        Log(line);
+    }
 
+    /// <summary>
+    /// A model download's progress: the bar shows the file's exact progress
+    /// (it spins while the server does not tell the size) and the line under
+    /// it the bytes, the percentage, the speed and the time left.
+    /// </summary>
     public override void ShowModelDownloadProgress(ModelDownloadProgress progress)
     {
-        var total = progress.TotalBytes is { } totalBytes
-            ? $" / {Provisioner.HumanSize(totalBytes)}"
-            : "";
-        var percent = Provisioner.Percent(progress.BytesDownloaded, progress.TotalBytes) is { } p
-            ? $" ({p}%)"
-            : "";
-        ModelDownloadText.Text = $"Downloading {progress.Model.Name}: "
-            + $"{Provisioner.HumanSize(progress.BytesDownloaded)}{total}{percent}";
+        _downloading = true;
+        _downloadRate.Update(progress);
+        var percent = Provisioner.Percent(progress.BytesDownloaded, progress.TotalBytes);
+        ProgressBar.IsIndeterminate = percent is null;
+        ProgressBar.Value = percent ?? 0;
+        ProgressText.Text = percent is { } p ? $"{p}%" : "";
+        ModelDownloadText.Text = $"Downloading {progress.Model.Name}: {_downloadRate.Describe()}";
+    }
+
+    /// <summary>
+    /// Hands the bar back to the step once a download ended (the step's own
+    /// progress follows); nothing is shown while no download runs.
+    /// </summary>
+    private void EndDownload()
+    {
+        if (!_downloading)
+        {
+            return;
+        }
+
+        _downloading = false;
+        _downloadRate.Clear();
+        ProgressBar.IsIndeterminate = true;
+        ProgressBar.Value = 0;
+        ProgressText.Text = "";
     }
 
     /// <summary>
@@ -386,13 +770,12 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         lock (_liveLock)
         {
-            var pendingId = _pendingLiveRecordingId ?? _liveRecordingId;
-            if (pendingId is not null && pendingId != update.RecordingId)
+            if (_livePending.Values.FirstOrDefault() is { } pending
+                && pending.RecordingId != update.RecordingId)
             {
                 _livePending.Clear(); // do not mix two recordings in one batch
             }
 
-            _pendingLiveRecordingId = update.RecordingId;
             _livePending[update.Kind] = update;
         }
 
@@ -409,35 +792,27 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         {
             batch = [.. _livePending.Values];
             _livePending.Clear();
-            _pendingLiveRecordingId = null;
         }
 
         if (batch.Count > 0)
         {
+            EndDownload(); // the tool writes its output: the download is over
             var id = batch[0].RecordingId;
-            if (_liveRecordingId != id)
-            {
-                _liveRecordingId = id;
-                TranscriptTitle.Text = $"Transcript — {id}";
-                SummaryTitle.Text = $"Summary — {id}";
-                TranscriptText.Text = "";
-                SummaryText.Text = "";
-                // the card of the previous recording must not show under this one's summary
-                SummaryImage.Source = null;
-                SummaryImage.Visibility = Visibility.Collapsed;
-            }
-
+            var shownKind = _step is { } step ? StepView(step).Kind : null;
             foreach (var update in batch)
             {
-                if (update.Kind == LiveOutputKind.Transcript)
+                if (_stepRecordingId != id)
                 {
-                    TranscriptText.Text = update.Text;
-                    TranscriptScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    // the recording's first output before its step was
+                    // announced: the previous recording's text is history
+                    _liveLast.Clear();
+                    _stepRecordingId = id;
                 }
-                else
+
+                _liveLast[update.Kind] = update;
+                if (update.Kind == shownKind)
                 {
-                    SummaryText.Text = update.Text;
-                    SummaryScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+                    ShowOutput(update);
                 }
             }
         }
@@ -457,6 +832,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     public override void ShowProgress(double? percent)
     {
+        EndDownload(); // the step's own progress replaces the download's
         if (percent is null)
         {
             ProgressBar.IsIndeterminate = true;
@@ -471,9 +847,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
     }
 
-    // Milestones are few, but the verbose tool lines (ffmpeg, whisper, llama)
-    // arrive from background threads at token rate; buffer them and flush as
-    // one batch on the UI thread instead of re-laying-out per line.
     private void Log(string line)
     {
         lock (_logLock)
@@ -494,6 +867,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         DispatcherQueue.TryEnqueue(FlushLog);
     }
 
+    /// <summary>Appends the buffered lines to the pane while the current step has no text output.</summary>
     private void FlushLog()
     {
         string batch;
@@ -503,10 +877,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             _logPending.Clear();
         }
 
-        if (batch.Length > 0)
+        if (batch.Length > 0 && _step is { } step && StepView(step).Kind is null)
         {
-            LogText.Text += batch;
-            LogScroll.ScrollToVerticalOffset(double.PositiveInfinity);
+            OutputText.Text += batch;
+            OutputScroll.ScrollToVerticalOffset(double.PositiveInfinity);
         }
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
@@ -558,6 +932,30 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
 
         RestartRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Opens the details of the recording whose step ran last. Its entry is
+    /// read again (the run changed its files), off the UI thread; a recording
+    /// that is gone meanwhile (deleted in Explorer) is reported.
+    /// </summary>
+    private async void OnDetails(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context || LastRecordingId is not { } id)
+        {
+            return;
+        }
+
+        var entry = await Task.Run(() => RecordingLibrary.Find(
+            context.RecordingsDir, id, context.BaseDir, context.Profiles,
+            context.AudioEnhance, context.SpeakerAttribution));
+        if (entry is null)
+        {
+            StatusText.Text = $"{id}: the recording is no longer in {context.RecordingsDir}.";
+            return;
+        }
+
+        DetailsRequested?.Invoke(this, entry);
     }
 
     /// <summary>Cancels the running job; finished recordings are kept.</summary>
@@ -644,7 +1042,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 item.Settings.Profile = profile;
             }
 
-            Log("profile saved - Retry runs the leftover steps with the new settings");
+            StatusText.Text = "profile saved - Retry runs the leftover steps with the new settings";
         }
         else if (result == ContentDialogResult.Secondary)
         {
@@ -747,11 +1145,71 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             try
             {
                 _recordings.RelabelSpeakers(id);
-                Log($"{id}: transcript relabeled with the speaker names");
+                StatusText.Text = $"{id}: transcript relabeled with the speaker names";
             }
             catch (ProcessingException exc)
             {
-                Log($"{id}: relabeling the transcript failed: {exc.Message}");
+                StatusText.Text = $"{id}: relabeling the transcript failed: {exc.Message}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// The bar strip of one usage value in the progress card: a bar per
+    /// sample of the value's history (<see cref="ResourceHistory.Capacity"/>
+    /// slots) drawn in the strip's pixels (a bar fills three quarters of its
+    /// slot; its height is the fraction of the strip's height). The newest
+    /// sample is the rightmost bar, so the strip fills up from the right
+    /// edge; a gap (a sample that could not be read) leaves its slot empty.
+    /// The bars are laid out again when the strip changes its size.
+    /// </summary>
+    private sealed class UsageBars
+    {
+        private readonly RectangleGeometry[] _bars = new RectangleGeometry[ResourceHistory.Capacity];
+        private readonly Canvas _strip;
+        private IReadOnlyList<double?> _samples = [];
+
+        /// <param name="strip">The canvas that gives the bars their size.</param>
+        /// <param name="path">The shape that carries the bars (one geometry).</param>
+        public UsageBars(Canvas strip, Microsoft.UI.Xaml.Shapes.Path path)
+        {
+            _strip = strip;
+            var group = new GeometryGroup();
+            for (var i = 0; i < _bars.Length; i++)
+            {
+                _bars[i] = new RectangleGeometry();
+                group.Children.Add(_bars[i]);
+            }
+
+            path.Data = group;
+            strip.SizeChanged += (_, _) => Layout();
+        }
+
+        /// <summary>Shows the samples (oldest first; at most <see cref="ResourceHistory.Capacity"/>).</summary>
+        public void Show(IReadOnlyList<double?> samples)
+        {
+            _samples = samples;
+            Layout();
+        }
+
+        private void Layout()
+        {
+            var width = _strip.ActualWidth;
+            var height = _strip.ActualHeight;
+            if (width <= 0 || height <= 0)
+            {
+                return; // not laid out yet: the size change lays the bars out
+            }
+
+            var slot = width / ResourceHistory.Capacity;
+            var first = ResourceHistory.Capacity - _samples.Count;
+            for (var i = 0; i < _bars.Length; i++)
+            {
+                var index = i - first;
+                var fraction = index >= 0 ? _samples[index] : null;
+                _bars[i].Rect = fraction is { } f
+                    ? new Rect((i + 0.125) * slot, height - (f * height), 0.75 * slot, f * height)
+                    : new Rect();
             }
         }
     }

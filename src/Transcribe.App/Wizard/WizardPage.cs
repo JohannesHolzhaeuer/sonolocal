@@ -34,23 +34,14 @@ public sealed class SetupContext
     /// <summary>Llama model file picked in the wizard (<see langword="null"/> = the recommendation).</summary>
     public string? LlamaModel { get; set; }
 
-    /// <summary>Whisper inference provider selected in the wizard.</summary>
-    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
-
     /// <summary>The language the summary is written in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the operating system's language).</summary>
     public string? SummaryLanguage { get; set; }
-
-    /// <summary>LLM inference provider selected in the wizard.</summary>
-    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
 
     /// <summary>The optional speaker attribution (pyannote), picked on the Speakers page.</summary>
     public bool SpeakerAttribution { get; set; }
 
     /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
     public string? HfToken { get; set; }
-
-    /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect), picked on the Models page.</summary>
-    public string Language { get; set; } = "auto";
 
     public IReadOnlyList<ToolStatus> ToolStatuses { get; set; } = [];
 }

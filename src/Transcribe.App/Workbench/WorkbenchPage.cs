@@ -56,6 +56,13 @@ public static class FileList
         AppState.SaveFileSettings(id, settings with { Profile = profile }, context.BaseDir);
     }
 
+    /// <summary>Persists the date the user picked for a recording (keeping its other saved settings).</summary>
+    public static void SaveDate(WorkbenchContext context, string id, DateTime date)
+    {
+        var settings = AppState.LoadFileSettings(id, context.BaseDir) ?? new FileSettings();
+        AppState.SaveFileSettings(id, settings with { Date = date }, context.BaseDir);
+    }
+
     /// <summary>
     /// The choice object for a profile name (the "No profile" choice for
     /// <see langword="null"/>; a deleted profile falls back to it).
@@ -75,7 +82,7 @@ public sealed class WorkbenchContext
 {
     public string BaseDir { get; init; } = AppPaths.BaseDir;
 
-    /// <summary>The detected machine (for the per-language model recommendation); <see langword="null"/> when not detected.</summary>
+    /// <summary>The detected machine (for the model recommendation); <see langword="null"/> when not detected.</summary>
     public SystemInfo? System { get; set; }
 
     /// <summary>The machine-wide backend the tools are installed for (for display).</summary>
@@ -116,18 +123,9 @@ public sealed class WorkbenchContext
     /// <summary>Llama model file (<see langword="null"/> = saved default / recommendation).</summary>
     public string? LlamaModel { get; set; }
 
-    /// <summary>Whisper inference provider for this run.</summary>
-    public ApiEndpointSettings WhisperApi { get; set; } = ApiEndpointSettings.WhisperDefault;
-
-    /// <summary>LLM inference provider for this run.</summary>
-    public ApiEndpointSettings LlamaApi { get; set; } = ApiEndpointSettings.LlamaDefault;
-
     public string RecordingType { get; set; } = "general";
 
     public string? Dictionary { get; set; }
-
-    /// <summary>The recording's language (whisper's <c>-l</c> code, <c>auto</c> = detect).</summary>
-    public string Language { get; set; } = "auto";
 
     /// <summary>The language the summary card is written in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the operating system's language).</summary>
     public string? SummaryLanguage { get; set; }
@@ -201,6 +199,9 @@ public abstract class WorkbenchPage : UserControl
 
     /// <summary>A full snapshot of the transcript or summary currently being generated.</summary>
     public virtual void ShowLiveOutput(LiveOutputUpdate update) { }
+
+    /// <summary>The pipeline step of one recording that is about to run (see <see cref="ProcessingStep"/>).</summary>
+    public virtual void ShowStepStarted(ProcessingStepUpdate update) { }
 
     /// <summary>The progress of the current step: a percentage, or <see langword="null"/> (indeterminate).</summary>
     public virtual void ShowProgress(double? percent) { }

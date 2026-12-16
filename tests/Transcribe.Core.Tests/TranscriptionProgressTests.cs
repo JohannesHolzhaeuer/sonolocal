@@ -64,4 +64,30 @@ public class TranscriptionProgressTests
             Recording(transcript: true), false, false, false, false, false, false, false);
         Assert.Equal("Next: summarize", status);
     }
+
+    [Fact]
+    public void RemainingSteps_ListsTheEnabledStepsThatAreMissingInOrder()
+    {
+        var steps = TranscriptionProgress.RemainingSteps(
+            Recording(), true, false, true, false, true, true, false);
+        Assert.Equal(
+            [ProcessingStep.Enhance, ProcessingStep.Transcribe, ProcessingStep.Attribute, ProcessingStep.Correct, ProcessingStep.Summarize],
+            steps);
+
+        // a finished recording has nothing left
+        Assert.Empty(TranscriptionProgress.RemainingSteps(
+            Recording(transcript: true, summary: true), true, false, true, false, false, true, false));
+    }
+
+    [Theory]
+    [InlineData(ProcessingStep.Import, "import")]
+    [InlineData(ProcessingStep.Enhance, "enhance audio")]
+    [InlineData(ProcessingStep.Transcribe, "transcribe")]
+    [InlineData(ProcessingStep.Attribute, "attribute speakers")]
+    [InlineData(ProcessingStep.Correct, "correct spelling")]
+    [InlineData(ProcessingStep.Summarize, "summarize")]
+    public void Label_NamesEveryStep(ProcessingStep step, string label)
+    {
+        Assert.Equal(label, TranscriptionProgress.Label(step));
+    }
 }

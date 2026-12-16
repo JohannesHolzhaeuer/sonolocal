@@ -122,6 +122,116 @@ public class SummaryCardTests
     }
 
     [Fact]
+    public void Parse_ACompleteCardIsNotTruncated()
+    {
+        var card = SummaryCardParser.Parse(FullCard, out var truncated);
+
+        Assert.NotNull(card);
+        Assert.False(truncated);
+        Assert.Equal(2, card.NextSteps.Count);
+    }
+
+    [Fact]
+    public void Parse_KeepsTheCompletePartOfACardCutOffInsideAList()
+    {
+        // a generation that ran out of tokens right after a task (the lists
+        // and the object stay open)
+        var cut = FullCard[..FullCard.IndexOf("\"next_steps_heading\"", StringComparison.Ordinal)].TrimEnd();
+
+        var card = SummaryCardParser.Parse(cut, out var truncated);
+
+        Assert.True(truncated);
+        Assert.NotNull(card);
+        Assert.Equal("Arztgespräch", card.Title);
+        Assert.Equal(2, card.Sections.Count);
+        Assert.Equal(["Blutentnahme durchführen"], card.Tasks.Select(t => t.Text));
+        Assert.Empty(card.NextSteps);
+        Assert.Empty(card.OpenPoints);
+    }
+
+    [Theory]
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do")] // inside a string value
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"te")] // inside a key
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do\"")] // after a string value, no comma yet
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do\"," )] // after the comma of an unfinished object
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do\" }")] // after a finished object, list still open
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do\" },")] // after the comma of an unfinished list
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\": \"a\", \"text\": \"do\" }, {")] // after an opening brace
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": \"3")] // inside a string value of another list
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": 1")] // after a number
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": 12.5")] // after a fractional number
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": -3")] // after a negative number
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": true")] // after a keyword
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": tru")] // inside a keyword: the number/keyword candidate fails, the one before it wins
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": 1e")] // inside an exponent: the same
+    [InlineData("{\"title\": \"x\", \"tasks\": [{ \"assignee\"")] // an object with a key only: the part before it is kept
+    [InlineData("{\"title\": \"x\"}}")] // a stray closing brace after the complete object
+    [InlineData("{\"title\": \"x\", \"stats\": [{ \"value\": +3")] // after a signed number
+    public void Parse_CompletesACardWhereverTheGenerationStopped(string cut)
+    {
+        var card = SummaryCardParser.Parse(cut, out var truncated);
+
+        Assert.True(truncated);
+        Assert.NotNull(card);
+        Assert.Equal("x", card.Title);
+    }
+
+    [Theory]
+    [InlineData("{")] // the opening brace alone
+    [InlineData("{\"title\"")] // a key without a value
+    [InlineData("{\"title\":")] // a key and its colon
+    [InlineData("{\"ti")] // inside a key
+    [InlineData("{\"title\": \"x")] // inside the value
+    public void Parse_ReturnsNullWhenNothingOfTheCardIsComplete(string cut)
+    {
+        Assert.Null(SummaryCardParser.Parse(cut, out var truncated));
+        Assert.False(truncated);
+    }
+
+    [Fact]
+    public void Parse_ACardFollowedByProseWithABraceIsKept()
+    {
+        // the strict slice (first brace to last brace) is not JSON; the
+        // complete object before the prose is
+        var raw = FullCard + "\n\nIch hoffe, das hilft { smile }";
+
+        var card = SummaryCardParser.Parse(raw, out var truncated);
+
+        Assert.NotNull(card);
+        Assert.Equal("Arztgespräch", card.Title);
+    }
+
+    [Fact]
+    public void Parse_AnEscapedQuoteInsideACutOffCardIsContent()
+    {
+        // the escaped quote is not the end of the string value; the cut-off
+        // task list after it is completed
+        var cut = "{\"title\": \"Er sagte \\\"hallo\\\"\", \"tasks\": [";
+
+        var card = SummaryCardParser.Parse(cut, out var truncated);
+
+        Assert.True(truncated);
+        Assert.Equal("Er sagte \"hallo\"", card!.Title);
+    }
+
+    [Theory]
+    [InlineData("{ \"title\": \"x\" }", true)]
+    [InlineData("  {\n\"title\": \"x\"", true)] // leading whitespace
+    [InlineData("```json\n{\"title\": \"x\"}", true)] // an unclosed fence
+    [InlineData("```json\n{\"title\": \"x\"}\n```", true)]
+    [InlineData("```{\"title\": \"x\"}", true)]
+    [InlineData("plain summary text", false)]
+    [InlineData("text with a { brace", false)]
+    [InlineData("```\nplain fenced text", false)]
+    [InlineData("```", false)] // the fence alone
+    [InlineData("```json {\"title\": \"x\"}", false)] // a space between the tag and the JSON: no fence line
+    [InlineData("", false)]
+    public void IsJson_TellsACardsJsonFromPlainText(string raw, bool expected)
+    {
+        Assert.Equal(expected, SummaryCardParser.IsJson(raw));
+    }
+
+    [Fact]
     public void Parse_SkipsUnusableNextSteps()
     {
         var card = SummaryCardParser.Parse(
@@ -130,6 +240,28 @@ public class SummaryCardTests
         var step = Assert.Single(card.NextSteps);
         Assert.Equal("real step", step.Text);
         Assert.Null(step.When); // an empty time counts as none
+        Assert.Equal("", step.Assignee); // nobody named: an empty assignee
+    }
+
+    [Fact]
+    public void Parse_NamesThePersonResponsibleForANextStep()
+    {
+        var card = SummaryCardParser.Parse(
+            """{"next_steps_heading": "Nächste Schritte", "next_steps": [ { "text": "Blutabnahme im Labor", "when": "diese Woche", "assignee": "Labor" }, { "text": "Kontrolle der Werte", "assignee": "" } ]}""")!;
+
+        Assert.Equal("Labor", card.NextSteps[0].Assignee);
+        Assert.Equal("", card.NextSteps[1].Assignee); // an empty assignee is kept as none
+        Assert.Equal("Labor", SummaryCardParser.Parse(SummaryCardParser.ToJson(card))!.NextSteps[0].Assignee); // the card file keeps it
+
+        // the readable summary names the person in charge the way the tasks do
+        var markdown = SummaryCardMarkdown.Render(card);
+        Assert.Contains("1. **Labor**: Blutabnahme im Labor (diese Woche)\n", markdown);
+        Assert.Contains("2. Kontrolle der Werte\n", markdown); // nobody named: the step alone
+
+        // and so does the card page - the picture
+        var html = SummaryCardHtml.Render(card);
+        Assert.Contains("<span class=\"who\">Labor</span>", html);
+        Assert.DoesNotContain("<span class=\"who\"></span>", html);
     }
 
     [Fact]

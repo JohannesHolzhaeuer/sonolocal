@@ -4,6 +4,14 @@ using System.Text;
 namespace Transcribe.Core;
 
 /// <summary>
+/// One spelling error the correction found: the transcript's text (<see
+/// cref="Original"/>) and what it was corrected to (<see
+/// cref="Corrected"/>); either side is empty when a word was inserted or
+/// removed.
+/// </summary>
+public readonly record struct SpellingCorrection(string Original, string Corrected);
+
+/// <summary>
 /// Corrects the spelling of a transcript with the provisioned <c>llama-cli</c>
 /// in single-turn, non-interactive mode (mirroring <see cref="Summarizer"/>).
 /// Unlike the summary, the output is as long as the input - the corrected
@@ -45,6 +53,29 @@ public static class TranscriptCorrector
     /// <summary>End-of-transcript marker; the model output is extracted after the last occurrence.</summary>
     public const string Marker = "CORRECTION>>>";
 
+    /// <summary>The opening line of the prompt's transcript block.</summary>
+    public const string TranscriptOpen = "<<TRANSCRIPT";
+
+    /// <summary>
+    /// The model's generation without an echoed opening line of the prompt's
+    /// transcript block (<see cref="TranscriptOpen"/>): a model may answer
+    /// with that line before the corrected transcript. While the generation
+    /// is still writing it (its text so far is the start of the line),
+    /// nothing is generated yet.
+    /// </summary>
+    public static string StripEcho(string generated)
+    {
+        var text = generated.TrimStart();
+        if (TranscriptOpen.StartsWith(text, StringComparison.Ordinal))
+        {
+            return "";
+        }
+
+        return text.StartsWith(TranscriptOpen, StringComparison.Ordinal)
+            ? text[TranscriptOpen.Length..].TrimStart()
+            : text;
+    }
+
     /// <summary>
     /// Builds the correction prompt around the transcript. The leading
     /// <c>/no_think</c> line switches the Qwen3 models off their
@@ -81,7 +112,7 @@ public static class TranscriptCorrector
                 $"- These terms must appear with exactly this spelling: {dictionary.Trim()}.\n") +
             "- Output the corrected transcript only, without a preamble or a heading.\n\n" +
             "Transcript:\n" +
-            "<<TRANSCRIPT\n" +
+            TranscriptOpen + "\n" +
             text + "\n" +
             Marker + "\n";
     }
@@ -138,6 +169,108 @@ public static class TranscriptCorrector
     }
 
     /// <summary>
+    /// The transcript shown while a correction runs: the text generated so
+    /// far (<paramref name="corrected"/>, the finished part) followed by the
+    /// rest of the <paramref name="input"/> the generation has not reached
+    /// yet, plus the length of the finished part. The model re-emits the
+    /// input's text, so the generated length marks the position it has
+    /// reached (clamped to the input's length).
+    /// </summary>
+    public static (string Text, int FinishedLength) LivePreview(string input, string corrected)
+    {
+        var finished = Math.Min(corrected.Length, input.Length);
+        return (corrected + input[finished..], finished);
+    }
+
+    /// <summary>
+    /// How far the comparison looks for the texts to match again after a
+    /// difference (words on either side): a replacement, a split or merged
+    /// words and a re-punctuated sentence resync well inside it.
+    /// </summary>
+    public const int ResyncLookahead = 24;
+
+    /// <summary>
+    /// The spelling errors found in the <paramref name="corrected"/> text so
+    /// far, compared word by word with the <paramref name="input"/> the model
+    /// re-emits: where the corrected words stop matching the input's, an
+    /// error sits, and its original and corrected span (several words when
+    /// one was split or merged) are reported in the order of the transcript.
+    /// While the correction still writes (<paramref name="complete"/> is
+    /// <see langword="false"/>), a difference in the last generated word is
+    /// not reported yet - the word may merely be unfinished; it is part of
+    /// the final comparison once the correction is done.
+    /// </summary>
+    public static IReadOnlyList<SpellingCorrection> Corrections(string input, string corrected, bool complete)
+    {
+        var original = Words(input);
+        var replacement = Words(corrected);
+        var found = new List<SpellingCorrection>();
+        var lastAtEnd = false; // the latest difference ran up to the last generated word
+        int i = 0, j = 0;
+        while (i < original.Length && j < replacement.Length)
+        {
+            if (original[i] == replacement[j])
+            {
+                i++;
+                j++;
+                lastAtEnd = false;
+                continue;
+            }
+
+            var (originalSkip, correctedSkip) = Resync(original, i, replacement, j);
+            found.Add(new SpellingCorrection(
+                string.Join(' ', original[i..(i + originalSkip)]),
+                string.Join(' ', replacement[j..(j + correctedSkip)])));
+            i += originalSkip;
+            j += correctedSkip;
+            lastAtEnd = j == replacement.Length;
+        }
+
+        // the latest difference ran up to the last generated word: that word
+        // may still be growing (the input's "definately" against the
+        // "definite" of "definitely" so far), so the difference waits for
+        // the words to come - the completed correction reports it
+        if (!complete && lastAtEnd)
+        {
+            found.RemoveAt(found.Count - 1);
+        }
+
+        return found;
+    }
+
+    /// <summary>The words of a text (runs of non-whitespace; the whitespace between them does not count).</summary>
+    private static string[] Words(string text) =>
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// Where the texts match again after a difference at word <paramref
+    /// name="i"/> of the <paramref name="original"/> and word <paramref
+    /// name="j"/> of the <paramref name="corrected"/> text: the numbers of
+    /// words to skip on either side to reach the nearest pair of equal
+    /// words - the fewest skipped in total, an inserted word before a
+    /// removed one, a replacement last. Nothing matches again within the
+    /// lookahead: one word of either side is the difference.
+    /// </summary>
+    private static (int OriginalSkip, int CorrectedSkip) Resync(
+        string[] original, int i, string[] corrected, int j)
+    {
+        for (var total = 1; total <= 2 * ResyncLookahead; total++)
+        {
+            for (var originalSkip = Math.Max(0, total - ResyncLookahead); originalSkip <= Math.Min(ResyncLookahead, total); originalSkip++)
+            {
+                var correctedSkip = total - originalSkip;
+                if (i + originalSkip < original.Length && j + correctedSkip < corrected.Length
+                    && original[i + originalSkip] == corrected[j + correctedSkip])
+                {
+                    return (originalSkip, correctedSkip);
+                }
+            }
+        }
+
+        return (1, 1);
+    }
+
+    /// <summary>
     /// Corrects the spelling of the transcript at <paramref name="transcriptPath"/>
     /// and writes the result to <paramref name="outPath"/>; returns the output
     /// path. The prompt is written to a scratch file for the duration of the run.
@@ -153,6 +286,10 @@ public static class TranscriptCorrector
     /// estimate. It stays below 100 while generating and reports 100 only after
     /// a successful run; the model load and the prompt processing stay without
     /// a percentage (the caller shows an indeterminate bar until then).
+    /// </param>
+    /// <param name="onOutput">
+    /// Receives the corrected text generated so far (the finished part of the
+    /// transcript; see <see cref="LivePreview"/>) while the model writes it.
     /// </param>
     public static string Correct(
         string llama,
@@ -170,6 +307,7 @@ public static class TranscriptCorrector
         ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
         Action<int>? onProgress = null,
         ModelInfo? modelInfo = null,
+        Action<string>? onOutput = null,
         CancellationToken cancellationToken = default)
     {
         var transcript = File.ReadAllText(transcriptPath);
@@ -190,7 +328,7 @@ public static class TranscriptCorrector
             (int Rc, string Output) Run(bool cpuOnly)
             {
                 var command = BuildCommand(llama, model, promptFile, threads, contextSize, modelInfo, cpuOnly);
-                if (onProgress is not null)
+                if (onProgress is not null || onOutput is not null)
                 {
                     // The corrected text mirrors the input's length, so the
                     // generated character count over the (clipped) input
@@ -207,6 +345,13 @@ public static class TranscriptCorrector
                             stdoutSoFar.Append(chunk);
                             var preview = Summarizer.ExtractLiveAfterMarker(stdoutSoFar.ToString(), Marker);
                             if (preview is null)
+                            {
+                                return;
+                            }
+
+                            preview = StripEcho(preview);
+                            onOutput?.Invoke(preview);
+                            if (onProgress is null)
                             {
                                 return;
                             }
@@ -242,7 +387,7 @@ public static class TranscriptCorrector
                 throw new ProcessingException($"llama failed (exit code {rc}): {Transcriber.Tail(output)}");
             }
 
-            var corrected = Summarizer.ExtractAfterMarker(output, Marker);
+            var corrected = StripEcho(Summarizer.ExtractAfterMarker(output, Marker));
             if (string.IsNullOrWhiteSpace(corrected))
             {
                 throw new ProcessingException("llama finished, but produced no corrected transcript");

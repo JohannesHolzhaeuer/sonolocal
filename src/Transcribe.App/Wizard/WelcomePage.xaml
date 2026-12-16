@@ -13,8 +13,7 @@
         <TextBlock TextWrapping="Wrap" FontSize="15" LineHeight="22">
             transcribe reads audio files from your machine, <Bold>transcribes them with
             whisper.cpp</Bold> and <Bold>summarizes the result with a Llama/Qwen model</Bold>.
-            Inference is local by default, so nothing leaves the machine. Optionally you can
-            explicitly enable OpenAI-compatible API endpoints for whisper and/or the LLM.
+            Everything runs locally on this machine; nothing leaves it.
         </TextBlock>
         <TextBlock TextWrapping="Wrap" FontSize="14" Opacity="0.75">
             This wizard runs once on first start. It detects your system, downloads the

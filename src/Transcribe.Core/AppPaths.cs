@@ -29,9 +29,7 @@ public static class AppPaths
 /// the optional whisper initial prompt (see <see cref="WhisperPrompt"/>) -
 /// <see langword="null"/> = no hint; <see cref="SpeakerAttribution"/> turns on
 /// the optional pyannote speaker labels, <see cref="HfToken"/> is the Hugging
-/// Face token they need (<see langword="null"/> = not set); <see cref="Language"/>
-/// is the recording's language (whisper's <c>-l</c> code, <c>auto</c> =
-/// auto-detect) - it is also what the model recommendation considers;
+/// Face token they need (<see langword="null"/> = not set);
 /// <see cref="AudioEnhance"/> is the run-wide audio preprocessing default (on
 /// by default); <see cref="Source"/> is the remembered workbench source
 /// (<see langword="null"/> = ask on the source page); <see cref="InputDir"/>
@@ -52,12 +50,12 @@ public sealed record AppSettings(
     string? WhisperDictionary = null,
     bool SpeakerAttribution = false,
     string? HfToken = null,
-    string Language = "auto",
     bool AudioEnhance = true,
     string? Source = null,
     string? InputDir = null,
     string? ModelsDir = null,
-    string? SummaryLanguage = null)
+    string? SummaryLanguage = null,
+    int? MaxTemperature = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -65,20 +63,16 @@ public sealed record AppSettings(
 
     /// <summary>The saved profiles (see <see cref="Profile"/>); empty when none saved.</summary>
     public IReadOnlyList<Profile> Profiles { get; init; } = [];
-
-    /// <summary>Whisper inference provider: local by default, OpenAI-compatible API when enabled.</summary>
-    public ApiEndpointSettings WhisperApi { get; init; } = ApiEndpointSettings.WhisperDefault;
-
-    /// <summary>LLM inference provider: local by default, OpenAI-compatible API when enabled.</summary>
-    public ApiEndpointSettings LlamaApi { get; init; } = ApiEndpointSettings.LlamaDefault;
 }
 
 /// <summary>
 /// The per-recording settings (saved in <c>transcribe.json</c> under <c>files</c>,
 /// keyed by the recording id): the applied profile (by name, <see
-/// langword="null"/> = none, the run-wide defaults apply) and the
+/// langword="null"/> = none, the run-wide defaults apply), the
 /// user-chosen speaker names (keyed by the raw diarization id, <see
-/// langword="null"/> = none named). The recording's language and VAD come
+/// langword="null"/> = none named) and the recording date the user picked
+/// (<see langword="null"/> = the date of the audio file, or of the recording
+/// id). The recording's language and VAD come
 /// from the profile (or the run-wide defaults without one), not from here.
 /// </summary>
 public sealed record FileSettings
@@ -87,10 +81,12 @@ public sealed record FileSettings
     // them too), so the named-argument call sites keep working.
     public FileSettings(
         IReadOnlyDictionary<string, string>? Speakers = null,
-        string? Profile = null)
+        string? Profile = null,
+        DateTime? Date = null)
     {
         this.Speakers = Speakers;
         this.Profile = Profile;
+        this.Date = Date;
     }
 
     /// <summary>The speaker names (keyed by the raw diarization id); <see langword="null"/> = none named.</summary>
@@ -98,6 +94,9 @@ public sealed record FileSettings
 
     /// <summary>The profile applied to this recording (by name); <see langword="null"/> = none.</summary>
     public string? Profile { get; set; }
+
+    /// <summary>The date the user picked for the recording (<see langword="null"/> = none picked: the audio file's date applies).</summary>
+    public DateTime? Date { get; set; }
 }
 
 /// <summary>
@@ -212,14 +211,13 @@ public sealed record Profile(
     /// its explicit audio enhancement choice, its spelling correction always
     /// (the run has no spelling correction), and its VAD settings always. Models are not resolved here:
     /// the environment's selections are supplied to the service for the run.
-    /// Without a profile: the run-wide language and VAD-on with the
-    /// whisper.cpp Silero defaults. The result is final: the values are what
-    /// the run passes to the service for the recording.
+    /// Without a profile: the language is detected (<c>auto</c>) and VAD is on
+    /// with the whisper.cpp Silero defaults. The result is final: the values
+    /// are what the run passes to the service for the recording.
     /// </summary>
     public static ResolvedProfile Resolve(
         FileSettings? file, IReadOnlyList<Profile> profiles,
-        string? runPrompt, string runLanguage,
-        bool runAttribution, bool runEnhance)
+        string? runPrompt, bool runAttribution, bool runEnhance)
     {
         var profile = file?.Profile is { } name
             ? profiles.FirstOrDefault(p => p.Name == name)
@@ -228,7 +226,7 @@ public sealed record Profile(
         {
             return new ResolvedProfile(
                 null, runPrompt, runAttribution, runEnhance,
-                false, runLanguage, new VadSettings());
+                false, "auto", new VadSettings());
         }
 
         return new ResolvedProfile(
@@ -240,6 +238,16 @@ public sealed record Profile(
             profile.Language,
             profile.Vad);
     }
+
+    /// <summary>
+    /// The recording language the model recommendation assumes for the saved
+    /// <paramref name="profiles"/>: the first concrete non-English language a
+    /// profile names (the recommendation skips the English-centric models for
+    /// it), or <c>auto</c> when no profile does (no language preference then).
+    /// The language is a profile setting; without one, whisper detects it.
+    /// </summary>
+    public static string RecommendationLanguage(IReadOnlyList<Profile> profiles) =>
+        profiles.Select(p => p.Language).FirstOrDefault(Models.IsNonEnglish) ?? "auto";
 }
 
 /// <summary>
@@ -266,9 +274,9 @@ public sealed record ResolvedProfile(
 /// (technical values from older files; they no longer source anything), which
 /// models the workbench should use, the optional whisper initial-prompt
 /// settings, the optional speaker attribution (Hugging Face token), the
-/// default recording language, the remembered workbench source, the custom
-/// model directory, and the per-recording settings (the applied profile + the
-/// speaker names), so later starts do not ask again.
+/// remembered workbench source, the custom model directory, and the
+/// per-recording settings (the applied profile + the speaker names), so later
+/// starts do not ask again.
 /// Schema 1 (recordings dir only), schema 2 (no prompt settings), schema 3
 /// (no speaker attribution), schema 4 (no language), schema 5 (no
 /// per-recording settings), schema 6 (no speaker names), schema 7 (no
@@ -276,8 +284,12 @@ public sealed record ResolvedProfile(
 /// input source), schema 10 (no custom model directory), schema 11 (profiles
 /// could contain model selections), schema 12 (profiles could follow the
 /// run-wide audio enhancement), schema 13 (local source handling was
-/// configurable), schema 14 (no per-profile summarization prompt), schema 15 (no OpenAI-compatible API providers) and schema 16 (no summary language) files
-/// load with the defaults filled in; legacy profile model keys and input
+/// configurable), schema 14 (no per-profile summarization prompt), schema 15
+/// (no OpenAI-compatible API providers), schema 16 (no summary language),
+/// schema 17 (OpenAI-compatible API providers, which are no longer supported)
+/// and schema 18 (a run-wide recording language, which is a profile setting
+/// now and is ignored) files load with the defaults filled in; legacy profile
+/// model keys, the API provider entries, the run-wide language and input
 /// handling are ignored and missing audio choices default to on.
 /// Older files may still carry per-file language / VAD settings that predate
 /// their move into the profile; those are ignored. Saving always writes
@@ -286,7 +298,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "transcribe.json";
-    public const int SchemaVersion = 17;
+    public const int SchemaVersion = 19;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -303,6 +315,8 @@ public static class AppState
     private const int LegacySchemaVersion14 = 14;
     private const int LegacySchemaVersion15 = 15;
     private const int LegacySchemaVersion16 = 16;
+    private const int LegacySchemaVersion17 = 17;
+    private const int LegacySchemaVersion18 = 18;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -335,7 +349,7 @@ public static class AppState
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
                         or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
-                    or LegacySchemaVersion16)))
+                    or LegacySchemaVersion16 or LegacySchemaVersion17 or LegacySchemaVersion18)))
             {
                 return null;
             }
@@ -349,12 +363,6 @@ public static class AppState
             if (backend is not null && !LegacyBackends.Contains(backend, StringComparer.Ordinal))
             {
                 backend = LegacyBackends[0];
-            }
-
-            var language = GetString(root, "language");
-            if (language is not null && Models.Languages.Any(l => l.Code == language) is false)
-            {
-                language = "auto"; // a code the catalog does not know must not break the run
             }
 
             // the summary language: only a language the summary can be written in counts;
@@ -401,17 +409,15 @@ public static class AppState
                 GetString(root, "whisper_dictionary"),
                 GetBool(root, "speaker_attribution"),
                 GetString(root, "hf_token"),
-                language ?? "auto",
                 GetBool(root, "audio_enhance", true),
                 source,
                 GetString(root, "input_dir"),
                 GetString(root, "models_dir"),
-                summaryLanguage)
+                summaryLanguage,
+                GetIntOrNull(root, "max_temperature") is { } max && max is > 0 and <= 150 ? max : null)
             {
                 Files = files,
                 Profiles = profiles,
-                WhisperApi = ParseApi(root, "whisper_api", ApiEndpointSettings.WhisperDefault),
-                LlamaApi = ParseApi(root, "llama_api", ApiEndpointSettings.LlamaDefault),
             };
         }
         catch (Exception)
@@ -507,7 +513,12 @@ public static class AppState
 
         return new FileSettings(
             speakers.Count > 0 ? speakers : null,
-            GetString(element, "profile"));
+            GetString(element, "profile"),
+            // the picked date: the local date and time of day, "2026-12-15T10:32:00"
+            element.TryGetProperty("date", out var date) && date.ValueKind == JsonValueKind.String
+            && DateTime.TryParseExact(date.GetString(), "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var picked)
+                ? picked
+                : null);
     }
 
     /// <summary>
@@ -661,31 +672,6 @@ public static class AppState
         return entry;
     }
 
-    /// <summary>Reads one API provider entry; old files and malformed entries keep local inference.</summary>
-    private static ApiEndpointSettings ParseApi(JsonElement root, string name, ApiEndpointSettings fallback)
-    {
-        if (!root.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Object)
-        {
-            return fallback;
-        }
-
-        return new ApiEndpointSettings(
-            GetBool(element, "enabled"),
-            GetString(element, "base_url") ?? fallback.BaseUrl,
-            GetString(element, "model") ?? fallback.Model,
-            GetString(element, "api_key"));
-    }
-
-    /// <summary>The JSON representation of one API provider (the optional key stays local).</summary>
-    private static Dictionary<string, object?> WriteApi(ApiEndpointSettings settings) =>
-        new()
-        {
-            ["enabled"] = settings.Enabled,
-            ["base_url"] = settings.BaseUrl,
-            ["model"] = settings.Model,
-            ["api_key"] = settings.ApiKey,
-        };
-
     private static string? GetString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
@@ -700,6 +686,13 @@ public static class AppState
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
             ? value.GetDouble()
             : fallback;
+
+    /// <summary>An integer property, or <see langword="null"/> when it is missing or not a whole number.</summary>
+    private static int? GetIntOrNull(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+        && value.TryGetInt32(out var i)
+            ? i
+            : null;
 
     private static int GetInt(JsonElement root, string name, int fallback) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
@@ -725,14 +718,12 @@ public static class AppState
             ["whisper_dictionary"] = settings.WhisperDictionary,
             ["speaker_attribution"] = settings.SpeakerAttribution,
             ["hf_token"] = settings.HfToken,
-            ["language"] = settings.Language,
             ["audio_enhance"] = settings.AudioEnhance,
             ["source"] = settings.Source,
             ["input_dir"] = settings.InputDir,
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["summary_language"] = settings.SummaryLanguage,
-            ["whisper_api"] = WriteApi(settings.WhisperApi),
-            ["llama_api"] = WriteApi(settings.LlamaApi),
+            ["max_temperature"] = settings.MaxTemperature,
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,
@@ -750,6 +741,11 @@ public static class AppState
                     if (f.Value.Profile is not null)
                     {
                         file["profile"] = f.Value.Profile;
+                    }
+
+                    if (f.Value.Date is { } date)
+                    {
+                        file["date"] = date.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
                     }
 
                     return file;
@@ -793,5 +789,13 @@ public static class AppState
         var current = Load(baseDir) ?? new AppSettings(
             AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
         Save(current with { InputDir = inputDir }, baseDir);
+    }
+
+    /// <summary>Convenience: remembers the temperature limit (<see langword="null"/> = none), keeping the other settings.</summary>
+    public static void SaveMaxTemperature(int? maxTemperature, string? baseDir = null)
+    {
+        var current = Load(baseDir) ?? new AppSettings(
+            AppPaths.DefaultRecordingsDir, LegacyBackends[0], null, null, null);
+        Save(current with { MaxTemperature = maxTemperature }, baseDir);
     }
 }

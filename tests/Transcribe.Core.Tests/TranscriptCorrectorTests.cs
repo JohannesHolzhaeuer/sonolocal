@@ -156,6 +156,46 @@ public class TranscriptCorrectorTests
         Assert.Contains("exactly this spelling: Osteochondrom", seenPrompt);
     }
 
+    [Theory]
+    [InlineData("hello world", "hello world")] // no echo
+    [InlineData("  \n<<TRANSCRIPT\nhello world", "hello world")] // the echoed line, Windows or Unix line breaks
+    [InlineData("<<TRANSCRIPT\r\nhello world", "hello world")]
+    [InlineData("<<TRANSCRIPT hello world", "hello world")] // no line break after the echo
+    [InlineData("<<TRANSCRIPT", "")] // the echo alone is nothing generated yet
+    [InlineData("<<TRAN", "")] // the echo is still being written
+    [InlineData("<", "")]
+    [InlineData("", "")]
+    public void StripEcho_DropsAnEchoedTranscriptLine(string generated, string expected)
+    {
+        Assert.Equal(expected, TranscriptCorrector.StripEcho(generated));
+    }
+
+    [Fact]
+    public void Correct_DropsTheTranscriptLineTheModelEchoes()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var previews = new List<string>();
+        var echoed = RealisticStdout.Replace("hello world", "<<TRANSCRIPT\nhello world", StringComparison.Ordinal);
+
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"), _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (_, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("<<TR");
+                onStdoutChunk!("ANSCRIPT\nhello");
+                onStdoutChunk!(" world");
+                return (0, echoed, "");
+            },
+            onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+        // the echo is being written: nothing generated yet; then the corrected text
+        Assert.Equal(["", "", "hello", "hello world"], previews);
+    }
+
     [Fact]
     public void Correct_WithLogLineStreamsBothStreams()
     {
@@ -350,6 +390,197 @@ public class TranscriptCorrectorTests
 
         // the repeated 0 % is suppressed; the successful run reports 100
         Assert.Equal([0, 100], percents);
+    }
+
+    [Fact]
+    public void LivePreview_ShowsTheCorrectedPartAndTheRestOfTheInput()
+    {
+        // the generated text replaces the input from the start; what it has
+        // not reached yet follows unchanged
+        Assert.Equal(("hell wrld", 4), TranscriptCorrector.LivePreview("helo wrld", "hell"));
+        Assert.Equal(("hello wld", 7), TranscriptCorrector.LivePreview("helo wrld", "hello w"));
+        // the finished part reaches the end: nothing of the input is left
+        Assert.Equal(("hello world", 9), TranscriptCorrector.LivePreview("helo wrld", "hello world"));
+        // a generation past the input's length (the model rambles) is shown as is
+        Assert.Equal(("hello world and more", 9), TranscriptCorrector.LivePreview("helo wrld", "hello world and more"));
+        // nothing generated yet: the input, nothing finished
+        Assert.Equal(("helo wrld", 0), TranscriptCorrector.LivePreview("helo wrld", ""));
+    }
+
+    [Fact]
+    public void Corrections_FindsTheChangedWordsInOrder()
+    {
+        // the model re-emits the input's words: where they stop matching,
+        // the changed words are the errors found
+        Assert.Equal(
+            [new SpellingCorrection("Tset", "Test")],
+            TranscriptCorrector.Corrections("das ist ein Tset", "das ist ein Test", complete: true));
+        Assert.Equal(
+            [new SpellingCorrection("Tset", "Test"), new SpellingCorrection("Tset", "Text")],
+            TranscriptCorrector.Corrections("Tset eins und Tset zwei", "Test eins und Text zwei", complete: true));
+        Assert.Equal(
+            [new SpellingCorrection("helo", "hello"), new SpellingCorrection("wrld", "world")],
+            TranscriptCorrector.Corrections("helo wrld", "hello world", complete: true));
+        // an error's sides: the transcript's text and its correction
+        var error = TranscriptCorrector.Corrections("helo wrld", "hello world", complete: true)[0];
+        Assert.Equal(("helo", "hello"), (error.Original, error.Corrected));
+    }
+
+    [Fact]
+    public void Corrections_IgnoresWhitespaceAndMatchingText()
+    {
+        // whitespace is not part of the words: re-wrapped text is no error
+        Assert.Empty(TranscriptCorrector.Corrections("a  b\n\nc", "a b c", complete: true));
+        Assert.Empty(TranscriptCorrector.Corrections("same text", "same text", complete: false));
+        Assert.Empty(TranscriptCorrector.Corrections("", "", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_ReportsAnInsertedAndARemovedWord()
+    {
+        // an inserted word: nothing in the input stands against it
+        Assert.Equal(
+            [new SpellingCorrection("", "big")],
+            TranscriptCorrector.Corrections("the cat sat", "the big cat sat", complete: true));
+        // a removed word: nothing corrected stands against it
+        Assert.Equal(
+            [new SpellingCorrection("big", "")],
+            TranscriptCorrector.Corrections("the big cat sat", "the cat sat", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_JoinsSplitAndMergedWordsIntoOneError()
+    {
+        // split: two words of the input against one corrected word
+        Assert.Equal(
+            [new SpellingCorrection("zu rück", "zurück")],
+            TranscriptCorrector.Corrections("komme zu rück morgen", "komme zurück morgen", complete: true));
+        // merged: one word of the input against two corrected words
+        Assert.Equal(
+            [new SpellingCorrection("zurück", "zu rück")],
+            TranscriptCorrector.Corrections("komme zurück morgen", "komme zu rück morgen", complete: true));
+        // replaced: two against one
+        Assert.Equal(
+            [new SpellingCorrection("b c", "x")],
+            TranscriptCorrector.Corrections("a b c d", "a x d", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_WaitsForTheWordAfterAnErrorWhileTheCorrectionWrites()
+    {
+        // the changed word is the last one generated: it may still be
+        // growing ("definite" of "definitely"), so it is no error yet
+        Assert.Empty(TranscriptCorrector.Corrections("I definately agree", "I definite", complete: false));
+        Assert.Empty(TranscriptCorrector.Corrections("I definately agree", "I definitely", complete: false));
+        // the next word resyncs the texts: the error is found
+        Assert.Equal(
+            [new SpellingCorrection("definately", "definitely")],
+            TranscriptCorrector.Corrections("I definately agree", "I definitely agree", complete: false));
+        // the completed correction reports the error at its end
+        Assert.Equal(
+            [new SpellingCorrection("definately", "definitely")],
+            TranscriptCorrector.Corrections("I definately", "I definitely", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_KeepsAnErrorBeforeAMatchingEnd()
+    {
+        // the texts end after a match that follows the error: the error is
+        // not the last word, it counts while the correction writes too
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c", "a x c", complete: false));
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c", "a x c", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_StopsWithTheShorterText()
+    {
+        // more corrected words than the input has: the rest is not compared
+        Assert.Empty(TranscriptCorrector.Corrections("a b", "a b c d", complete: true));
+        // an error at the input's last word against several corrected words
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b", "a x y z", complete: true));
+        // a longer input than corrected text: the uncorrected rest is no error
+        Assert.Equal(
+            [new SpellingCorrection("b", "x")],
+            TranscriptCorrector.Corrections("a b c d e", "a x", complete: true));
+    }
+
+    [Fact]
+    public void Corrections_WithoutAMatchAgainWithinTheLookaheadPairsTheWords()
+    {
+        // thirty words on either side share nothing: the lookahead finds no
+        // pair to resync on, so the words are paired one by one
+        var input = "start " + string.Join(' ', Enumerable.Range(1, 30).Select(n => $"in{n}"));
+        var corrected = "start " + string.Join(' ', Enumerable.Range(1, 30).Select(n => $"out{n}"));
+        var expected = Enumerable.Range(1, 30).Select(n => new SpellingCorrection($"in{n}", $"out{n}")).ToList();
+        Assert.Equal(expected, TranscriptCorrector.Corrections(input, corrected, complete: true));
+        // while writing, the last pair is the last generated word: it waits
+        expected.RemoveAt(expected.Count - 1);
+        Assert.Equal(expected, TranscriptCorrector.Corrections(input, corrected, complete: false));
+    }
+
+    [Fact]
+    public void Correct_WithOutputStreamsTheCorrectedTextSoFar()
+    {
+        using var dir = new TempDir();
+        var outPath = Path.Combine(dir.Path, "o.txt");
+        var previews = new List<string>();
+        var percents = new List<int>();
+        var chunks = 0;
+        TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null, outPath,
+            (_, _, _) => (0, ""), _ => { }, 4, promptDir: dir.Path,
+            // only an output listener: the generation still streams as chunks
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                Assert.Equal("llama", cmd[0]);
+                void Chunk(string text)
+                {
+                    chunks++;
+                    onStdoutChunk!(text);
+                }
+
+                Chunk("banner\n> prompt with CORRECTION>>>");
+                Chunk("\nhello");
+                Chunk(" wo");
+                return (0, RealisticStdout, "");
+            },
+            onProgress: percents.Add, onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(3, chunks);
+        // the marker alone is an empty preview (nothing finished yet), then
+        // the generated text grows with every chunk
+        Assert.Equal(["", "hello", "hello wo"], previews);
+        // 0, 5 and 8 of 9 characters generated, then the completed run
+        Assert.Equal([0, 55, 88, 100], percents);
+        Assert.Equal("hello world\n", File.ReadAllText(outPath));
+    }
+
+    [Fact]
+    public void Correct_WithOutputOnlyStreamsTheCorrectedTextWithoutProgress()
+    {
+        using var dir = new TempDir();
+        var previews = new List<string>();
+        var path = TranscriptCorrector.Correct(
+            "llama", "m.gguf", dir.CreateFile("transcript.txt", "helo wrld"), null,
+            Path.Combine(dir.Path, "o.txt"),
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"), _ => { }, 4, promptDir: dir.Path,
+            chunkStreaming: (cmd, _, onStdoutChunk, _, _) =>
+            {
+                onStdoutChunk!("banner\n> prompt with CORRECTION>>>");
+                onStdoutChunk!("\nhello");
+                onStdoutChunk!(" world");
+                return (0, RealisticStdout, "");
+            },
+            onOutput: previews.Add, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(["", "hello", "hello world"], previews);
+        Assert.Equal("hello world\n", File.ReadAllText(path));
     }
 
     [Fact]

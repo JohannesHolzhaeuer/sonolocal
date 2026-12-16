@@ -8,15 +8,13 @@
             <SymbolIcon Symbol="List" VerticalAlignment="Center" />
             <TextBlock Text="Models &amp; inference" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
         </StackPanel>
-        <Border Padding="16" CornerRadius="8" Background="{ThemeResource SubtleFillColorSecondary}">
+        <Border Padding="16" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
             <StackPanel Spacing="12">
                 <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
-                           Text="The RAM-based local recommendation is preselected. Qwen4 quantizations include room for context; their large n-gram table stays on SSD. Alternatively, choose an OpenAI-compatible API separately for whisper and the LLM (base URL normally ends in /v1)." />
-                <StackPanel Spacing="4">
-                    <TextBlock Text="language of the recordings" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="LanguageBox" HorizontalAlignment="Stretch"
-                              SelectionChanged="OnLanguageChanged" />
-                </StackPanel>
+                           Text="The RAM-based local recommendation is preselected. Qwen4 quantizations include room for context; their large n-gram table stays on SSD. Everything runs on this machine." />
                 <StackPanel Spacing="4">
                     <TextBlock Text="language of the summary" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="SummaryLanguageBox" HorizontalAlignment="Stretch"
@@ -24,67 +22,15 @@
                 </StackPanel>
 
                 <StackPanel Spacing="4">
-                    <TextBlock Text="whisper provider (transcription)" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="WhisperProviderBox" HorizontalAlignment="Stretch"
-                              SelectionChanged="OnModelChanged" />
-                </StackPanel>
-                <StackPanel x:Name="WhisperLocalPanel" Spacing="4">
                     <TextBlock Text="local whisper model" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="WhisperBox" HorizontalAlignment="Stretch"
                               SelectionChanged="OnModelChanged" />
                 </StackPanel>
-                <StackPanel x:Name="WhisperApiPanel" Spacing="6" Visibility="Collapsed">
-                    <TextBox x:Name="WhisperApiBaseBox" Header="whisper API base URL (including /v1)"
-                             TextChanged="OnModelChanged" />
-                    <TextBox x:Name="WhisperApiModelBox" Header="remote whisper model name"
-                             TextChanged="OnModelChanged" />
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ComboBox x:Name="WhisperApiModelChoices" Header="available models (all IDs returned by /models)"
-                                  SelectionChanged="OnWhisperApiModelChoice" />
-                        <Button Grid.Column="1" x:Name="LoadWhisperModelsButton" Content="Load models"
-                                Click="OnLoadWhisperModels" VerticalAlignment="Bottom" />
-                    </Grid>
-                    <PasswordBox x:Name="WhisperApiKeyBox" Header="API key (optional)"
-                                 PasswordChanged="OnModelChanged" />
-                    <TextBlock FontSize="11" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Audio is sent to this endpoint when API inference is enabled." />
-                </StackPanel>
-
                 <StackPanel Spacing="4">
-                    <TextBlock Text="LLM provider (Qwen / Llama summarization)" FontSize="12" Opacity="0.7" />
-                    <ComboBox x:Name="LlamaProviderBox" HorizontalAlignment="Stretch"
-                              SelectionChanged="OnModelChanged" />
-                </StackPanel>
-                <StackPanel x:Name="LlamaLocalPanel" Spacing="4">
                     <TextBlock Text="local Llama / Qwen model and quantization" FontSize="12" Opacity="0.7" />
                     <ComboBox x:Name="LlamaBox" HorizontalAlignment="Stretch"
                               SelectionChanged="OnModelChanged" />
                 </StackPanel>
-                <StackPanel x:Name="LlamaApiPanel" Spacing="6" Visibility="Collapsed">
-                    <TextBox x:Name="LlamaApiBaseBox" Header="LLM API base URL (including /v1)"
-                             TextChanged="OnModelChanged" />
-                    <TextBox x:Name="LlamaApiModelBox" Header="remote LLM model name"
-                             TextChanged="OnModelChanged" />
-                    <Grid ColumnSpacing="8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <ComboBox x:Name="LlamaApiModelChoices" Header="available models (all IDs returned by /models)"
-                                  SelectionChanged="OnLlamaApiModelChoice" />
-                        <Button Grid.Column="1" x:Name="LoadLlamaModelsButton" Content="Load models"
-                                Click="OnLoadLlamaModels" VerticalAlignment="Bottom" />
-                    </Grid>
-                    <PasswordBox x:Name="LlamaApiKeyBox" Header="API key (optional)"
-                                 PasswordChanged="OnModelChanged" />
-                    <TextBlock FontSize="11" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Transcripts, prompts and any text sent for spelling correction are sent to this endpoint when API inference is enabled. Different hosts/ports can be used for whisper and the LLM." />
-                </StackPanel>
-                <TextBlock x:Name="ApiStatusText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
 
                 <StackPanel Spacing="4">
                     <TextBlock Text="local model directory" FontSize="12" Opacity="0.7" />

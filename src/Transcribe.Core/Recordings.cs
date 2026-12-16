@@ -101,6 +101,107 @@ public static class Recordings
     public static bool IsDownloaded(string recordingsDir, string recordingId) =>
         FindAudio(recordingsDir, recordingId) is not null;
 
+    /// <summary>
+    /// The length of an audio file in seconds from its header: the total
+    /// samples over the sample rate of a FLAC file (its STREAMINFO block, the
+    /// first metadata block) or the <c>data</c> chunk size over the byte rate
+    /// of a RIFF/WAVE file. <see langword="null"/> for anything else, an
+    /// unreadable file or a zero rate.
+    /// </summary>
+    public static double? AudioSeconds(string audioPath)
+    {
+        try
+        {
+            using var stream = File.OpenRead(audioPath);
+            Span<byte> header = stackalloc byte[12];
+            if (stream.Read(header) < 8)
+            {
+                return null;
+            }
+
+            if (header[..4].SequenceEqual("fLaC"u8))
+            {
+                return FlacSeconds(stream, header[4..8]);
+            }
+
+            return header[..4].SequenceEqual("RIFF"u8) && header[8..] is [(byte)'W', (byte)'A', (byte)'V', (byte)'E']
+                ? WavSeconds(stream)
+                : null;
+        }
+        catch (Exception)
+        {
+            return null; // unreadable: unknown
+        }
+    }
+
+    /// <summary>
+    /// The length from the FLAC STREAMINFO block whose four header bytes
+    /// (<paramref name="blockHeader"/>: the last-block flag, the block type
+    /// and the 24-bit length) were read already, as were the first 4 of its
+    /// 10 size bytes (block sizes, frame sizes) with the 12-byte file header:
+    /// the 6 size bytes left precede the 8 bytes holding the 20-bit sample
+    /// rate and the 36-bit total sample count (big-endian).
+    /// </summary>
+    private static double? FlacSeconds(Stream stream, ReadOnlySpan<byte> blockHeader)
+    {
+        if ((blockHeader[0] & 0x7F) != 0)
+        {
+            return null; // not the STREAMINFO block (type 0)
+        }
+
+        Span<byte> rest = stackalloc byte[14];
+        if (stream.Read(rest) != 14)
+        {
+            return null;
+        }
+
+        var value = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(rest[6..]);
+        var sampleRate = (value >> 44) & 0xFFFFF;
+        var totalSamples = value & 0xFFFFFFFFFL;
+        return sampleRate > 0 ? totalSamples / (double)sampleRate : null;
+    }
+
+    /// <summary>
+    /// The length from the <c>data</c> chunk size over the byte rate of the
+    /// <c>fmt </c> chunk of a RIFF/WAVE file whose 12 header bytes were read
+    /// already; the chunks are walked in order (an unknown chunk is skipped
+    /// over its size, padded to an even offset).
+    /// </summary>
+    private static double? WavSeconds(Stream stream)
+    {
+        uint? byteRate = null;
+        Span<byte> chunk = stackalloc byte[8];
+        Span<byte> format = stackalloc byte[12];
+        while (true)
+        {
+            if (stream.Read(chunk) != 8)
+            {
+                return null;
+            }
+
+            var size = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..]);
+            if (chunk[..4].SequenceEqual("fmt "u8))
+            {
+                // the format and channel counts (2 + 2 bytes), the sample rate and the byte rate (4 + 4 bytes)
+                if (stream.Read(format) != 12)
+                {
+                    return null;
+                }
+
+                byteRate = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(format[8..]);
+                stream.Seek(Math.Max(0, (long)size - 12), SeekOrigin.Current);
+            }
+            else if (chunk[..4].SequenceEqual("data"u8))
+            {
+                return byteRate is > 0 ? size / (double)byteRate : null;
+            }
+            else
+            {
+                stream.Seek(size + (size & 1), SeekOrigin.Current);
+            }
+        }
+    }
+
     /// <summary>Path of the whisper transcript, next to the audio.</summary>
     public static string TranscriptPath(string recordingsDir, string recordingId) =>
         Path.Combine(RecordingDir(recordingsDir, recordingId), "transcript.txt");
