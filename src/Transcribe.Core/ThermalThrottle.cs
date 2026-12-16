@@ -46,23 +46,41 @@ public sealed record Temperatures(double? Cpu, double? Gpu)
 /// <summary>The state of the <see cref="ThermalThrottle"/> after a sample.</summary>
 public enum ThrottleState
 {
-    /// <summary>No limit is set, or no temperature could be read: nothing is paused.</summary>
+    /// <summary>No limit is set, or no temperature could be read: nothing is reduced or paused.</summary>
     Off,
 
     /// <summary>The temperature is below the limit: the tool runs.</summary>
     Running,
 
-    /// <summary>The temperature reached the limit: the tool is paused until it cooled down.</summary>
+    /// <summary>
+    /// The temperature reached the limit: the APU's power is reduced
+    /// (<see cref="PowerStepDown"/>), the tool runs on - slower and cooler.
+    /// </summary>
+    Reduced,
+
+    /// <summary>
+    /// The temperature is far above the limit (the safety net, <see
+    /// cref="ThermalThrottle.PauseAboveLimit"/>): the tool is paused until it
+    /// cooled down.
+    /// </summary>
     Cooling,
 }
 
 /// <summary>The result of one <see cref="ThermalThrottle.Tick"/>.</summary>
-public sealed record ThrottleStatus(Temperatures Temperatures, int? Limit, ThrottleState State)
+/// <param name="Temperatures">The readings of the sample.</param>
+/// <param name="Limit">The limit in effect, or <see langword="null"/> for none.</param>
+/// <param name="State">What the throttle does about them.</param>
+/// <param name="ResumeBelow">
+/// While the tool is paused (<see cref="ThrottleState.Cooling"/>): the
+/// temperature it runs again below; otherwise <see langword="null"/>.
+/// </param>
+public sealed record ThrottleStatus(Temperatures Temperatures, int? Limit, ThrottleState State, int? ResumeBelow = null)
 {
     /// <summary>
     /// One line for the processing view: the temperatures and the limit, and
-    /// whether the tool runs or cools down, e.g. "CPU 62 °C · GPU 48 °C · limit 75 °C"
-    /// or "cooling down: 78 °C (CPU) above the limit of 75 °C - resumes below 72 °C".
+    /// what the throttle does, e.g. "CPU 62 °C · GPU 48 °C · limit 75 °C",
+    /// "power reduced: 76 °C (CPU) reached the limit of 75 °C - full power below 72 °C"
+    /// or "cooling down: 81 °C (CPU) above the limit of 75 °C - resumes below 78 °C".
     /// Without a limit: "CPU 62 °C · GPU 48 °C · no limit"; without any sensor:
     /// "no temperature sensor available".
     /// </summary>
@@ -78,7 +96,8 @@ public sealed record ThrottleStatus(Temperatures Temperatures, int? Limit, Throt
             ? $"{temps} · no limit"
             : State switch
             {
-                ThrottleState.Cooling => $"cooling down: {Temperatures.Degrees(hottest)} ({Temperatures.HottestSensor}) above the limit of {Temperatures.Degrees(limit)} - resumes below {Temperatures.Degrees(limit - ThermalThrottle.ResumeBelowLimit)}",
+                ThrottleState.Reduced => $"power reduced: {Temperatures.Degrees(hottest)} ({Temperatures.HottestSensor}) reached the limit of {Temperatures.Degrees(limit)} - full power below {Temperatures.Degrees(limit - ThermalThrottle.ResumeBelowLimit)}",
+                ThrottleState.Cooling => $"cooling down: {Temperatures.Degrees(hottest)} ({Temperatures.HottestSensor}) above the limit of {Temperatures.Degrees(limit)} - resumes below {Temperatures.Degrees(ResumeBelow ?? limit - ThermalThrottle.ResumeBelowLimit)}",
                 _ => $"{temps} · limit {Temperatures.Degrees(limit)}",
             };
     }
@@ -99,28 +118,46 @@ public sealed record TemperatureLimitChoice(int? Limit, string Text)
 
 /// <summary>
 /// Keeps the machine below a temperature limit while a recording is
-/// processed: the tool process running the current step (whisper, llama,
-/// pyannote - announced by the process runner through <see
-/// cref="ProcessControl"/>) is paused when the hottest temperature reaches
-/// the limit (<see cref="Limit"/>), and resumed once it cooled down to
-/// <see cref="ResumeBelowLimit"/> °C below it; the pause and resume go
-/// through an injectable seam. A <see langword="null"/> limit, or a machine
-/// without a readable temperature sensor, leaves the tool running (<see
-/// cref="ThrottleState.Off"/>). <see cref="Tick"/> is called for every
-/// temperature sample: <see cref="SampleAsync"/> takes the samples itself
-/// every two seconds for as long as a run lasts (so the limit holds while
-/// another page is shown too) and keeps the last result in <see
-/// cref="Status"/>; a paused process is resumed when it is detached or the
-/// throttle is disposed, so no tool stays paused.
+/// processed, in two stages. At the limit (<see cref="Limit"/>) the APU's
+/// power is reduced (<see cref="PowerStepDown"/>: the Windows power mode,
+/// boost and energy preference - no driver, no administrator rights), so
+/// the tool runs on slower and cooler; the reduced power stays until the
+/// temperature dropped to <see cref="ResumeBelowLimit"/> °C below the limit.
+/// Only when the temperature still rises to <see cref="PauseAboveLimit"/> °C
+/// above the limit is the tool process running the current step (whisper,
+/// llama, pyannote - announced by the process runner through <see
+/// cref="ProcessControl"/>) paused as the safety net, and resumed once it
+/// cooled down (with the power still reduced, so it cools down faster).
+/// Without a working power step-down the pause takes its place at the limit
+/// itself. The pause and resume go through an injectable seam. A <see
+/// langword="null"/> limit, or a machine without a readable temperature
+/// sensor, leaves everything as it was (<see cref="ThrottleState.Off"/>).
+/// <see cref="Tick"/> is called for every temperature sample: <see
+/// cref="SampleAsync"/> takes the samples itself every two seconds for as
+/// long as a run lasts (so the limit holds while another page is shown too)
+/// and keeps the last result in <see cref="Status"/>; the power is reduced
+/// only while a tool runs and stays reduced across the tools of a run. When
+/// the sampling ends (the run is over), the throttle <see
+/// cref="Release"/>s everything: a paused tool is resumed and the user's
+/// power settings are restored, so nothing stays paused or changed after a
+/// run (a crash in between is caught at the next start by <see
+/// cref="PowerStepDown.Recover"/>).
 /// </summary>
 public sealed class ThermalThrottle : IDisposable
 {
     /// <summary>
-    /// How far below the limit the temperature must drop before a paused
-    /// tool resumes (hysteresis: without it the tool would toggle with
-    /// every sample around the limit).
+    /// How far below its resume point the temperature must drop before a
+    /// paused tool resumes or the reduced power returns to full power
+    /// (hysteresis: without it the tool would toggle with every sample
+    /// around the limit).
     /// </summary>
     public const int ResumeBelowLimit = 3;
+
+    /// <summary>
+    /// How far above the limit the temperature may rise although the power
+    /// is reduced before the tool is paused as the safety net.
+    /// </summary>
+    public const int PauseAboveLimit = 5;
 
     /// <summary>
     /// The temperatures the user picks the limit from: 50 °C to 100 °C in
@@ -149,6 +186,7 @@ public sealed class ThermalThrottle : IDisposable
         [TemperatureLimitChoice.Of(null), .. LimitChoices(saved).Select(c => TemperatureLimitChoice.Of(c))];
 
     private readonly Action<Process, bool> _setPaused;
+    private readonly PowerStepDown? _power;
     private readonly object _gate = new(); // the tool's thread attaches, a sampling thread ticks
     private Process? _process;
     private bool _paused;
@@ -197,14 +235,31 @@ public sealed class ThermalThrottle : IDisposable
     /// <summary>True while the tool is paused by the throttle.</summary>
     public bool IsPaused => _paused;
 
+    /// <summary>True while the APU's power is reduced by the step-down (<see cref="PowerStepDown"/>).</summary>
+    public bool IsPowerReduced => _power?.IsReduced == true;
+
+    /// <summary>
+    /// The temperature a paused tool runs again below (<see
+    /// langword="null"/> while none is paused): the hysteresis below the
+    /// pause point, which the settings show with a fresh reading.
+    /// </summary>
+    public int? ResumeBelow =>
+        _paused && Limit is { } limit ? ResumePoint(limit, IsPowerReduced) : null;
+
     /// <param name="setPaused">
     /// Pauses or resumes a process (<see langword="true"/> = pause); the
     /// real one suspends and resumes the process's threads. A failure to
     /// pause or resume is the seam's to ignore (the process may have exited).
     /// </param>
-    public ThermalThrottle(Action<Process, bool>? setPaused = null)
+    /// <param name="power">
+    /// The APU power step-down of the first stage (<see cref="PowerStepDown"/>);
+    /// <see langword="null"/> (the default) leaves the power alone, so the
+    /// tool is paused at the limit instead.
+    /// </param>
+    public ThermalThrottle(Action<Process, bool>? setPaused = null, PowerStepDown? power = null)
     {
         _setPaused = setPaused ?? ProcessControl.SetPaused;
+        _power = power;
     }
 
     /// <summary>
@@ -221,7 +276,10 @@ public sealed class ThermalThrottle : IDisposable
         }
     }
 
-    /// <summary>Forgets the process (it ended): a paused process is resumed.</summary>
+    /// <summary>
+    /// Forgets the process (the tool ended): a paused process is resumed. The
+    /// run may go on with its next tool, so reduced power stays reduced.
+    /// </summary>
     public void Detach()
     {
         lock (_gate)
@@ -232,9 +290,13 @@ public sealed class ThermalThrottle : IDisposable
     }
 
     /// <summary>
-    /// One control step for the temperatures read: at or above the limit
-    /// the tool is paused (it stays paused while the temperature stays
-    /// above the resume point); below the resume point it runs again.
+    /// One control step for the temperatures read, in two stages: at or
+    /// above the limit the APU's power is reduced (the tool runs on slower
+    /// and cooler) and stays reduced until the temperature dropped below
+    /// the resume point; when the temperature still rises <see
+    /// cref="PauseAboveLimit"/> °C above the limit, the tool is paused (it
+    /// stays paused while the temperature stays above the resume point) and
+    /// runs again with reduced power once it cooled down.
     /// </summary>
     public ThrottleStatus Tick(Temperatures temperatures)
     {
@@ -254,27 +316,58 @@ public sealed class ThermalThrottle : IDisposable
     private ThrottleStatus Decide(Temperatures temperatures)
     {
         var hottest = temperatures.Hottest;
+        var reduced = IsPowerReduced;
         var state = ThrottleState.Off;
         if (Limit is not { } limit || hottest is not { } value)
         {
-            Resume(); // no limit (any more) or no sensor: a paused tool runs again
+            Release(); // no limit (any more) or no sensor: the power settings come back, a paused tool runs again
         }
-        else if (value >= limit)
+        else if (reduced && value >= limit + PauseAboveLimit)
         {
-            state = Pause() ? ThrottleState.Cooling : ThrottleState.Running;
+            // the safety net: the reduced power does not cool the chip enough.
+            // The power stays reduced while the tool is paused, so it cools down
+            // (without a tool to pause, the reduced power is all there is)
+            state = Pause() ? ThrottleState.Cooling : ThrottleState.Reduced;
         }
         else if (_paused)
         {
-            // the hysteresis: the tool stays paused until the temperature
-            // dropped below the resume point
-            if (value <= limit - ResumeBelowLimit)
+            if (value <= ResumePoint(limit, reduced))
             {
+                // cooled down to the resume point: the tool runs again (with
+                // reduced power, if it still is)
                 Resume();
-                state = ThrottleState.Running;
+                state = reduced ? ThrottleState.Reduced : ThrottleState.Running;
             }
             else
             {
                 state = ThrottleState.Cooling;
+            }
+        }
+        else if (value >= limit)
+        {
+            // the first stage: less power instead of a pause. Without a
+            // working step-down the tool pauses at the limit (the pause is all there is then)
+            if (Reduce())
+            {
+                state = ThrottleState.Reduced;
+            }
+            else
+            {
+                state = Pause() ? ThrottleState.Cooling : ThrottleState.Running;
+            }
+        }
+        else if (reduced)
+        {
+            // below the limit: the reduced power stays until the temperature
+            // dropped (the hysteresis)
+            if (value <= limit - ResumeBelowLimit)
+            {
+                RestorePower();
+                state = ThrottleState.Running;
+            }
+            else
+            {
+                state = ThrottleState.Reduced;
             }
         }
         else
@@ -282,41 +375,86 @@ public sealed class ThermalThrottle : IDisposable
             state = ThrottleState.Running;
         }
 
-        return new ThrottleStatus(temperatures, Limit, state);
+        return new ThrottleStatus(temperatures, Limit, state, state == ThrottleState.Cooling ? ResumeBelow : null);
+    }
+
+    /// <summary>
+    /// The temperature a paused tool runs again below: <see
+    /// cref="ResumeBelowLimit"/> °C below the point it was paused at - the
+    /// safety net (<see cref="PauseAboveLimit"/> above the limit) with the
+    /// power reduced, the limit itself otherwise.
+    /// </summary>
+    private static int ResumePoint(int limit, bool reduced) =>
+        (reduced ? limit + PauseAboveLimit : limit) - ResumeBelowLimit;
+
+    /// <summary>
+    /// Reduces the APU's power (once: a further sample at or above the limit
+    /// leaves it reduced), while a tool runs. False when there is no step-down
+    /// (or no tool) or it could not reduce the power.
+    /// </summary>
+    private bool Reduce()
+    {
+        if (IsPowerReduced)
+        {
+            return true;
+        }
+
+        return _process is not null && _power?.Reduce() == true;
+    }
+
+    private void RestorePower() => _power?.Restore();
+
+    /// <summary>
+    /// Releases what the throttle changed: the user's power settings come
+    /// back and a paused tool runs again - the run ended, or nothing limits
+    /// the temperature any more.
+    /// </summary>
+    public void Release()
+    {
+        RestorePower();
+        Resume();
     }
 
     /// <summary>
     /// Takes temperature samples every <paramref name="interval"/> and ticks
     /// the throttle with each, until <paramref name="cancellationToken"/> is
     /// cancelled: the sampling of a run. A sample whose probe failed is
-    /// skipped (the next one follows). Cancelling the loop leaves a paused
-    /// tool paused: detach or dispose the throttle when the run ends.
+    /// skipped (the next one follows). When the sampling ends (the run is
+    /// over), the throttle <see cref="Release"/>s the tool and the power
+    /// settings, so nothing stays paused or reduced after a run.
     /// </summary>
     public async Task SampleAsync(Func<Temperatures> probe, TimeSpan interval, CancellationToken cancellationToken)
     {
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            try
+            while (!cancellationToken.IsCancellationRequested)
             {
-                _ = Tick(probe());
-            }
-            catch (Exception)
-            {
-                // the probe failed: this sample is skipped
-            }
+                try
+                {
+                    _ = Tick(probe());
+                }
+                catch (Exception)
+                {
+                    // the probe failed: this sample is skipped
+                }
 
-            try
-            {
-                await Task.Delay(interval, cancellationToken);
+                try
+                {
+                    await Task.Delay(interval, cancellationToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    return; // the delay was cancelled: so was the sampling
+                }
             }
-            catch (OperationCanceledException)
-            {
-                return; // the delay was cancelled: so was the sampling
-            }
+        }
+        finally
+        {
+            Release();
         }
     }
 
-    /// <summary>Resumes a paused tool (the process may have ended meanwhile).</summary>
+    /// <summary>Resumes a paused tool and restores the user's power settings (the process may have ended meanwhile).</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -326,7 +464,7 @@ public sealed class ThermalThrottle : IDisposable
 
         lock (_gate)
         {
-            Resume();
+            Release();
             _process = null;
         }
     }

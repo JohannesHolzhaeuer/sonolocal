@@ -153,8 +153,9 @@ selected section's content on the right.
   without a profile get speaker labels, and **Set up / update pyannote**.
 * **Temperature**: the CPU and GPU temperatures as they are read right now
   (refreshed every two seconds while the section is shown) and the
-  **temperature limit** the processing keeps the machine below (see below);
-  the processing view's limit list shows the same value.
+  **temperature limit** the processing keeps the machine below by stepping
+  the APU's power down at it (see below); the processing view's limit list
+  shows the same value.
 * **Profiles**: the profile selection and management (see below).
 
 ## Local recordings workbench
@@ -229,12 +230,20 @@ exposes temperature sensors (the ACPI thermal zones of the CPU and the
 graphics device, or the NVIDIA/AMD driver's GPU sensor, which also covers
 integrated AMD graphics; all read without
 administrator rights) the temperatures join the CPU and GPU readings, and a
-**temperature limit** can be set: when the hottest sensor reaches it, the
-tool of the current step pauses until the temperature dropped a few degrees
-below the limit again, so the machine stays below it while a long
-transcription runs (the limit is watched for the whole run, whichever page
-is shown; it is picked in the processing view or in the settings' Temperature
-section). Without a readable sensor the limit says so. A progress
+**temperature limit** can be set. When the hottest sensor reaches it, the app
+first lowers the APU's power budget with the power settings Windows lets an
+app change (no driver, no administrator rights): the power mode switches to
+"Best power efficiency", the processor boost is disabled and the energy
+preference goes to maximum efficiency — the tool keeps running, slower and
+cooler, and the full power returns once the temperature dropped a few
+degrees below the limit. Your own power settings are kept in a recovery file
+while they are changed and put back when the run ends (or, after a crash, at
+the next start); they are machine-wide, so other programs run on less power
+too during that time. Only when the temperature still rises 5 °C above the
+limit does the tool of the current step pause until it cooled down. The limit
+is watched for the whole run, whichever page is shown; it is picked in the
+processing view or in the settings' Temperature section. Without a readable
+sensor the limit says so. A progress
 percentage is shown for every step that can be measured: ffmpeg conversion
 and enhancement report the encoded position over the source's duration,
 Whisper reports its own percentage, and the spelling correction counts the

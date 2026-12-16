@@ -26,12 +26,16 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private readonly RecordingService _recordings;
 
     // the thermal throttle: above the temperature limit (LimitBox, saved in
-    // transcribe.json) it pauses the tool process of the current step (see
-    // ProcessControl) until the hottest sensor cooled down; it takes its own
+    // transcribe.json) it first reduces the APU's power (the Windows power
+    // step-down, PowerStepDown; the user's settings are kept in a recovery
+    // file until the run's end) and pauses the tool process of the current
+    // step (see ProcessControl) only as the safety net further above the
+    // limit, until the hottest sensor cooled down; it takes its own
     // temperature samples for the duration of a run (RunAsync starts them
-    // before the first tool and stops them when the run ends), so the limit
-    // holds whichever page is shown
-    private readonly ThermalThrottle _throttle = new();
+    // before the first tool and stops them when the run ends - which also
+    // restores the user's power settings), so the limit holds whichever page
+    // is shown
+    private readonly ThermalThrottle _throttle = new(power: PowerStepDown.Create(AppPaths.BaseDir));
 
     // the current model download's estimate (speed, time left) for the bar and
     // the line under it (ShowModelDownloadProgress); the bar shows the

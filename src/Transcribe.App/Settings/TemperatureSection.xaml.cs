@@ -60,9 +60,12 @@ public sealed partial class TemperatureSection : SettingsSection
         {
             var throttle = _hub.Throttle;
             var temperatures = await Task.Run(_resources.ReadTemperatures);
-            // the throttle pauses the tool above the limit; otherwise it runs (or no limit is set)
-            var state = throttle.IsPaused ? ThrottleState.Cooling : ThrottleState.Running;
-            TemperatureText.Text = new ThrottleStatus(temperatures, throttle.Limit, state).Describe();
+            // the throttle pauses the tool above the limit (the safety net) and
+            // reduces the power before that; otherwise it runs (or no limit is set)
+            var state = throttle.IsPaused ? ThrottleState.Cooling
+                : throttle.IsPowerReduced ? ThrottleState.Reduced
+                : ThrottleState.Running;
+            TemperatureText.Text = new ThrottleStatus(temperatures, throttle.Limit, state, throttle.ResumeBelow).Describe();
         }
         finally
         {

@@ -54,7 +54,7 @@ audio. The card is copied to OneNote as a picture and rendered to
 Recycle Bin from the library. The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
 clock with the estimated time left and the spelling errors found so far; an
-optional temperature limit pauses the tool above it. Qwen4 split downloads
+optional temperature limit first steps the APU's power down at the limit and pauses the tool 5 °C above it. Qwen4 split downloads
 and quant selection, cancellation/idempotence and MSI-only release
 packaging are part of this tree.
 
@@ -82,7 +82,8 @@ packaging are part of this tree.
 │   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
 │   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
 │   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
-│   ├── ThermalThrottle.cs          # the temperature limit: pauses the tool process above it, resumes below it (hysteresis); samples the sensors itself during a run
+│   ├── ThermalThrottle.cs          # the temperature limit in two stages: reduces the APU's power at it, pauses the tool process 5 °C above it (hysteresis); samples the sensors itself during a run
+│   ├── PowerStepDown.cs            # the APU power step-down: the Windows power mode / boost / energy preference (no driver, no admin rights) + the recovery file for a crash
 │   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
 │   ├── DownloadRate.cs             # a download's speed (10 s window) and time left from the byte snapshots; the display line
 │   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
@@ -127,7 +128,7 @@ packaging are part of this tree.
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1326 tests)
+├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
