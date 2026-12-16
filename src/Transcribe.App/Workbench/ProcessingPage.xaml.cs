@@ -18,9 +18,11 @@ namespace Transcribe.App.Workbench;
 /// corrected; the summary while it is written) or, for a step without a
 /// text output (the import, the audio improvement), the tool's lines. The
 /// status line carries the newest milestone, the progress card the step's
-/// progress and the model downloads. When everything is done, the card
-/// image is shown; "Show details" opens the details view of that
-/// recording and "Start again" goes back to the library.
+/// progress and the model downloads. The run's buttons (details, speakers,
+/// profile, start again, cancel) sit in the heading row at the top; returning
+/// to the recordings is the title bar's microphone button (the main window
+/// calls <see cref="ShowRecordingsAsync"/>, which cancels a running run first).
+/// When everything is done, the card image is shown.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
@@ -102,7 +104,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     /// <summary>Raised when the user clicks "Start again".</summary>
     public event EventHandler? RestartRequested;
 
-    /// <summary>Raised when the user asks to return to the recordings library.</summary>
+    /// <summary>Raised when the user returns to the recordings library (the title bar's microphone button).</summary>
     public event EventHandler? HomeRequested;
 
     public ProcessingPage(RecordingService recordings)
@@ -122,6 +124,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         // A fixed element that changes its height (the status line wrapping)
         // re-sizes the flexible row: the page's own size does not change when
         // the row compensates, so it cannot be the trigger.
+        HeadingPanel.SizeChanged += OnFixedElementSizeChanged;
         StatusBox.SizeChanged += OnFixedElementSizeChanged;
         ProgressCard.SizeChanged += OnFixedElementSizeChanged;
         Loaded += OnPageLoaded;
@@ -175,8 +178,10 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     private void SizeFlexibleRows()
     {
         const double outputMinimum = 150;
+        // the heading row carries the buttons, so it is the only row whose
+        // height the buttons could change (the three row gaps come on top)
         var fixedHeight = HeadingPanel.ActualHeight + StatusBox.ActualHeight + ProgressCard.ActualHeight
-            + ActionButtons.ActualHeight + (4 * LayoutRoot.RowSpacing);
+            + (3 * LayoutRoot.RowSpacing);
         // MinHeight follows the page viewport (MainWindow binds it); the page's
         // own size is not used because it grows when the row leaves the viewport.
         var available = MinHeight - fixedHeight;
@@ -369,8 +374,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         NameSpeakersButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
         ClearResources();
-        // the home button must never carry a dead state into the next run
-        HomeButton.IsEnabled = true;
     }
 
     // -- the run -----------------------------------------------------------------
@@ -456,7 +459,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
                 cancellationToken: cts.Token, nameSpeakers: NameSpeakersDuringRunAsync);
             if (!ReferenceEquals(_cts, cts))
             {
-                return; // Home already cancelled/reset this run
+                return; // the recordings button already cancelled/reset this run
             }
 
             var hasPicture = await ShowSummaryImageAsync(context);
@@ -898,15 +901,21 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     // -- actions --------------------------------------------------------------------
 
-    private async void OnHome(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// Returns to the recordings library, as the title bar's microphone button
+    /// asks for it: a running run is cancelled first and awaited - the page
+    /// waits for the pipeline and the tool process to finish their cleanup -
+    /// then <see cref="HomeRequested"/> is raised (the main window shows the
+    /// library).
+    /// </summary>
+    public async Task ShowRecordingsAsync()
     {
-        HomeButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
         StatusText.Text = "cancelling and returning to recordings ...";
         _cts?.Cancel();
         try
         {
-            // Home is also the serialization boundary: a new run can only be
+            // this is also the serialization boundary: a new run can only be
             // selected after the old pipeline/subprocess has finished cleanup.
             if (_runTask is not null)
             {
@@ -915,10 +924,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
         finally
         {
-            // the button must never stay dead: re-arm it even when the
-            // navigation below does not consume this page (a cancelled run
-            // keeps the page alive until "Start again" resets it)
-            HomeButton.IsEnabled = true;
             HomeRequested?.Invoke(this, EventArgs.Empty);
         }
     }

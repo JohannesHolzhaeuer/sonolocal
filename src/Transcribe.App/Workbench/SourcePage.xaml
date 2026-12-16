@@ -121,6 +121,7 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
@@ -134,9 +135,13 @@
                                                    TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock Grid.Row="3" Text="{Binding DateText}" FontSize="12" Opacity="0.85" />
+                                    <!-- the profile saved for the recording decides
+                                         the settings of the steps that still run -->
+                                    <TextBlock Grid.Row="4" Text="{Binding ProfileText}" FontSize="12" Opacity="0.7"
+                                               TextTrimming="CharacterEllipsis" />
                                     <!-- the tile's actions: icons only; the tooltips
                                          and the UI Automation names say what they do -->
-                                    <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+                                    <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
                                         <Button Click="OnDetails" Tag="{Binding}"
                                                 ToolTipService.ToolTip="Show the summary card and the summary"
                                                 AutomationProperties.Name="Details">
@@ -146,6 +151,11 @@
                                                 ToolTipService.ToolTip="Open the recording folder in Explorer"
                                                 AutomationProperties.Name="Open folder">
                                             <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                                        </Button>
+                                        <Button Click="OnChangeProfile" Tag="{Binding}"
+                                                ToolTipService.ToolTip="Change the profile of this recording: its settings apply to the steps that still run (finished steps are kept)"
+                                                AutomationProperties.Name="Change profile">
+                                            <SymbolIcon Symbol="Edit" />
                                         </Button>
                                         <Button Click="OnResume" Tag="{Binding}"
                                                 ToolTipService.ToolTip="Continue processing from the first unfinished step"

@@ -234,6 +234,9 @@ public sealed partial class MainWindow : Window
     {
         _mode = Mode.Wizard;
         NavBar.Visibility = Visibility.Visible;
+        // the recordings library needs the set-up environment: the title bar's
+        // microphone button is off until the workbench opens
+        RecordingsButton.IsEnabled = false;
         _wizardIndex = index;
         if (_wizardCurrent is not null)
         {
@@ -329,6 +332,7 @@ public sealed partial class MainWindow : Window
     private async Task EnterWorkbench(int index)
     {
         _mode = Mode.Workbench;
+        RecordingsButton.IsEnabled = true;
         _workbenchIndex = index;
         if (_workbenchCurrent is not null)
         {
@@ -626,6 +630,35 @@ public sealed partial class MainWindow : Window
                 _ = EnterWorkbench(ProcessingIndex);
                 break;
         }
+    }
+
+    // -- recordings library ---------------------------------------------------------
+
+    /// <summary>
+    /// Shows the recordings library from any page (the title bar's microphone
+    /// button). On the processing page a running run is cancelled first and
+    /// awaited (see <see cref="ProcessingPage.ShowRecordingsAsync"/>); the
+    /// settings page, if open, is dropped.
+    /// </summary>
+    private async void OnOpenRecordings(object sender, RoutedEventArgs e)
+    {
+        // the settings page is an overlay: the library is shown without it
+        if (_settingsOpen)
+        {
+            _settingsReturn = null;
+            _settingsOpen = false;
+            SettingsHost.Content = null;
+            SettingsCard.Visibility = Visibility.Collapsed;
+            PageCard.Visibility = Visibility.Visible;
+        }
+
+        if (_workbenchCurrent is ProcessingPage processing)
+        {
+            await processing.ShowRecordingsAsync();
+            return;
+        }
+
+        _ = EnterWorkbench(LibraryIndex);
     }
 
     // -- open recordings folder ---------------------------------------------------------

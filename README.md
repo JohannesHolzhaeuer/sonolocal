@@ -112,11 +112,13 @@ safe fresh write instead of appending duplicate bytes. Saved representation tags
 use `If-Range`; resumed responses must match both the requested offset and the
 announced complete range. If Vulkan/CUDA model loading runs out of GPU memory,
 local summaries and spelling corrections automatically retry the same model on
-the CPU (`-ngl 0`), without another download. The **Recordings** button on the
-processing page returns to the library, including after a crash; during
-inference it waits for cancellation and file cleanup to finish before a new run
-can be selected. Once a run has ended, **Show details** opens the details view
-of the recording whose step ran last (the card shown above the button).
+the CPU (`-ngl 0`), without another download. The microphone button in the
+title bar (the app icon) returns to the recordings library from every page,
+including after a crash; during inference it waits for cancellation and file
+cleanup to finish before a new run can be selected. The run's buttons (details,
+speakers, profile, start again, cancel) sit in the heading row at the top of the
+processing page. Once a run has ended, **Show details** opens the details view
+of the recording whose step ran last (the card shown below the output).
 **Retry** resumes the same run with the current settings, and
 **Change profile ...** next to it picks the profile (language, attribution,
 spelling correction, enhancement, summary instructions) the leftover steps run
@@ -169,16 +171,23 @@ the recording id), the audio file's name, the date and the status — the next
 pending step, or "Imported". The date is the recording's start; a date picker
 in the details view sets another day (the recording keeps its time of day),
 and the library is sorted by that date, newest first. Finished recordings are light green, the others
-grey. Clicking anywhere on a tile opens its details; each tile also carries
-three icon-only buttons (tooltips and screen reader names describe them):
-**Details**, **Open folder** and **Resume processing** (see below; the recording
-keeps its saved settings). **Add audio files ...**
-opens the local input list.
+grey. Clicking anywhere on a tile opens its details; each tile also shows
+the profile saved for the recording ("No profile" without one) and carries
+four icon-only buttons (tooltips and screen reader names describe them):
+**Details**, **Open folder**, **Change profile** and **Resume processing**
+(see below; the recording keeps its saved settings). **Change profile** opens
+the profile dialog: the saved profiles with the recording's one preselected
+and a line with its settings; Save keeps the choice for the recording, whose
+next run takes the profile's settings for the steps that still run (finished
+steps are kept); **Manage profiles ...** opens the profiles settings.
+**Add audio files ...** opens the local input list.
 
 The **details view** of a recording shows the summary card as a picture next
-to the readable summary, with icon-only buttons to **export the summary to
+to the readable summary, the recording's profile next to the buttons, with
+icon-only buttons to **export the summary to
 OneNote** (the card's picture on the clipboard, a plain summary as text), **open the PDF** (`summary.pdf`), **open the folder** in Explorer,
-**Resume processing** (the same as the tile's button) and — after a
+**change the profile** (the same dialog as the tile's), **Resume processing**
+(the same as the tile's button) and — after a
 confirmation — **Reset** and **Delete**. **Reset** moves the
 recording's generated files (transcript, speaker attribution, summary, card)
 to the Recycle Bin and forgets its saved speaker names, so the next run starts
@@ -360,8 +369,9 @@ The speaker-naming dialog supports playback, seek, pause/resume, WASAPI output
 selection and saved per-recording names. A resumed run only asks for names
 while at least one speaker is still unnamed; a recording whose speakers are all
 named keeps its saved names without another dialog. Resuming from the library
-keeps the recording's saved settings, and **Change profile ...** on the
-processing page re-picks the profile before the leftover steps run.
+keeps the recording's saved settings; **Change profile** on the tile or in the
+details view (and **Change profile ...** on the processing page) re-picks the
+profile before the leftover steps run.
 
 ## Development
 

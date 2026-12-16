@@ -6,8 +6,8 @@ namespace Transcribe.App.Workbench;
 
 /// <summary>
 /// A recording's details: the rendered summary card and the readable summary,
-/// with the export to OneNote, the PDF view, the folder in Explorer, and the
-/// reset/deletion of the recording.
+/// with the export to OneNote, the PDF view, the folder in Explorer, the
+/// profile of the recording, and the reset/deletion of the recording.
 /// </summary>
 public sealed partial class DetailPage : WorkbenchPage
 {
@@ -54,6 +54,7 @@ public sealed partial class DetailPage : WorkbenchPage
         SummaryText.Text = entry.HasSummary
             ? await File.ReadAllTextAsync(entry.SummaryPath)
             : $"No summary yet - {entry.Status}.";
+        ProfileText.Text = entry.ProfileName is { } name ? $"Profile: {name}" : "No profile";
         OneNoteHint.Visibility = entry.HasSummary ? Visibility.Visible : Visibility.Collapsed;
         CardImage.Source = null;
         StatusText.Text = "";
@@ -126,6 +127,26 @@ public sealed partial class DetailPage : WorkbenchPage
         if (_entry is { } entry)
         {
             ResumeRequested?.Invoke(this, entry.Id);
+        }
+    }
+
+    /// <summary>
+    /// Changes the profile of the recording (the profile dialog); a saved
+    /// profile re-reads the recording: the profile decides the optional
+    /// steps, so the status may change.
+    /// </summary>
+    private async void OnChangeProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context || _entry is not { } entry)
+        {
+            return;
+        }
+
+        var saved = await ProfileDialog.ShowAsync(
+            global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot, context, entry.Id, entry.Title, RequestNewProfile);
+        if (saved && !await ReloadAsync())
+        {
+            BackRequested?.Invoke(this, EventArgs.Empty);
         }
     }
 

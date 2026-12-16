@@ -5,7 +5,9 @@ namespace Transcribe.Core;
 /// title (the summary card's title once there is a card, else the recording
 /// id), the audio file's name, the next pending step (or "Imported"), the
 /// recording date (the one the user picked, else the audio file's, else the
-/// recording id's), and the paths of the files the page opens. A finished
+/// recording id's), the name of the profile saved for the recording (<see
+/// cref="null"/> = none; a name that no longer matches a saved profile is
+/// shown as it is), and the paths of the files the page opens. A finished
 /// recording (its summary exists) is <see cref="IsComplete"/>.
 /// </summary>
 public sealed record LibraryEntry(
@@ -23,7 +25,8 @@ public sealed record LibraryEntry(
     string ImagePath,
     bool HasImage,
     string PdfPath,
-    bool HasDerived);
+    bool HasDerived,
+    string? ProfileName = null);
 
 /// <summary>
 /// The recordings library: every recording of the recordings directory with
@@ -151,7 +154,8 @@ public static class RecordingLibrary
             image,
             NonEmpty(image),
             Recordings.SummaryPdfPath(recordingsDir, id),
-            RecordingResetter.DerivedFiles(recordingsDir, id).Count > 0);
+            RecordingResetter.DerivedFiles(recordingsDir, id).Count > 0,
+            saved?.Profile);
     }
 
     /// <summary>True when the file exists and is not empty.</summary>
