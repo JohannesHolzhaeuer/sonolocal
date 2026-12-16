@@ -4,11 +4,15 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:sec="using:Transcribe.App.Settings">
     <!-- The section's content width is the settings page's content column:
-         280 DIU list column + the edit column, which takes the rest. The VAD
-         parameter boxes stay hidden while their switch is off, so the panel
-         stays short. Models are selected on the whisper and llama sections,
-         not here. The panel is tall (all switches on) and scrolls in the
-         settings host's ScrollViewer; "Save" is the editor's own button -->
+         280 DIU list column + the edit column, which takes the rest. Every
+         setting of the editor is a card of its own below the others (like
+         the items of the Windows Settings app), in the order the run applies
+         them: the setting's icon in front, then its name and note, and the
+         switch at the end of the row (a box goes under the text). Voice
+         activity detection is only switched on or off here (whisper.cpp's
+         Silero defaults apply). Models are selected on the whisper and llama
+         sections, not here. The editor is tall and scrolls in the settings
+         host's ScrollViewer; "Save profile" is the editor's own button -->
     <StackPanel Spacing="16">
         <Border Style="{StaticResource SettingsCardStyle}">
             <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
@@ -45,161 +49,243 @@
                     </Button>
                 </StackPanel>
             </StackPanel>
-            <StackPanel x:Name="EditPanel" Grid.Column="1" Spacing="10">
-                <StackPanel Spacing="2">
-                    <TextBlock Text="Name" FontSize="12" Opacity="0.7" />
-                    <TextBox x:Name="NameBox" Height="32" FontSize="13" />
-                </StackPanel>
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="Language" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="LanguageBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Spacing="2">
-                        <TextBlock Text="Recording type (whisper hint)" FontSize="12" Opacity="0.7" />
-                        <ComboBox x:Name="RecordingTypeBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
-                    </StackPanel>
-                </Grid>
-                <StackPanel Spacing="2">
-                    <TextBlock Text="Dictionary (words whisper should prefer, comma-separated)" FontSize="12" Opacity="0.7" />
-                    <TextBox x:Name="DictionaryBox" Height="32" FontSize="13" />
-                </StackPanel>
-                <StackPanel Spacing="6">
-                    <ToggleSwitch x:Name="VadSwitch"
-                                  OnContent="On" OffContent="Off"
-                                  Toggled="OnVadToggled">
-                        <!-- the header wraps (a string header renders on one
-                             line and stretched the dialog beyond the window) -->
-                        <ToggleSwitch.Header>
-                            <TextBlock Text="Voice activity detection (split the audio into speech before transcribing)"
-                                       TextWrapping="Wrap" />
-                        </ToggleSwitch.Header>
-                    </ToggleSwitch>
-                    <!-- hidden while the switch is off (SetVadEnabled) so the
-                         panel stays short enough to fit the window height -->
-                    <StackPanel x:Name="VadParamsPanel" Spacing="6">
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2">
-                                <TextBlock Text="Speech threshold (0-1)" FontSize="11" Opacity="0.7" />
-                                <NumberBox x:Name="VadThresholdBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           FontSize="12" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="Min. speech (ms)" FontSize="11" Opacity="0.7" />
-                                <NumberBox x:Name="VadMinSpeechBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           FontSize="12" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="2" Spacing="2">
-                                <TextBlock Text="Min. silence (ms)" FontSize="11" Opacity="0.7" />
-                                <NumberBox x:Name="VadMinSilenceBox" Minimum="0" Maximum="60000" SmallChange="50"
-                                           FontSize="12" />
-                            </StackPanel>
-                        </Grid>
-                        <Grid ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Spacing="2">
-                                <TextBlock Text="Speech padding (ms)" FontSize="11" Opacity="0.7" />
-                                <NumberBox x:Name="VadSpeechPadBox" Minimum="0" Maximum="10000" SmallChange="50"
-                                           FontSize="12" />
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Spacing="2">
-                                <TextBlock Text="Segment overlap (0-1)" FontSize="11" Opacity="0.7" />
-                                <NumberBox x:Name="VadOverlapBox" Minimum="0" Maximum="1" SmallChange="0.05"
-                                           FontSize="12" />
-                            </StackPanel>
-                        </Grid>
-                    </StackPanel>
-                </StackPanel>
-                <!-- the toggles and audio setting share a compact two-column row;
-                     the speaker editor below gets the full edit-panel width -->
-                <Grid ColumnSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Spacing="8">
-                        <ToggleSwitch x:Name="AttributionSwitch"
-                                      OnContent="On" OffContent="Off">
-                            <ToggleSwitch.Header>
-                                <TextBlock Text="Speaker attribution (label the lines with the speaker)"
-                                           TextWrapping="Wrap" />
-                            </ToggleSwitch.Header>
-                        </ToggleSwitch>
-                        <!-- the count keeps pyannote from merging similar voices into one speaker -->
-                        <StackPanel Spacing="2">
-                            <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                                       Text="Number of speakers (optional; when set, the attribution looks for exactly this many speakers instead of guessing)" />
-                            <NumberBox x:Name="SpeakerCountBox" Minimum="1" Maximum="16" PlaceholderText="auto"
-                                       SpinButtonPlacementMode="Inline" MinWidth="160" HorizontalAlignment="Left" />
-                        </StackPanel>
-                        <ToggleSwitch x:Name="SpellingSwitch"
-                                      OnContent="On" OffContent="Off">
-                            <ToggleSwitch.Header>
-                                <TextBlock Text="Correct the transcript's spelling before summarizing (uses the environment's llama model)"
-                                           TextWrapping="Wrap" />
-                            </ToggleSwitch.Header>
-                        </ToggleSwitch>
-                    </StackPanel>
-                    <ToggleSwitch Grid.Column="1" x:Name="EnhanceSwitch"
-                                  OnContent="On" OffContent="Off" IsOn="True">
-                        <ToggleSwitch.Header>
-                            <TextBlock Text="Improve the audio before transcribing" TextWrapping="Wrap" />
-                        </ToggleSwitch.Header>
-                    </ToggleSwitch>
-                </Grid>
-                <StackPanel Spacing="2">
-                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Additional summarization instructions (appended to the summary card schema; leave empty for the default card)" />
-                    <TextBox x:Name="SummaryPromptBox" MinHeight="160" FontSize="13"
-                             AcceptsReturn="True" TextWrapping="Wrap"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto" />
-                </StackPanel>
-                <!-- Keep the list and its editor together, outside the narrow
-                     two-column row. At the minimum window width the name box
-                     and both buttons still fit without clipping. -->
-                <StackPanel Spacing="6">
-                    <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap"
-                               Text="Speaker names (the suggestions the naming dialog offers after speaker attribution; a name is assigned to a speaker only there)" />
-                    <ListBox x:Name="SpeakersList" Height="110" SelectionMode="Single"
-                             HorizontalAlignment="Stretch" SelectionChanged="OnSpeakerSelected" />
-                    <Grid ColumnSpacing="8">
+            <StackPanel x:Name="EditPanel" Grid.Column="1" Spacing="8">
+                <!-- a switch row: icon | name + note | switch (SettingSwitchStyle:
+                      no header/content, the text stands in front of it) -->
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE8AC;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Name" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="The profile's name in the list and in a recording's profile selection." />
+                        </StackPanel>
+                        <TextBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="NameBox" Height="32" FontSize="13"
+                                 AutomationProperties.Name="Profile name" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE774;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Language" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="The language of the recording; with the automatic setting whisper detects it from the audio." />
+                        </StackPanel>
+                        <ComboBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="LanguageBox" DisplayMemberPath="Name"
+                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Language" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE720;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Recording type" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="The kind of recording; whisper gets it as a hint for its vocabulary (its initial prompt)." />
+                        </StackPanel>
+                        <ComboBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="RecordingTypeBox" DisplayMemberPath="Name"
+                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Recording type" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE82D;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Dictionary" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Words whisper should prefer, separated by commas: names, technical terms and abbreviations it would otherwise miss." />
+                        </StackPanel>
+                        <TextBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="DictionaryBox" Height="32" FontSize="13"
+                                 AutomationProperties.Name="Dictionary" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE9E9;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Improve the audio" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Filters and normalizes the recording before transcribing (a high-pass filter and loudness normalization) into a separate file; the original is kept." />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="2" x:Name="EnhanceSwitch" Style="{StaticResource SettingSwitchStyle}"
+                                      AutomationProperties.Name="Improve the audio" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="SpeakerNameBox" Height="32" FontSize="13"
-                                 MinWidth="0" HorizontalAlignment="Stretch"
-                                 PlaceholderText="New speaker name"
-                                 AutomationProperties.Name="New speaker name" />
-                        <Button Grid.Column="1" x:Name="SpeakerAddButton"
-                                MinWidth="0" Click="OnSpeakerAdd" AutomationProperties.Name="Add">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <SymbolIcon Symbol="Add" />
-                                <TextBlock Text="Add" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button Grid.Column="2" x:Name="SpeakerRemoveButton"
-                                MinWidth="0" Click="OnSpeakerRemove" IsEnabled="False" AutomationProperties.Name="Remove">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <SymbolIcon Symbol="Delete" />
-                                <TextBlock Text="Remove" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE8D6;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Voice activity detection" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Splits the audio into speech segments before transcribing, which keeps whisper from inventing text over silence and music (whisper's Silero defaults apply)." />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="2" x:Name="VadSwitch" Style="{StaticResource SettingSwitchStyle}"
+                                      AutomationProperties.Name="Voice activity detection" />
                     </Grid>
-                </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE716;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Speaker attribution" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Labels the transcript's lines with the speaker who talked then (pyannote); names are assigned to the speakers in the naming dialog after a run." />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="2" x:Name="AttributionSwitch" Style="{StaticResource SettingSwitchStyle}"
+                                      AutomationProperties.Name="Speaker attribution" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE77B;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Number of speakers" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Optional: when set, the attribution looks for exactly this many speakers instead of guessing, which keeps similar voices from being merged into one speaker." />
+                        </StackPanel>
+                        <NumberBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="SpeakerCountBox" Minimum="1" Maximum="16"
+                                   PlaceholderText="auto" SpinButtonPlacementMode="Inline" MinWidth="160"
+                                   HorizontalAlignment="Left" AutomationProperties.Name="Number of speakers" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE8D4;" />
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Speaker names" />
+                                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                           Text="The suggestions the naming dialog offers after the speaker attribution; a name is assigned to a speaker only there." />
+                            </StackPanel>
+                        </Grid>
+                        <ListBox x:Name="SpeakersList" Height="110" SelectionMode="Single"
+                                 HorizontalAlignment="Stretch" SelectionChanged="OnSpeakerSelected" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="SpeakerNameBox" Height="32" FontSize="13"
+                                     MinWidth="0" HorizontalAlignment="Stretch"
+                                     PlaceholderText="New speaker name"
+                                     AutomationProperties.Name="New speaker name" />
+                            <Button Grid.Column="1" x:Name="SpeakerAddButton"
+                                    MinWidth="0" Click="OnSpeakerAdd" AutomationProperties.Name="Add">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <SymbolIcon Symbol="Add" />
+                                    <TextBlock Text="Add" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" x:Name="SpeakerRemoveButton"
+                                    MinWidth="0" Click="OnSpeakerRemove" IsEnabled="False" AutomationProperties.Name="Remove">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <SymbolIcon Symbol="Delete" />
+                                    <TextBlock Text="Remove" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE70F;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Spelling correction" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="Corrects the transcript's spelling with the environment's llama model before summarizing; the raw transcript is kept." />
+                        </StackPanel>
+                        <ToggleSwitch Grid.Column="2" x:Name="SpellingSwitch" Style="{StaticResource SettingSwitchStyle}"
+                                      AutomationProperties.Name="Spelling correction" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE8A5;" />
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Summary instructions" />
+                                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                           Text="Additional instructions for the summary card, appended to the fixed schema; empty for the default card." />
+                            </StackPanel>
+                        </Grid>
+                        <TextBox x:Name="SummaryPromptBox" MinHeight="160" FontSize="13"
+                                 AcceptsReturn="True" TextWrapping="Wrap"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 AutomationProperties.Name="Summary instructions" />
+                    </StackPanel>
+                </Border>
+                <!-- Keep the name box and both buttons together. At the minimum
+                     window width the buttons still fit without clipping. -->
                 <StackPanel Orientation="Horizontal" Spacing="12">
                     <Button x:Name="SaveButton" Click="OnSave" Style="{StaticResource AccentButtonStyle}"
                             AutomationProperties.Name="Save profile">

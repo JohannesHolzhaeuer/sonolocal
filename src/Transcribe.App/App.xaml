@@ -61,6 +61,31 @@
                 <Setter Property="Opacity" Value="0.7" />
                 <Setter Property="TextWrapping" Value="Wrap" />
             </Style>
+            <!-- One setting row of the profiles editor (like a card of the
+                 Windows Settings app): the icon (a Segoe Fluent Icons glyph)
+                 in front, then the setting's name and its note, the control at
+                 the end (a switch) or under the text (a box). -->
+            <Style x:Key="SettingIconStyle" TargetType="FontIcon">
+                <Setter Property="FontFamily" Value="Segoe Fluent Icons" />
+                <Setter Property="FontSize" Value="16" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="SettingTitleStyle" TargetType="TextBlock"
+                   BasedOn="{StaticResource SettingsCardTitleStyle}">
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+            <!-- A switch at the end of a setting row: the text stands in
+                 front of it (the row's StackPanel), so the switch carries no
+                 header or On/Off content of its own. Based on the default
+                 style (the template): its minimum width of 154 - room for
+                 the On/Off content - is lifted, so the switch is only as wide
+                 as its pill and ends flush with the card's edge -->
+            <Style x:Key="SettingSwitchStyle" TargetType="ToggleSwitch"
+                   BasedOn="{StaticResource DefaultToggleSwitchStyle}">
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -334,18 +334,22 @@ Example output layout:
 
 ### Profiles, audio enhancement and spelling correction
 
-Profiles can select the recording language, Whisper prompt hints, local speaker
-attribution, optional audio enhancement, optional spelling correction, custom
-summary instructions and Voice Activity Detection (VAD) settings. Model
+Profiles can select the recording language, Whisper prompt hints, optional
+audio enhancement, Voice Activity Detection (VAD), local speaker attribution,
+optional spelling correction and custom summary instructions. Model
 selection remains environment-wide rather than profile-specific (the Whisper
 and Llama sections of the settings). Profiles are managed in the Profiles
-section of the settings, which the file list's **Profiles** button opens.
+section of the settings, which the file list's **Profiles** button opens: the
+profiles on the left, and the selected profile's settings on the right, one
+card per setting below the others (its icon, the name and note in front, the
+switch at the end of the row).
 
 Audio enhancement applies a high-pass filter and loudness normalization and
 writes an enhanced 16 kHz / 16-bit FLAC next to the original. VAD uses the small
-Silero model with configurable speech thresholds. Spelling correction keeps
-wording, language, punctuation and speaker labels intact; the uncorrected text
-is preserved as `transcript.raw.txt`.
+Silero model with whisper.cpp's default thresholds; a profile only switches it
+on or off (custom values in `transcribe.json` are kept). Spelling correction
+keeps wording, language, punctuation and speaker labels intact; the uncorrected
+text is preserved as `transcript.raw.txt`.
 
 Whisper runs without carried-over text context (`--max-context 0`): the decoder
 can lock into a repetition loop on quiet or noisy stretches (repeating one

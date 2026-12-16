@@ -7,7 +7,7 @@ namespace Transcribe.App.Settings;
 
 /// <summary>
 /// The profiles section of the settings page: named settings bundles
-/// (language, recording type, dictionary, the VAD settings, speaker
+/// (language, recording type, dictionary, the VAD switch, speaker
 /// attribution, the pool of speaker names (the suggestions the naming dialog
 /// offers), the audio enhancement toggle (On by default), the optional
 /// spelling correction, and the summarization instructions). Models are
@@ -88,35 +88,12 @@ public sealed partial class ProfilesSection : SettingsSection
             ?? WhisperPrompt.Types[0];
         DictionaryBox.Text = profile.Dictionary ?? "";
         VadSwitch.IsOn = profile.VadEnabled;
-        SetVadEnabled(profile.VadEnabled);
-        VadThresholdBox.Value = profile.VadThreshold;
-        VadMinSpeechBox.Value = profile.VadMinSpeechMs;
-        VadMinSilenceBox.Value = profile.VadMinSilenceMs;
-        VadSpeechPadBox.Value = profile.VadSpeechPadMs;
-        VadOverlapBox.Value = profile.VadOverlap;
         AttributionSwitch.IsOn = profile.SpeakerAttribution;
         SeedSpeakers(profile.Speakers);
         EnhanceSwitch.IsOn = profile.AudioEnhance;
         SpellingSwitch.IsOn = profile.SpellingCorrection;
         SummaryPromptBox.Text = profile.SummaryPrompt;
         SpeakerCountBox.Value = profile.SpeakerCount ?? double.NaN;
-    }
-
-    private void OnVadToggled(object sender, RoutedEventArgs e)
-    {
-        SetVadEnabled(VadSwitch.IsOn);
-    }
-
-    // the parameter boxes are hidden (not only disabled) while VAD is off, so
-    // the panel stays short enough to fit the window height
-    private void SetVadEnabled(bool enabled)
-    {
-        VadParamsPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-        VadThresholdBox.IsEnabled = enabled;
-        VadMinSpeechBox.IsEnabled = enabled;
-        VadMinSilenceBox.IsEnabled = enabled;
-        VadSpeechPadBox.IsEnabled = enabled;
-        VadOverlapBox.IsEnabled = enabled;
     }
 
     // -- the speaker name pool --------------------------------------------------------
@@ -250,11 +227,14 @@ public sealed partial class ProfilesSection : SettingsSection
             EnhanceSwitch.IsOn,
             SpellingSwitch.IsOn,
             VadSwitch.IsOn,
-            VadThresholdBox.Value,
-            (int)VadMinSpeechBox.Value,
-            (int)VadMinSilenceBox.Value,
-            (int)VadSpeechPadBox.Value,
-            VadOverlapBox.Value,
+            // the editor only switches VAD on or off: the saved detail values
+            // (threshold, durations, overlap - whisper.cpp's defaults unless
+            // transcribe.json says otherwise) are carried over unchanged
+            _selected.VadThreshold,
+            _selected.VadMinSpeechMs,
+            _selected.VadMinSilenceMs,
+            _selected.VadSpeechPadMs,
+            _selected.VadOverlap,
             summaryPrompt,
             // an empty box is "let pyannote guess" (no count), not 0
             double.IsNaN(SpeakerCountBox.Value) ? null : (int)SpeakerCountBox.Value);
