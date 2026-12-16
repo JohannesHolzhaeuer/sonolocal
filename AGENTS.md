@@ -51,8 +51,11 @@ speaker attribution/naming, spelling correction and all outputs next to the
 audio. The card is copied to OneNote as a picture and rendered to
 `summary.png`/`summary.pdf` offline with WebView2; recordings can be reset
 (from a chosen step) or deleted to the
-Recycle Bin from the library, and the details view opens from a library
-tile or at the end of a run. The processing page shows the machine's usage
+Recycle Bin from the library, the profile of a recording is changed from its
+tile or from the details view (the shared profile dialog), and the details view
+opens from a library tile or at the end of a run. The microphone button in the
+title bar opens the recordings library from every page (a running run is
+cancelled first). The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
 clock with the estimated time left and the spelling errors found so far; an
 optional temperature limit first steps the APU's power down at the limit and pauses the tool 5 °C above it. Qwen4 split downloads
@@ -127,7 +130,8 @@ packaging are part of this tree.
 │   │                                #   machine/tool/settings snapshot) and the sections Info, Directories,
 │   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
-│   │                                #   Source (library tiles), Detail, RecordingActions (folder/OneNote/PDF) and Processing
+│   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
+│   │                                #   dialog of one recording), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
 ├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
 └── .github/                         # workflows, dependabot, commitlint
@@ -229,7 +233,13 @@ Test-suite conventions (keep them when adding tests):
   build, `dotnet test` with coverlet → Codecov, and a framework-dependent
   `dotnet publish` MSIX with artifact-name, runtime-dependency, and payload
   validation (the MSIX must be `Transcribe.App_<version>.0_x64.msix`). The
-  unsigned test MSIX is uploaded as a workflow artifact from PRs.
+  unsigned test MSIX is uploaded as a workflow artifact from PRs. `codeql.yml`
+  (CodeQL, build-less C#) provides the code scanning results the `main`
+  ruleset requires.
+- Every action is pinned to a full-length commit SHA with its version in a
+  comment (`uses: actions/checkout@<40 hex> # v7`): GitHub refuses tag
+  references in this repository. Dependabot (`github-actions`) updates the
+  pins; never replace a SHA by a tag.
 - release-please runs in **manifest mode** and reads all settings from
   `release-please-config.json` (`packages` at `.`). Never pass the action a
   `release-type` input: with that input set the action ignores the config

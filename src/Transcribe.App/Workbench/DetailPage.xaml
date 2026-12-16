@@ -57,11 +57,25 @@
                         AutomationProperties.Name="Open folder">
                     <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
                 </Button>
+                <Button Click="OnChangeProfile"
+                        ToolTipService.ToolTip="Change the profile of this recording: its settings apply to the steps that still run (finished steps are kept)"
+                        AutomationProperties.Name="Change profile">
+                    <SymbolIcon Symbol="Edit" />
+                </Button>
                 <Button Click="OnReset"
                         ToolTipService.ToolTip="Reset: move the generated files (transcript, speaker attribution, summary, card) to the Recycle Bin so the next run starts at the first step; the audio stays"
                         AutomationProperties.Name="Reset">
                     <SymbolIcon Symbol="Refresh" />
                 </Button>
+                <Button Click="OnDelete"
+                        ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
+                        AutomationProperties.Name="Delete">
+                    <SymbolIcon Symbol="Delete" />
+                </Button>
+                <!-- the profile saved for the recording decides the settings
+                     of the steps that still run -->
+                <TextBlock x:Name="ProfileText" FontSize="12" Opacity="0.75" VerticalAlignment="Center"
+                           Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
                 <Button Click="OnDelete"
                         ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
                         AutomationProperties.Name="Delete">

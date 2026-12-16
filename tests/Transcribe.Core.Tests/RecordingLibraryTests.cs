@@ -305,4 +305,20 @@ public class RecordingLibraryTests
         Assert.True(done.IsComplete);
         Assert.Equal(RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir).Single(e => e.Id == "meeting"), done);
     }
+
+    [Fact]
+    public void Entry_TheSavedProfileIsNamed()
+    {
+        using var lib = new Library();
+        lib.RecordingFile("meeting", "meeting.flac");
+
+        // without saved settings there is no profile
+        Assert.Null(Assert.Single(RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir)).ProfileName);
+        Assert.Null(Assert.Single(RecordingLibrary.List(lib.RecordingsDir)).ProfileName); // no state directory
+
+        // the saved profile's name, also when no profile of that name exists any more
+        lib.SaveProfile("meeting", "Talks");
+        Assert.Equal("Talks", Assert.Single(RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir)).ProfileName);
+        Assert.Equal("Talks", Assert.Single(RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir, [NewProfile()])).ProfileName);
+    }
 }

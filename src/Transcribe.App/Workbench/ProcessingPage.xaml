@@ -19,14 +19,69 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition x:Name="OutputRow" Height="150" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <StackPanel Grid.Row="0" x:Name="HeadingPanel" Orientation="Horizontal" Spacing="10">
-            <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
-            <TextBlock Text="Processing" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <TextBlock x:Name="RecordingText" FontSize="16" VerticalAlignment="Center" Opacity="0.8"
-                       TextTrimming="CharacterEllipsis" />
-        </StackPanel>
+        <!-- the heading row: the title and the recording(s) on the left, the
+             run's buttons on the right - they are the page's actions, so they
+             sit at the top; returning to the recordings is the microphone
+             button in the title bar (MainWindow) -->
+        <Grid Grid.Row="0" x:Name="HeadingPanel" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="Processing" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" x:Name="RecordingText" FontSize="16" VerticalAlignment="Center" Opacity="0.8"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <StackPanel Grid.Column="1" x:Name="ActionButtons" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <!-- the details of the recording whose step ran last (its card is
+                     shown below once the run is done); enabled once the run ended -->
+                <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="View" />
+                        <TextBlock Text="Show details" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <!-- names the speakers of the attributed recordings (shows their
+                     lines so the user can tell who is who); the names are saved
+                     and the transcripts relabeled -->
+                <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="People" />
+                        <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <!-- the profile of the run's recordings decides what the leftover
+                     steps run with (language, attribution, spelling correction,
+                     enhancement, summary prompt); changing it here and then
+                     retrying applies the new settings to the steps that still run -->
+                <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Edit" />
+                        <TextBlock Text="Change profile ..." VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Refresh" />
+                        <TextBlock x:Name="StartAgainText" Text="Start again" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Cancel" />
+                        <TextBlock Text="Cancel" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
         <!-- A long status (a failure quoting the tool's output tail) must not
              push the buttons out of the window: it is capped and scrolls. -->
         <ScrollViewer
@@ -192,55 +247,5 @@
                 </ScrollViewer>
             </Grid>
         </Border>
-        <!-- "open the recordings folder" lives in the window header (always
-             visible); returning to the library, naming the speakers, the
-             profile and restarting are the run-specific actions -->
-        <StackPanel Grid.Row="4" x:Name="ActionButtons" Orientation="Horizontal" Spacing="8">
-            <Button x:Name="HomeButton" Click="OnHome">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="Home" />
-                    <TextBlock Text="Recordings" VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <!-- the details of the recording whose step ran last (its card is
-                 shown above once the run is done); enabled once the run ended -->
-            <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="View" />
-                    <TextBlock Text="Show details" VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <!-- names the speakers of the attributed recordings (shows their
-                 lines so the user can tell who is who); the names are saved
-                 and the transcripts relabeled -->
-            <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="People" />
-                    <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <!-- the profile of the run's recordings decides what the leftover
-                 steps run with (language, attribution, spelling correction,
-                 enhancement, summary prompt); changing it here and then
-                 retrying applies the new settings to the steps that still run -->
-            <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="Edit" />
-                    <TextBlock Text="Change profile ..." VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="Refresh" />
-                    <TextBlock x:Name="StartAgainText" Text="Start again" VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-            <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <SymbolIcon Symbol="Cancel" />
-                    <TextBlock Text="Cancel" VerticalAlignment="Center" />
-                </StackPanel>
-            </Button>
-        </StackPanel>
     </Grid>
 </wb:WorkbenchPage>

@@ -11,9 +11,9 @@ namespace Transcribe.App.Workbench;
 /// The start page: every recording of the library as a tile with its
 /// rendered summary card, its title (the card's title once there is a card),
 /// its audio file's name, its status (the next step, or "Imported"), and
-/// icon-only buttons for the details view, the folder and resuming the
-/// processing. Finished recordings are light green, the others grey. A click
-/// anywhere on a tile opens its details.
+/// icon-only buttons for the details view, the folder, the profile and
+/// resuming the processing. Finished recordings are light green, the others
+/// grey. A click anywhere on a tile opens its details.
 /// </summary>
 public sealed partial class SourcePage : WorkbenchPage
 {
@@ -36,6 +36,9 @@ public sealed partial class SourcePage : WorkbenchPage
         public Symbol StatusSymbol => Entry.IsComplete ? Symbol.Accept : Symbol.Clock;
 
         public string DateText => Entry.StartedAt.ToString("d", CultureInfo.CurrentCulture);
+
+        /// <summary>The profile saved for the recording ("No profile" without one).</summary>
+        public string ProfileText => Entry.ProfileName is { } name ? $"Profile: {name}" : "No profile";
     }
 
     private WorkbenchContext? _context;
@@ -133,6 +136,27 @@ public sealed partial class SourcePage : WorkbenchPage
         catch (Exception exc)
         {
             LibraryStatusText.Text = "Could not open the folder: " + exc.Message;
+        }
+    }
+
+    /// <summary>
+    /// Changes the profile of the tile's recording (the profile dialog); a
+    /// saved profile re-reads the library: the profile decides the optional
+    /// steps, so the tile's status may change.
+    /// </summary>
+    private async void OnChangeProfile(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        var entry = RowOf(sender).Entry;
+        var saved = await ProfileDialog.ShowAsync(
+            global::Transcribe.App.App.CurrentXamlRoot ?? XamlRoot, context, entry.Id, entry.Title, RequestNewProfile);
+        if (saved)
+        {
+            await RefreshLibraryAsync();
         }
     }
 

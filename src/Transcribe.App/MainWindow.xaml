@@ -27,13 +27,19 @@
              rest of it drags the window. -->
         <Grid x:Name="AppTitleBar" Grid.Row="0" Height="48" Padding="24,0,24,0">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <Border Width="32" Height="32" CornerRadius="8"
-                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1">
+                <!-- the microphone (the app's icon) opens the recordings
+                     library from every page - a running run is cancelled first
+                     (MainWindow.OnOpenRecordings); the look stays the 32 x 32
+                     card, the subtle button adds the hover and press feedback -->
+                <Button x:Name="RecordingsButton"
+                        Style="{StaticResource CardButtonStyle}"
+                        Width="32" Height="32" Padding="0"
+                        AutomationProperties.Name="Recordings"
+                        ToolTipService.ToolTip="Recordings"
+                        Click="OnOpenRecordings">
                     <FontIcon Glyph="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="18"
                               HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+                </Button>
                 <TextBlock Text="transcribe" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8"
