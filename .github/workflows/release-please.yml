@@ -62,14 +62,14 @@ jobs:
       # outside the clone. release-please then logs
       # "SHA not found in recent commits to branch main, skipping" and opens no
       # release PR, so every merge after a release stays unreleased.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
       - name: Create GitHub App token (optional)
         id: app-token
         if: ${{ vars.HOLZHAEUER_RELEASE_APP_ID != '' }}
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ vars.HOLZHAEUER_RELEASE_APP_ID }}
           private-key: ${{ secrets.HOLZHAEUER_RELEASE_PRIVATE_KEY }}
@@ -81,7 +81,7 @@ jobs:
       # release-please-config.json, so the per-package settings there
       # (bump-minor-pre-major, extra-files, changelog-sections) silently never
       # apply. The release type is configured in the config file instead.
-      - uses: googleapis/release-please-action@v5
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
         id: release
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}

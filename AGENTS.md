@@ -233,7 +233,13 @@ Test-suite conventions (keep them when adding tests):
   build, `dotnet test` with coverlet → Codecov, and a framework-dependent
   `dotnet publish` MSIX with artifact-name, runtime-dependency, and payload
   validation (the MSIX must be `Transcribe.App_<version>.0_x64.msix`). The
-  unsigned test MSIX is uploaded as a workflow artifact from PRs.
+  unsigned test MSIX is uploaded as a workflow artifact from PRs. `codeql.yml`
+  (CodeQL, build-less C#) provides the code scanning results the `main`
+  ruleset requires.
+- Every action is pinned to a full-length commit SHA with its version in a
+  comment (`uses: actions/checkout@<40 hex> # v7`): GitHub refuses tag
+  references in this repository. Dependabot (`github-actions`) updates the
+  pins; never replace a SHA by a tag.
 - release-please runs in **manifest mode** and reads all settings from
   `release-please-config.json` (`packages` at `.`). Never pass the action a
   `release-type` input: with that input set the action ignores the config
