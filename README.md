@@ -236,7 +236,12 @@ integrated GPU uses). Each value is shown with its current reading and as a
 bar strip of its last two minutes — one bar per sample, the newest at the
 right edge, a sample that could not be read leaving a gap. The clock line
 shows the time the run has taken so far and — as long as steps are still
-estimated — the estimated total and the time left. Where the machine
+estimated — the estimated total and the time left. A step that reports its
+progress (the transcription, the audio improvement, the speaker attribution,
+the spelling correction) sets the time left of it from its own pace, and the
+steps after it count as much slower than their estimates as the run has been
+so far (up to five times) — a machine that runs one step slower than the
+estimates assume runs the others slower too. Where the machine
 exposes temperature sensors (the ACPI thermal zones of the CPU and the
 graphics device, or the NVIDIA/AMD driver's GPU sensor, which also covers
 integrated AMD graphics; all read without

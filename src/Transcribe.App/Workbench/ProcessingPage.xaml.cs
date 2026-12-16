@@ -836,6 +836,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     public override void ShowProgress(double? percent)
     {
         EndDownload(); // the step's own progress replaces the download's
+        _runTimer?.StepProgress(percent, DateTimeOffset.UtcNow); // the step's pace for the estimate
         if (percent is null)
         {
             ProgressBar.IsIndeterminate = true;
