@@ -138,7 +138,7 @@ public sealed class ModelStore
                 }
             }
 
-            Provisioner.VerifySha256(part, sha256, file == model.File ? model.Sha256 : null, file);
+            Provisioner.VerifySha256(part, sha256, model.HashOf(file), file);
             File.Move(part, path, overwrite: true);
             Provisioner.TryDelete(part + ".etag");
         }

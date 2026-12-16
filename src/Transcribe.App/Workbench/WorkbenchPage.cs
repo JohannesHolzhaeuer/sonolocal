@@ -139,6 +139,9 @@ public sealed class WorkbenchContext
     /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
     public string? HfToken { get; set; }
 
+    /// <summary>The models added through the Hugging Face search (see <see cref="AppSettings.HubModels"/>); the llama selection resolves against them too.</summary>
+    public IReadOnlyList<ModelInfo> HubModels { get; set; } = [];
+
     /// <summary>The saved profiles (see <see cref="Profile"/>); the per-file profile choice.</summary>
     public IReadOnlyList<Profile> Profiles { get; set; } = [];
 }

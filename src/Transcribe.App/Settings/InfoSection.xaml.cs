@@ -61,9 +61,9 @@ public sealed partial class InfoSection : SettingsSection
             ? $"{"pyannote",-16} {state.Pyannote.Version} ({Diarization.PickDevice(state.System)})"
             : $"{"pyannote",-16} not set up ({state.Pyannote.Detail})");
         var whisperModel = Models.Resolve("whisper", settings?.WhisperModel
-            ?? Models.Recommend(state.System, state.WhisperBackend, recommendationLanguage).Whisper.File);
+            ?? Models.Recommend(state.System, state.WhisperBackend, recommendationLanguage).Whisper.File, settings?.HubModels);
         var llamaModel = Models.Resolve("llama", settings?.LlamaModel
-            ?? Models.Recommend(state.System, state.LlamaBackend, recommendationLanguage).Llama.File);
+            ?? Models.Recommend(state.System, state.LlamaBackend, recommendationLanguage).Llama.File, settings?.HubModels);
         lines.Add($"{"whisper model",-16} {whisperModel.Name} ({whisperModel.File}) - {state.ModelFiles(whisperModel)}");
         lines.Add($"{"llama model",-16} {llamaModel.Name} ({llamaModel.File}) - {state.ModelFiles(llamaModel)}");
         lines.Add($"{"models folder",-16} {state.ModelsDir}");

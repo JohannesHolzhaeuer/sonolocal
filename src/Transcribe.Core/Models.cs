@@ -34,11 +34,29 @@ public sealed record ModelInfo(
     /// <summary>The llama.cpp feature profile, or <see langword="null"/> for the ordinary invocation.</summary>
     public string? RuntimeProfile { get; init; }
 
+    /// <summary>
+    /// The repository revision the files are downloaded from: the branch
+    /// (<c>main</c>) for the catalog, the immutable commit for a model found
+    /// through the Hugging Face search (so a download gets exactly the files
+    /// the search listed, hashes included).
+    /// </summary>
+    public string Revision { get; init; } = "main";
+
+    /// <summary>
+    /// The SHA-256 of individual repository files by path (a searched model
+    /// lists one per GGUF shard); a file not listed here falls back to <see cref="Sha256"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Hashes { get; init; } = new Dictionary<string, string>();
+
     /// <summary>Every repository file the model needs, main GGUF shard first.</summary>
     public IReadOnlyList<string> Files => [File, .. AdditionalFiles];
 
+    /// <summary>The SHA-256 a downloaded file is checked against (<see langword="null"/> = not verified).</summary>
+    public string? HashOf(string file) =>
+        Hashes.TryGetValue(file, out var hash) ? hash : file == File ? Sha256 : null;
+
     /// <summary>Direct download URL of one model file (Hugging Face resolve endpoint).</summary>
-    public Uri DownloadUrlFor(string file) => new($"https://huggingface.co/{Repo}/resolve/main/{file}");
+    public Uri DownloadUrlFor(string file) => new($"https://huggingface.co/{Repo}/resolve/{Revision}/{file}");
 
     /// <summary>Direct download URL of the main model file (Hugging Face resolve endpoint).</summary>
     public Uri DownloadUrl => DownloadUrlFor(File);
@@ -169,17 +187,34 @@ public static class Models
     ];
 
     /// <summary>
-    /// Resolves a saved model file name to its catalog entry. A file that is not
-    /// in the catalog (e.g. a <c>.gguf</c> the user dropped into the models
-    /// directory) becomes a minimal entry; its download URL is never used because
-    /// <see cref="ModelStore.EnsureAsync"/> finds the file already present.
+    /// Resolves a saved model file name to its catalog entry - or to the entry
+    /// of a model the user added through the Hugging Face search (<paramref
+    /// name="hub"/>, see <see cref="All"/>). A file that is in neither (e.g. a
+    /// <c>.gguf</c> the user dropped into the models directory) becomes a
+    /// minimal entry; its download URL is never used because <see
+    /// cref="ModelStore.EnsureAsync"/> finds the file already present.
     /// </summary>
-    public static ModelInfo Resolve(string family, string file)
+    public static ModelInfo Resolve(string family, string file, IReadOnlyList<ModelInfo>? hub = null)
     {
         var models = family == "whisper" ? WhisperModels : LlamaModels;
         return models.FirstOrDefault(m => m.File == file)
+            ?? hub?.FirstOrDefault(m => m.Family == family && m.File == file)
             ?? new ModelInfo(family, file, "local", file, 0f, 0f, 0f, 0f, "not in the catalog (added manually)");
     }
+
+    /// <summary>
+    /// Every selectable model of a family: the catalog, then the models the
+    /// user added through the Hugging Face search (their downloads are
+    /// checked against the Hub's hashes).
+    /// </summary>
+    public static IReadOnlyList<ModelInfo> All(string family, IReadOnlyList<ModelInfo>? hub = null) =>
+        [.. family == "whisper" ? WhisperModels : LlamaModels, .. (hub ?? []).Where(m => m.Family == family)];
+
+    /// <summary>
+    /// The RAM (GiB) kept free of models for the OS, the app and the audio
+    /// buffers when a model is picked or judged (see <see cref="Recommend"/>).
+    /// </summary>
+    public const double HeadroomGb = 8;
 
     /// <summary>
     /// Recommends one whisper + one llama model for this machine. The two models
@@ -198,7 +233,7 @@ public static class Models
     /// </summary>
     public static Recommendation Recommend(SystemInfo system, string backend = "cpu", string? language = "auto")
     {
-        const double headroomGb = 8; // OS + app + audio buffers
+        var headroomGb = HeadroomGb; // OS + app + audio buffers
         var ram = system.RamGb;
 
         var (whisper, whisperFits) = LargestFitting(WhisperModels, ram, headroomGb);
@@ -246,7 +281,7 @@ public static class Models
 
     private static (ModelInfo Model, bool Fits) PickLlama(SystemInfo system, string backend, string? language)
     {
-        const double headroomGb = 8; // OS + app + audio buffers
+        var headroomGb = HeadroomGb; // OS + app + audio buffers
         var ram = system.RamGb;
         var hasCuda = backend == "cuda" && system.HasGpu;
         var nonEnglish = IsNonEnglish(language);

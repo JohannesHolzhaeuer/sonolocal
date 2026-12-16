@@ -32,7 +32,8 @@ public sealed partial class LlamaSection : SettingsSection
         InitializeComponent();
         _hub = hub;
         _downloads = new DownloadDisplay(BusyBar, ResultText);
-        ModelBox.ItemsSource = Models.LlamaModels.Select(m => new ModelChoice(m)).ToList();
+        Search.ModelAdded += OnModelAdded;
+        Search.SettingsChanged += OnSettingsChanged;
     }
 
     public override string Title => "Llama";
@@ -61,7 +62,7 @@ public sealed partial class LlamaSection : SettingsSection
         var settings = state.Settings;
         var recommended = Models.Recommend(
             state.System, state.LlamaBackend, Profile.RecommendationLanguage(settings?.Profiles ?? [])).Llama;
-        var selected = Models.Resolve("llama", settings?.LlamaModel ?? recommended.File);
+        var selected = Models.Resolve("llama", settings?.LlamaModel ?? recommended.File, settings?.HubModels);
         NeedsNewerBuild = LlamaRuntime.IsQwen4(selected) && !LlamaRuntime.SupportsQwen4(llama.Version);
         UpdateText.Text = _hub.HasUpdate("llama")
             ? "A newer llama.cpp release is available."
@@ -70,6 +71,9 @@ public sealed partial class LlamaSection : SettingsSection
                 : "";
         SetupButton.IsEnabled = !_busy && (!llama.Ok || _hub.HasUpdate("llama") || NeedsNewerBuild);
 
+        // the catalog's models and the ones added through the Hugging Face search
+        ModelBox.ItemsSource = Models.All("llama", settings?.HubModels).Select(m => new ModelChoice(m)).ToList();
+        Search.Load(state.BaseDir, state.ModelsDir, state.System?.RamGb ?? 0, state.LlamaBackend);
         _loading = true;
         ModelBox.SelectedItem = ModelBox.Items.OfType<ModelChoice>().FirstOrDefault(c => c.Model.File == selected.File);
         _loading = false;
@@ -171,6 +175,42 @@ public sealed partial class LlamaSection : SettingsSection
             ?? new AppSettings(_context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir, "ble", null, null, null);
         AppState.Save(settings with { LlamaModel = choice.Model.File }, state.BaseDir);
         _ = _hub.RefreshAsync();
+    }
+
+    /// <summary>A model downloaded through the Hugging Face search: it is offered, selected and saved as the run's model.</summary>
+    private void OnModelAdded(object? sender, ModelInfo model)
+    {
+        if (_hub.State is not { } state)
+        {
+            return;
+        }
+
+        // the search saved the model in the settings (an older state would
+        // not know it): the saved settings are read again
+        var settings = AppState.Load(state.BaseDir)
+            ?? new AppSettings(_context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir, "ble", null, null, null);
+        ModelBox.ItemsSource = Models.All("llama", settings.HubModels).Select(m => new ModelChoice(m)).ToList();
+        _loading = true;
+        ModelBox.SelectedItem = ModelBox.Items.OfType<ModelChoice>().FirstOrDefault(c => c.Model.File == model.File);
+        _loading = false;
+        ShowModel(model, state);
+        AppState.Save(settings with { LlamaModel = model.File }, state.BaseDir);
+        if (_context is not null)
+        {
+            _context.LlamaModel = model.File;
+        }
+
+        _ = _hub.RefreshAsync();
+    }
+
+    /// <summary>Changed saved settings of the search (a renewed sign-in token, an added model) reach the context.</summary>
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_context is not null)
+        {
+            _context.HfToken = settings.HfToken;
+            _context.HubModels = settings.HubModels;
+        }
     }
 
     /// <summary>

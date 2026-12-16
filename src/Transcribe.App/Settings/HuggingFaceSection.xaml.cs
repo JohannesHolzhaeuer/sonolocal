@@ -6,9 +6,12 @@ using Transcribe.Core;
 namespace Transcribe.App.Settings;
 
 /// <summary>
-/// The Hugging Face section: the access token the speaker attribution needs
-/// to download pyannote's models, saved in <c>transcribe.json</c>
-/// (<see cref="AppSettings.HfToken"/>). The saved token is shown masked.
+/// The Hugging Face section: the account sign-in (the OAuth device-code flow
+/// of <see cref="HuggingFaceAccount"/>) and, as the alternative, a personal
+/// access token pasted by hand - both end up as <see
+/// cref="AppSettings.HfToken"/> in <c>transcribe.json</c>; the token the
+/// speaker attribution and the model search use. The saved token is shown
+/// masked.
 /// </summary>
 public sealed partial class HuggingFaceSection : SettingsSection
 {
@@ -19,6 +22,7 @@ public sealed partial class HuggingFaceSection : SettingsSection
     {
         InitializeComponent();
         _hub = hub;
+        SignIn.SettingsChanged += OnSettingsChanged;
     }
 
     public override string Title => "Huggingface";
@@ -30,6 +34,7 @@ public sealed partial class HuggingFaceSection : SettingsSection
         _context = context;
         TokenBox.Password = "";
         ShowStatus(_hub.State?.Settings?.HfToken);
+        SignIn.Load(context.BaseDir, _hub.State?.Settings);
         return Task.CompletedTask;
     }
 
@@ -57,13 +62,35 @@ public sealed partial class HuggingFaceSection : SettingsSection
         var state = _hub.State;
         var settings = state?.Settings
             ?? new AppSettings(_context?.RecordingsDir ?? AppPaths.DefaultRecordingsDir, "ble", null, null, null);
-        AppState.Save(settings with { HfToken = token }, state?.BaseDir ?? _context?.BaseDir);
+        // a pasted token replaces a sign-in: it has no refresh token, so it is never renewed
+        var saved = settings with
+        {
+            HfToken = token,
+            HfRefreshToken = null,
+            HfExpiresAt = null,
+            HfUser = null,
+        };
+        AppState.Save(saved, state?.BaseDir ?? _context?.BaseDir);
         if (_context is not null)
         {
             _context.HfToken = token; // the run passes the token to pyannote
         }
 
         TokenBox.Password = "";
+        ShowStatus(saved.HfToken);
+        SignIn.Load(state?.BaseDir ?? _context?.BaseDir ?? AppPaths.BaseDir, saved);
+        _ = _hub.RefreshAsync();
+    }
+
+    /// <summary>The sign-in control saved the settings (signed in, out or renewed): the context and the token card follow.</summary>
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_context is not null)
+        {
+            _context.HfToken = settings.HfToken;
+        }
+
+        ShowStatus(settings.HfToken);
         _ = _hub.RefreshAsync();
     }
 

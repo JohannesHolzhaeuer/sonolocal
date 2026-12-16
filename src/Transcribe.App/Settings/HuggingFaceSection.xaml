@@ -6,9 +6,17 @@
     <StackPanel Spacing="12">
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Spacing="8">
-                <TextBlock Text="Hugging Face token" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Text="Hugging Face account" Style="{StaticResource SettingsCardTitleStyle}" />
                 <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
-                           Text="Speaker attribution downloads pyannote's models from Hugging Face, which asks for a personal access token with read access (create one at huggingface.co/settings/tokens). The token is stored in transcribe.json on this machine and goes to huggingface.co only." />
+                           Text="Sign in with your Hugging Face account to search for models and download gated ones you have access to. The sign-in uses the device code flow (nothing but Hugging Face's own pages open), the token stays on this machine and renews itself; it can be revoked at huggingface.co/settings/tokens." />
+                <sec:HuggingFaceSignInControl x:Name="SignIn" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Hugging Face token (manual)" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="Instead of the sign-in, a personal access token with read access can be pasted here (create one at huggingface.co/settings/tokens). Speaker attribution downloads pyannote's models with it. The token is stored in transcribe.json on this machine and goes to huggingface.co only; saving one replaces a sign-in." />
                 <TextBlock x:Name="StatusText" Style="{StaticResource SettingsCardNoteStyle}" />
                 <PasswordBox x:Name="TokenBox" MaxLength="256" PlaceholderText="hf_..."
                              AutomationProperties.Name="Hugging Face token" />

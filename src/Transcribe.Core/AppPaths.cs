@@ -29,7 +29,12 @@ public static class AppPaths
 /// the optional whisper initial prompt (see <see cref="WhisperPrompt"/>) -
 /// <see langword="null"/> = no hint; <see cref="SpeakerAttribution"/> turns on
 /// the optional pyannote speaker labels, <see cref="HfToken"/> is the Hugging
-/// Face token they need (<see langword="null"/> = not set);
+/// Face token they need (<see langword="null"/> = not set): a pasted access
+/// token or the token of the app's Hugging Face sign-in (<see
+/// cref="HuggingFaceAccount"/>), whose <see cref="HfRefreshToken"/> renews it
+/// before <see cref="HfExpiresAt"/> (<see langword="null"/> = it does not
+/// expire or was pasted) and whose user is <see cref="HfUser"/> (<see
+/// langword="null"/> = unknown);
 /// <see cref="AudioEnhance"/> is the run-wide audio preprocessing default (on
 /// by default); <see cref="Source"/> is the remembered workbench source
 /// (<see langword="null"/> = ask on the source page); <see cref="InputDir"/>
@@ -55,7 +60,10 @@ public sealed record AppSettings(
     string? InputDir = null,
     string? ModelsDir = null,
     string? SummaryLanguage = null,
-    int? MaxTemperature = null)
+    int? MaxTemperature = null,
+    string? HfRefreshToken = null,
+    DateTimeOffset? HfExpiresAt = null,
+    string? HfUser = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -63,6 +71,13 @@ public sealed record AppSettings(
 
     /// <summary>The saved profiles (see <see cref="Profile"/>); empty when none saved.</summary>
     public IReadOnlyList<Profile> Profiles { get; init; } = [];
+
+    /// <summary>
+    /// The models added through the Hugging Face search (family <c>llama</c>;
+    /// see <see cref="HuggingFaceHub.ModelFor"/>), kept so a saved model file
+    /// name resolves to its entry with the estimates and the Hub's hashes.
+    /// </summary>
+    public IReadOnlyList<ModelInfo> HubModels { get; init; } = [];
 }
 
 /// <summary>
@@ -298,7 +313,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "transcribe.json";
-    public const int SchemaVersion = 19;
+    public const int SchemaVersion = 20;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -317,6 +332,7 @@ public static class AppState
     private const int LegacySchemaVersion16 = 16;
     private const int LegacySchemaVersion17 = 17;
     private const int LegacySchemaVersion18 = 18;
+    private const int LegacySchemaVersion19 = 19;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -349,7 +365,8 @@ public static class AppState
                         or LegacySchemaVersion7 or LegacySchemaVersion8 or LegacySchemaVersion9
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
                         or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
-                    or LegacySchemaVersion16 or LegacySchemaVersion17 or LegacySchemaVersion18)))
+                    or LegacySchemaVersion16 or LegacySchemaVersion17 or LegacySchemaVersion18
+                    or LegacySchemaVersion19)))
             {
                 return null;
             }
@@ -414,10 +431,14 @@ public static class AppState
                 GetString(root, "input_dir"),
                 GetString(root, "models_dir"),
                 summaryLanguage,
-                GetIntOrNull(root, "max_temperature") is { } max && max is > 0 and <= 150 ? max : null)
+                GetIntOrNull(root, "max_temperature") is { } max && max is > 0 and <= 150 ? max : null,
+                GetString(root, "hf_refresh_token"),
+                GetDateTimeOffsetOrNull(root, "hf_expires_at"),
+                GetString(root, "hf_user"))
             {
                 Files = files,
                 Profiles = profiles,
+                HubModels = HubModelsFile.Parse(root),
             };
         }
         catch (Exception)
@@ -700,6 +721,13 @@ public static class AppState
             ? i
             : fallback;
 
+    /// <summary>A date-time property written in the round-trip format, or <see langword="null"/> when it is missing or unreadable.</summary>
+    private static DateTimeOffset? GetDateTimeOffsetOrNull(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+        && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at)
+            ? at
+            : null;
+
     /// <summary>Writes the settings (atomic write); a <paramref name="baseDir"/> of <see langword="null"/> uses the app base.</summary>
     public static void Save(AppSettings settings, string? baseDir = null)
     {
@@ -724,6 +752,10 @@ public static class AppState
             ["models_dir"] = settings.ModelsDir is null ? null : Path.GetFullPath(settings.ModelsDir),
             ["summary_language"] = settings.SummaryLanguage,
             ["max_temperature"] = settings.MaxTemperature,
+            ["hf_refresh_token"] = settings.HfRefreshToken,
+            ["hf_expires_at"] = settings.HfExpiresAt?.ToString("O", CultureInfo.InvariantCulture),
+            ["hf_user"] = settings.HfUser,
+            ["hub_models"] = settings.HubModels.Select(HubModelsFile.Write).ToList(),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(
                 f => f.Key,

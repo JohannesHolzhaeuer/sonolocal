@@ -43,6 +43,9 @@ public sealed class SetupContext
     /// <summary>The Hugging Face token the speaker attribution needs (<see langword="null"/> = not set).</summary>
     public string? HfToken { get; set; }
 
+    /// <summary>The models added through the Hugging Face search in the wizard (see <see cref="AppSettings.HubModels"/>).</summary>
+    public IReadOnlyList<ModelInfo> HubModels { get; set; } = [];
+
     public IReadOnlyList<ToolStatus> ToolStatuses { get; set; } = [];
 }
 

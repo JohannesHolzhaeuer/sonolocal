@@ -66,7 +66,14 @@ The first start checks the environment and provisions missing components:
    the recordings is a profile setting (see below): without a profile, whisper
    detects it. The model recommendation follows the profiles: the English-centric
    Llama 3.2 models are skipped as soon as a profile is for a non-English
-   language.
+   language. **Find a model on Hugging Face** searches the Hugging Face Hub
+   for GGUF LLM models the way Magnitude does (an empty search lists the
+   trending repositories, otherwise the most downloaded matches; each
+   repository's quantizations are listed with their size and whether they
+   fit the machine's RAM) and downloads the chosen one into the models
+   directory, checked against the Hub's SHA-256; the downloaded model is
+   offered and selected as the Llama model (see **Huggingface** under
+   Settings for the sign-in).
 4. **Recordings** chooses the directory into which local sources are imported
    as FLAC and where their transcripts and summaries are stored.
 5. **Speakers** optionally enables local speaker attribution using a pinned,
@@ -150,9 +157,20 @@ selected section's content on the right.
   one-line prompt) and reports how long it took. A download shows its exact
   progress: the bytes received of the file's size, the percentage, the speed
   and the estimated time left (the bar spins only while the server does not
-  tell the size).
-* **Huggingface**: the access token the speaker attribution needs to download
-  pyannote's models (shown masked once saved).
+  tell the size). The Llama section also has **Find a model on Hugging Face**
+  (see the setup wizard's Models step): a model downloaded there is offered,
+  selected and saved as the model to use.
+* **Huggingface**: the Hugging Face account sign-in and the access token.
+  **Sign in with Hugging Face** runs the device code flow: the code to enter
+  at huggingface.co/devices is shown, the page opens in the browser and the
+  app waits for the sign-in; the token stays in transcribe.json, renews
+  itself shortly before it expires and can be revoked at
+  huggingface.co/settings/tokens. Signed-in model searches also see private
+  and gated repositories, and gated models download once their terms were
+  accepted on Hugging Face. As the alternative, a personal access token with
+  read access can be pasted by hand (shown masked once saved) - it is never
+  renewed and replaces a sign-in. The speaker attribution uses the token to
+  download pyannote's models.
 * **Pyannote**: the status of the speaker attribution, whether recordings
   without a profile get speaker labels, and **Set up / update pyannote**.
 * **Temperature**: the CPU and GPU temperatures as they are read right now

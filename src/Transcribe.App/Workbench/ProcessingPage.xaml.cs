@@ -385,26 +385,6 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             return;
         }
 
-        var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin");
-        var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf");
-        _estimates = new Dictionary<ProcessingStep, string>
-        {
-            [ProcessingStep.Transcribe] = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
-            [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
-        };
-        RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
-
-        // the run's clock: the steps still to do with their estimates (the
-        // audio length comes from the recordings directory, or for a file the
-        // run imports from that file)
-        _runTimer = new RunTimer(ProcessingEstimate.ForRun(
-            context.Items.Select(i => (
-                i.Item.Id, i.Item.SourceFile, i.Item.AudioEnhance,
-                i.Item.AttributeSpeakers ?? context.SpeakerAttribution, i.Item.Spelling is not null)),
-            context.RecordingsDir, whisper, llama, context.WhisperBackend, context.LlamaBackend));
-        _runTimer.Start(DateTimeOffset.UtcNow);
-        RefreshClock();
-
         _retryAvailable = false;
         _running = true;
         var cts = new CancellationTokenSource();
@@ -419,10 +399,37 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         _ = Task.Run(() => _throttle.SampleAsync(_resources.ReadTemperatures, TimeSpan.FromSeconds(2), sampling.Token));
         SetButtons();
         ModelDownloadText.Text = "";
-        // the service logs the run's milestones (first line: "processing N recording(s) ...")
 
         try
         {
+            // the saved selection wins (the settings page may have changed it
+            // since the start) and the sign-in token is renewed before a search
+            // model's download needs it; the fresh settings are shared
+            var settings = await FreshHuggingFaceAsync(context, cts.Token);
+            context.WhisperModel = settings?.WhisperModel ?? context.WhisperModel;
+            context.LlamaModel = settings?.LlamaModel ?? context.LlamaModel;
+            context.HubModels = settings?.HubModels ?? [];
+            var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin", context.HubModels);
+            var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf", context.HubModels);
+            _estimates = new Dictionary<ProcessingStep, string>
+            {
+                [ProcessingStep.Transcribe] = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
+                [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
+            };
+            RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
+
+            // the run's clock: the steps still to do with their estimates (the
+            // audio length comes from the recordings directory, or for a file the
+            // run imports from that file)
+            _runTimer = new RunTimer(ProcessingEstimate.ForRun(
+                context.Items.Select(i => (
+                    i.Item.Id, i.Item.SourceFile, i.Item.AudioEnhance,
+                    i.Item.AttributeSpeakers ?? context.SpeakerAttribution, i.Item.Spelling is not null)),
+                context.RecordingsDir, whisper, llama, context.WhisperBackend, context.LlamaBackend));
+            _runTimer.Start(DateTimeOffset.UtcNow);
+            RefreshClock();
+
+            // the service logs the run's milestones (first line: "processing N recording(s) ...")
             // the recording's profile (language, VAD, whisper hint, speaker
             // attribution) overrides the run-wide values; models always come
             // from environment setup. Without a profile the language is
@@ -570,6 +577,39 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         {
             // the picture is a bonus: a run that is done stays done
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The saved settings for this run, with a renewed Hugging Face sign-in:
+    /// a token about to expire is renewed and the new one saved before the
+    /// download of a searched model needs it (the token goes to the context,
+    /// which the service reads when a download starts). A failed renewal is
+    /// reported as a milestone and the run goes on with the saved token; a
+    /// cancellation propagates.
+    /// </summary>
+    private async Task<AppSettings?> FreshHuggingFaceAsync(WorkbenchContext context, CancellationToken cancellationToken)
+    {
+        AppSettings? settings = null;
+        try
+        {
+            settings = AppState.Load(context.BaseDir);
+            var fresh = settings is not null && HuggingFaceAccount.NeedsRefresh(settings, DateTimeOffset.Now)
+                ? await new HuggingFaceAccount().EnsureFreshAsync(settings, cancellationToken)
+                : settings;
+            if (fresh is not null && !ReferenceEquals(fresh, settings))
+            {
+                AppState.Save(fresh, context.BaseDir);
+            }
+
+            context.HfToken = fresh?.HfToken;
+            return fresh;
+        }
+        catch (Exception exc) when (exc is not OperationCanceledException)
+        {
+            ShowMilestone($"The Hugging Face sign-in could not be renewed ({exc.Message}) - the run continues with the saved token.");
+            context.HfToken = settings?.HfToken ?? context.HfToken;
+            return settings;
         }
     }
 

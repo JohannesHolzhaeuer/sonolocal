@@ -910,8 +910,24 @@ public sealed class Provisioner
     /// file, and returns the lowercase SHA-256 hex digest of the complete file.
     /// </summary>
     [ExcludeFromCodeCoverage] // network seam; tested via the injectable downloadFile
-    public static async Task<string> DefaultDownloadFile(
-        Uri url, string dest, Action<long, long?>? progress, CancellationToken cancellationToken)
+    public static Task<string> DefaultDownloadFile(
+        Uri url, string dest, Action<long, long?>? progress, CancellationToken cancellationToken) =>
+        DownloadAsync(url, null, dest, progress, cancellationToken);
+
+    /// <summary>
+    /// <see cref="DefaultDownloadFile"/> with an <c>Authorization</c> header
+    /// (<paramref name="authorization"/>): a searched model is downloaded as
+    /// the signed-in Hugging Face user, so gated repositories the user has
+    /// accepted the terms of work too.
+    /// </summary>
+    [ExcludeFromCodeCoverage] // network seam
+    public static Task<string> DefaultDownloadFileAuthorized(
+        Uri url, string? authorization, string dest, Action<long, long?>? progress, CancellationToken cancellationToken) =>
+        DownloadAsync(url, authorization, dest, progress, cancellationToken);
+
+    [ExcludeFromCodeCoverage] // network seam
+    private static async Task<string> DownloadAsync(
+        Uri url, string? authorization, string dest, Action<long, long?>? progress, CancellationToken cancellationToken)
     {
         var digest = SHA256.Create();
         long existing = 0;
@@ -930,6 +946,11 @@ public sealed class Provisioner
         while (true)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (authorization is not null)
+            {
+                request.Headers.Authorization = AuthenticationHeaderValue.Parse(authorization);
+            }
+
             if (resume)
             {
                 request.Headers.Range = new RangeHeaderValue(existing, null);
