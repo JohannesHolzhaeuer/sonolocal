@@ -51,7 +51,8 @@ speaker attribution/naming, spelling correction and all outputs next to the
 audio. The card is copied to OneNote as a picture and rendered to
 `summary.png`/`summary.pdf` offline with WebView2; recordings can be reset
 (from a chosen step) or deleted to the
-Recycle Bin from the library. The processing page shows the machine's usage
+Recycle Bin from the library, and the details view opens from a library
+tile or at the end of a run. The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
 clock with the estimated time left and the spelling errors found so far; an
 optional temperature limit first steps the APU's power down at the limit and pauses the tool 5 °C above it. Qwen4 split downloads

@@ -19,11 +19,15 @@ namespace Transcribe.App.Workbench;
 /// text output (the import, the audio improvement), the tool's lines. The
 /// status line carries the newest milestone, the progress card the step's
 /// progress and the model downloads. When everything is done, the card
-/// image is shown and "Start again" goes back to the library.
+/// image is shown; "Show details" opens the details view of that
+/// recording and "Start again" goes back to the library.
 /// </summary>
 public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 {
     private readonly RecordingService _recordings;
+
+    /// <summary>Raised when the user asks for the details of the recording whose step ran last.</summary>
+    public event EventHandler<LibraryEntry>? DetailsRequested;
 
     // the thermal throttle: above the temperature limit (LimitBox, saved in
     // transcribe.json) it first reduces the APU's power (the Windows power
@@ -360,6 +364,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         Interlocked.Exchange(ref _liveFlushScheduled, 0);
         StartAgainText.Text = "Start again";
         StartAgainButton.IsEnabled = false;
+        DetailsButton.IsEnabled = false;
         ProfileButton.IsEnabled = false;
         NameSpeakersButton.IsEnabled = false;
         CancelButton.IsEnabled = false;
@@ -517,6 +522,14 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     }
 
     /// <summary>
+    /// The recording whose step ran last (else the run's last item): the one
+    /// whose card image is shown at the end and whose details "Show details"
+    /// opens.
+    /// </summary>
+    private string? LastRecordingId => _stepRecordingId
+        ?? (_context is { Items.Count: > 0 } context ? context.Items[^1].Item.Id : null);
+
+    /// <summary>
     /// Shows the rendered summary card (<c>summary.png</c>) under the output
     /// once the run is done: the card of the recording whose step ran last
     /// (or the last item when nothing was announced), when it has one. The
@@ -529,7 +542,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         {
             SummaryImage.Source = null;
             SummaryImage.Visibility = Visibility.Collapsed;
-            var id = _stepRecordingId ?? (context.Items.Count > 0 ? context.Items[^1].Item.Id : null);
+            var id = LastRecordingId;
             var imagePath = id is null ? null : Recordings.SummaryImagePath(context.RecordingsDir, id);
             if (imagePath is null || !File.Exists(imagePath))
             {
@@ -572,6 +585,9 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
     {
         StartAgainText.Text = _retryAvailable ? "Retry" : "Start again";
         StartAgainButton.IsEnabled = !_running;
+        // the details of the processed recording can be opened once the run
+        // ended (done, stopped or cancelled: the details show what exists)
+        DetailsButton.IsEnabled = !_running && _context is { Items.Count: > 0 };
         // the profile can be changed between runs (Retry applies the new
         // settings to the steps that still run)
         ProfileButton.IsEnabled = !_running && _context is { Items.Count: > 0 };
@@ -916,6 +932,30 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
 
         RestartRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Opens the details of the recording whose step ran last. Its entry is
+    /// read again (the run changed its files), off the UI thread; a recording
+    /// that is gone meanwhile (deleted in Explorer) is reported.
+    /// </summary>
+    private async void OnDetails(object sender, RoutedEventArgs e)
+    {
+        if (_context is not { } context || LastRecordingId is not { } id)
+        {
+            return;
+        }
+
+        var entry = await Task.Run(() => RecordingLibrary.Find(
+            context.RecordingsDir, id, context.BaseDir, context.Profiles,
+            context.AudioEnhance, context.SpeakerAttribution));
+        if (entry is null)
+        {
+            StatusText.Text = $"{id}: the recording is no longer in {context.RecordingsDir}.";
+            return;
+        }
+
+        DetailsRequested?.Invoke(this, entry);
     }
 
     /// <summary>Cancels the running job; finished recordings are kept.</summary>

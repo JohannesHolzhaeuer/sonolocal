@@ -115,7 +115,9 @@ local summaries and spelling corrections automatically retry the same model on
 the CPU (`-ngl 0`), without another download. The **Recordings** button on the
 processing page returns to the library, including after a crash; during
 inference it waits for cancellation and file cleanup to finish before a new run
-can be selected. **Retry** resumes the same run with the current settings, and
+can be selected. Once a run has ended, **Show details** opens the details view
+of the recording whose step ran last (the card shown above the button).
+**Retry** resumes the same run with the current settings, and
 **Change profile ...** next to it picks the profile (language, attribution,
 spelling correction, enhancement, summary instructions) the leftover steps run
 with - completed steps are kept. A resumed run does not ask for speaker names

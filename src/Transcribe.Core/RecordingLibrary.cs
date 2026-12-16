@@ -56,6 +56,27 @@ public static class RecordingLibrary
     }
 
     /// <summary>
+    /// The library entry of the recording <paramref name="id"/> in
+    /// <paramref name="recordingsDir"/> with the arguments of <see
+    /// cref="List"/>, read again as it is now (the entry of a recording whose
+    /// files a run just changed); <see langword="null"/> when there is no such
+    /// recording.
+    /// </summary>
+    public static LibraryEntry? Find(
+        string recordingsDir,
+        string id,
+        string? baseDir = null,
+        IReadOnlyList<Profile>? profiles = null,
+        bool audioEnhance = true,
+        bool speakerAttribution = false)
+    {
+        var recording = Recordings.ListLocal(recordingsDir).FirstOrDefault(r => r.Id == id);
+        return recording is null
+            ? null
+            : Entry(recording, recordingsDir, baseDir, profiles, audioEnhance, speakerAttribution);
+    }
+
+    /// <summary>
     /// Which optional outputs of a recording exist: the improved audio, the
     /// transcript's per-line timing (the TSV sidecar of the transcription),
     /// the speaker diarization (<c>speakers.rttm</c>) and whether the

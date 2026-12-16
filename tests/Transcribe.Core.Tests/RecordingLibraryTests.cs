@@ -278,4 +278,31 @@ public class RecordingLibraryTests
 
         Assert.Equal("Next: attribute speakers", entry.Status);
     }
+
+    [Fact]
+    public void Find_ReadsTheNamedRecordingAsItIsNow()
+    {
+        using var lib = new Library();
+        lib.RecordingFile("meeting", "meeting.flac");
+        lib.RecordingFile("other", "other.flac");
+        Assert.Null(RecordingLibrary.Find(lib.RecordingsDir, "unknown")); // no such recording
+        Assert.Null(RecordingLibrary.Find(Path.Combine(lib.RecordingsDir, "missing"), "meeting")); // no recordings directory
+
+        // the arguments are those of List (here: the run-wide settings apply)
+        var pending = RecordingLibrary.Find(lib.RecordingsDir, "meeting", audioEnhance: false);
+        Assert.Equal("Next: transcribe", pending!.Status);
+        Assert.False(pending.HasSummary);
+        Assert.Equal(RecordingLibrary.List(lib.RecordingsDir, audioEnhance: false).Single(e => e.Id == "meeting"), pending);
+
+        // the files a run added are read again
+        lib.RecordingFile("meeting", "transcript.txt");
+        lib.RecordingFile("meeting", "summary.md", "summary");
+        lib.RecordingFile("meeting", "summary.json", Card);
+
+        var done = RecordingLibrary.Find(lib.RecordingsDir, "meeting", lib.BaseDir);
+
+        Assert.Equal("Team meeting", done!.Title);
+        Assert.True(done.IsComplete);
+        Assert.Equal(RecordingLibrary.List(lib.RecordingsDir, lib.BaseDir).Single(e => e.Id == "meeting"), done);
+    }
 }

@@ -87,16 +87,14 @@ public sealed partial class DetailPage : WorkbenchPage
             return false;
         }
 
-        var recording = (await Task.Run(() => Recordings.ListLocal(context.RecordingsDir)))
-            .FirstOrDefault(r => r.Id == shown.Id);
-        if (recording is null)
+        var entry = await Task.Run(() => RecordingLibrary.Find(
+            context.RecordingsDir, shown.Id, context.BaseDir, context.Profiles,
+            context.AudioEnhance, context.SpeakerAttribution));
+        if (entry is null)
         {
             return false;
         }
 
-        var entry = await Task.Run(() => RecordingLibrary.Entry(
-            recording, context.RecordingsDir, context.BaseDir, context.Profiles,
-            context.AudioEnhance, context.SpeakerAttribution));
         await DisplayAsync(entry);
         return true;
     }

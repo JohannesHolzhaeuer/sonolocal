@@ -202,6 +202,14 @@
                     <TextBlock Text="Recordings" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
+            <!-- the details of the recording whose step ran last (its card is
+                 shown above once the run is done); enabled once the run ended -->
+            <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <SymbolIcon Symbol="View" />
+                    <TextBlock Text="Show details" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
             <!-- names the speakers of the attributed recordings (shows their
                  lines so the user can tell who is who); the names are saved
                  and the transcripts relabeled -->

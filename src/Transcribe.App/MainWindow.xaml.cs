@@ -118,6 +118,7 @@ public sealed partial class MainWindow : Window
         processing.Throttle.Limit = AppState.Load(_service.BaseDir)?.MaxTemperature;
         processing.RestartRequested += OnRestartRequested;
         processing.HomeRequested += OnRestartRequested;
+        processing.DetailsRequested += OnDetailsRequested;
         // The processing page fills the page area: its MinHeight follows the page
         // viewport, so the output pane takes the remaining height instead of a
         // fixed height (the page sizes that row itself). A maximized window shows
@@ -137,11 +138,7 @@ public sealed partial class MainWindow : Window
         };
         library.ResumeRequested += (_, item) => ResumeRecording(item.Id);
         ((DetailPage)_workbenchPages[DetailIndex]).ResumeRequested += (_, id) => ResumeRecording(id);
-        library.DetailsRequested += (_, entry) =>
-        {
-            ((DetailPage)_workbenchPages[DetailIndex]).Show(entry);
-            _ = EnterWorkbench(DetailIndex);
-        };
+        library.DetailsRequested += OnDetailsRequested;
         ((DetailPage)_workbenchPages[DetailIndex]).BackRequested += (_, _) => _ = EnterWorkbench(LibraryIndex);
         _settingsPage = new SettingsPage(this, _service, processing.Throttle);
         _settingsPage.ProfilesSaved += OnProfilesSaved;
@@ -408,6 +405,17 @@ public sealed partial class MainWindow : Window
         ((ProcessingPage)_workbenchPages[ProcessingIndex]).Reset();
         // like the start: a remembered source skips the source page
         _ = EnterWorkbench(WorkbenchEntryPage());
+    }
+
+    /// <summary>
+    /// Shows a recording's details: the library tile (a click on the tile or
+    /// its details button) and the processing page's "Show details" (once a
+    /// run ended) ask for them.
+    /// </summary>
+    private void OnDetailsRequested(object? sender, LibraryEntry entry)
+    {
+        ((DetailPage)_workbenchPages[DetailIndex]).Show(entry);
+        _ = EnterWorkbench(DetailIndex);
     }
 
     /// <summary>
