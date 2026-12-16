@@ -446,6 +446,107 @@ public class TranscriberTests
     }
 
     [Fact]
+    public void Transcribe_NonZeroExitAfterACompleteTranscriptKeepsItAndReportsTheExitCode()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var milestones = new List<string>();
+        var runner = (SystemDetector.Runner)((cmd, _, _) =>
+        {
+            File.WriteAllText(baseName + ".txt", "Hallo Welt");
+            File.WriteAllText(baseName + ".json", TranscriptJson("Hallo", "Welt"));
+            return (1, "whisper_print_timings: total time = 225562.97 ms");
+        });
+
+        var transcript = Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, milestones.Add, 4, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(baseName + ".txt", transcript);
+        Assert.Equal("Hallo Welt", File.ReadAllText(transcript));
+        Assert.Contains(milestones, m => m.StartsWith("whisper exited with code 1 after writing the whole transcript", StringComparison.Ordinal));
+        Assert.Equal("start\tend\tspeaker\ttext\n0.000\t0.500\t\tHallo\n1.000\t1.500\t\tWelt\n", File.ReadAllText(baseName + ".tsv"));
+    }
+
+    [Fact]
+    public void Transcribe_NonZeroExitMessageShowsTheErrorNotTheTimings()
+    {
+        using var dir = new TempDir();
+        var runner = (SystemDetector.Runner)((_, _, _) => (2, "error: failed to read audio file 'a.wav'\nwhisper_print_timings: total time = 1 ms"));
+
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), dir.CreateFile("t"), runner, _ => { }, 1, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("error: failed to read audio file 'a.wav'", exc.Message);
+        Assert.DoesNotContain("whisper_print_timings", exc.Message);
+    }
+
+    [Fact]
+    public void Transcribe_FreshRunDoesNotMistakeAnOlderJsonForWhispersResult()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        File.WriteAllText(baseName + ".json", TranscriptJson("alt"));
+        File.WriteAllText(baseName + ".tsv", "alt");
+        var runner = (SystemDetector.Runner)((_, _, _) => (1, "crash"));
+
+        var exc = Assert.Throws<ProcessingException>(() =>
+            Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4, cancellationToken: CancellationToken.None));
+
+        Assert.Contains("whisper failed (exit code 1)", exc.Message);
+        Assert.False(File.Exists(baseName + ".json"));
+        Assert.False(File.Exists(baseName + ".tsv"));
+    }
+
+    [Fact]
+    public void Transcribe_RetranscriptionKeepsTheOlderJsonUntilWhisperReplacesIt()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        File.WriteAllText(baseName + ".txt", "previous");
+        File.WriteAllText(baseName + ".json", TranscriptJson("alt"));
+        var runner = (SystemDetector.Runner)((_, _, _) =>
+        {
+            Assert.True(File.Exists(baseName + ".json"));
+            File.WriteAllText(baseName + ".txt", "neu");
+            File.WriteAllText(baseName + ".json", TranscriptJson("neu"));
+            return (0, "");
+        });
+
+        Transcriber.Transcribe("whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName, runner, _ => { }, 4, cancellationToken: CancellationToken.None);
+        Assert.Equal("start\tend\tspeaker\ttext\n0.000\t0.500\t\tneu\n", File.ReadAllText(baseName + ".tsv"));
+    }
+
+    [Fact]
+    public void Transcribe_LiveOutputSurvivesWhispersOwnWriteOfTheTranscript()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        var snapshots = new List<string>();
+        var streaming = (ProcessRunner.StreamingRunner)((_, _, stdout, _, _) =>
+        {
+            // whisper's own final write of the transcript is in progress: the
+            // file is open for writing elsewhere
+            File.WriteAllText(baseName + ".txt", "whisper's text");
+            using var whisperWrite = new FileStream(baseName + ".txt", FileMode.Open, FileAccess.Write, FileShare.None);
+            stdout!("[00:00:00.000 --> 00:00:02.000]  Hello.");
+            return (0, "", "");
+        });
+
+        var transcript = Transcriber.Transcribe(
+            "whisper-cli", "m.bin", dir.CreateFile("a.wav"), baseName,
+            (_, _, _) => throw new InvalidOperationException("plain runner must not run"),
+            _ => { }, 4, onOutput: snapshots.Add, streaming: streaming, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(baseName + ".txt", transcript);
+        Assert.Equal("whisper's text", File.ReadAllText(transcript));
+        Assert.Equal(["Hello.\n"], snapshots);
+    }
+
+    /// <summary>whisper's JSON output for the given segment texts (one second each).</summary>
+    private static string TranscriptJson(params string[] texts) =>
+        "{\"transcription\":[" + string.Join(",", texts.Select((text, index) =>
+            $"{{\"timestamps\":{{\"from\":\"00:00:0{index},000\",\"to\":\"00:00:0{index},500\"}},\"offsets\":{{\"from\":{index * 1000},\"to\":{index * 1000 + 500}}},\"text\":\" {text}\"}}")) + "]}";
+
+    [Fact]
     public void Transcribe_MissingTranscriptThrows()
     {
         using var dir = new TempDir();
@@ -577,5 +678,42 @@ public class TranscriberTests
         var tail = Transcriber.Tail(text);
         Assert.Equal("..." + new string('x', 500), tail);
         Assert.Equal(503, tail.Length);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("[]", false)]
+    [InlineData("{\"model\":\"large\"}", false)]
+    [InlineData("{\"transcription\":\"kein Array\"}", false)]
+    [InlineData("{\"transcription\":[]}", false)]
+    [InlineData("{ not json", false)]
+    [InlineData("{\"transcription\":[{\"timestamps\":{\"from\":\"00:00:00,000\",\"to\":\"00:00:02,500\"},\"text\":\"Hallo\"}]}", true)]
+    public void HasTranscriptJson_RequiresAParsedTranscriptionWithSegments(string? json, bool expected)
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        if (json is not null)
+        {
+            File.WriteAllText(baseName + ".json", json);
+        }
+
+        Assert.Equal(expected, Transcriber.HasTranscriptJson(baseName));
+    }
+
+    [Fact]
+    public void HasTranscriptJson_AnUnreadableFileIsNoTranscript()
+    {
+        using var dir = new TempDir();
+        var baseName = Path.Combine(dir.Path, "transcript");
+        File.WriteAllText(baseName + ".json", TranscriptJson("Hallo"));
+        using var locked = new FileStream(baseName + ".json", FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Assert.False(Transcriber.HasTranscriptJson(baseName));
+    }
+
+    [Fact]
+    public void WithoutTimings_DropsTheTimingLinesAndKeepsTheRest()
+    {
+        var output = "whisper_init_state: kv self size = 83.89 MB\r\nerror: boom\r\nwhisper_print_timings: total time = 1 ms\r\n  whisper_print_timings: load time = 2 ms\n";
+        Assert.Equal("whisper_init_state: kv self size = 83.89 MB\r\nerror: boom\r\n", Transcriber.WithoutTimings(output));
     }
 }

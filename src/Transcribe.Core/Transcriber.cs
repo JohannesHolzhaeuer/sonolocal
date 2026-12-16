@@ -272,6 +272,14 @@ public static class Transcriber
         var previousTranscript = File.Exists(transcript) && new FileInfo(transcript).Length > 0
             ? File.ReadAllText(transcript)
             : null;
+        // a fresh transcription must not mistake an older JSON for whisper's
+        // result (the timing file and the exit-code check below read it)
+        if (previousTranscript is null)
+        {
+            Provisioner.TryDelete(transcriptBase + ".json");
+            Provisioner.TryDelete(transcriptBase + ".tsv");
+        }
+
         try
         {
             int rc;
@@ -296,7 +304,17 @@ public static class Transcriber
                             liveTranscript.Append(text).Append('\n');
                             var preview = DeduplicateRepeatedLines(liveTranscript.ToString());
                             // The real output file grows with every completed whisper segment.
-                            File.WriteAllText(transcript, preview);
+                            // whisper writes the same file itself at the end: when that
+                            // write is in progress (the last segment), this one is skipped -
+                            // whisper's is complete.
+                            try
+                            {
+                                File.WriteAllText(transcript, preview);
+                            }
+                            catch (IOException)
+                            {
+                            }
+
                             onOutput!(preview);
                         }
                     },
@@ -314,9 +332,17 @@ public static class Transcriber
                 output = stdout + "\n" + stderr;
             }
 
+            if (rc != 0 && !HasTranscriptJson(transcriptBase))
+            {
+                throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(WithoutTimings(output))}");
+            }
+
             if (rc != 0)
             {
-                throw new ProcessingException($"whisper failed (exit code {rc}): {Tail(output)}");
+                // whisper wrote a complete transcript and then exited with an
+                // error (a teardown problem of the tool): the transcript is
+                // used, the exit code is reported
+                milestone($"whisper exited with code {rc} after writing the whole transcript - the transcript is used ({Tail(WithoutTimings(output), 200)})");
             }
 
             if (!File.Exists(transcript) || new FileInfo(transcript).Length == 0)
@@ -392,5 +418,49 @@ public static class Transcriber
     {
         var text = output.Trim();
         return text.Length <= maxChars ? text : "..." + text[^maxChars..];
+    }
+
+    /// <summary>
+    /// Whether whisper's JSON output (<c>&lt;transcriptBase&gt;.json</c>) is
+    /// a complete transcript: it parses and holds at least one segment. A
+    /// whisper run that exited with an error after writing it produced
+    /// everything the app needs.
+    /// </summary>
+    public static bool HasTranscriptJson(string transcriptBase)
+    {
+        var jsonPath = transcriptBase + ".json";
+        if (!File.Exists(jsonPath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(jsonPath));
+            return document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && document.RootElement.TryGetProperty("transcription", out var segments)
+                && segments.ValueKind == System.Text.Json.JsonValueKind.Array
+                && segments.GetArrayLength() > 0;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            // unreadable (open elsewhere): no transcript
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The output without whisper's timing lines (<c>whisper_print_timings:
+    /// ...</c>): they end every whisper run, successful or not, and would
+    /// fill the tail of an error message that is meant to show the error.
+    /// </summary>
+    public static string WithoutTimings(string output)
+    {
+        var lines = output.Split('\n').Where(line => !line.TrimStart().StartsWith("whisper_print_timings:", StringComparison.Ordinal));
+        return string.Join('\n', lines);
     }
 }
