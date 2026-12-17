@@ -35,6 +35,7 @@ public static class SummaryCardPrompt
             "{\n" +
             "  \"title\": \"short title, max 10 words\",\n" +
             "  \"subtitle\": \"one sentence of context (omit when not needed)\",\n" +
+            "  \"tags\": [\"3 to 6 short tags: the topic, the kind of recording and the people involved (one to three words each)\"],\n" +
             "  \"overview\": \"2 to 4 sentences summarizing the recording; name everyone who speaks in it (use the names the transcript uses)\",\n" +
             "  \"sections\": [\n" +
             "    {\n" +
@@ -58,6 +59,7 @@ public static class SummaryCardPrompt
             "tasks lists the todos (who does what); open_points lists the open questions.\n" +
             "- Use 2 to 4 sections and pick the tone that fits the section (e.g. warn for a new problem, success for what is resolved).\n" +
             "- badges and items are short and optional (at most 3 of each); use at most 3 stats and at most 4 tasks.\n" +
+            "- tags name what the recording is about, what kind of recording it is and who takes part: 3 to 6 tags of one to three words each, in " + inLanguage + ".\n" +
             "- next_steps lists what happens next, in order (at most 4); open_points lists what is still open or undecided (at most 4).\n" +
             "- tasks name who does what; next_steps name what happens when and who is responsible for it (an empty assignee when the transcript names nobody). Keep each entry to one sentence.\n" +
             "- If the transcript has no figures, decisions, action items, next steps or open points, omit the matching arrays.\n" +

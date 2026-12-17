@@ -66,6 +66,44 @@
                 <TextBlock Text="Add audio files ..." FontSize="14" VerticalAlignment="Center" />
             </StackPanel>
         </Button>
+        <!-- the search over the library (see LibrarySearch): the words of the
+             search box match a recording's title, its file name and its full
+             text (summary and transcript); a #word matches its tags by the
+             start; the tag buttons (each tag with the number of recordings
+             carrying it) and the status box narrow the result further -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SearchBox" Header="Search" PlaceholderText="Words to find; #tag for a tag"
+                     IsSpellCheckEnabled="False" TextChanged="OnSearchChanged" />
+            <ComboBox x:Name="StatusFilter" Grid.Column="1" Header="Status"
+                      SelectionChanged="OnStatusChanged">
+                <x:String>All</x:String>
+                <x:String>Finished</x:String>
+                <x:String>Open</x:String>
+            </ComboBox>
+        </Grid>
+        <ScrollViewer MaxHeight="70" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="TagList">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <!-- pressed = the library is filtered by the tag -->
+                        <ToggleButton Content="{Binding Label}" IsChecked="{Binding IsChecked, Mode=TwoWay}"
+                                      FontSize="12" Padding="10,3" CornerRadius="12" Margin="0,0,6,4"
+                                      Checked="OnTagToggled" Unchecked="OnTagToggled"
+                                      AutomationProperties.Name="{Binding Tag}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+        <TextBlock x:Name="ResultsText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
         <!-- the tiles wrap into rows of fixed-width columns (like a book
              shelf); the items are the cards -->
         <ItemsControl x:Name="LibraryList"
@@ -139,6 +177,10 @@
                                          the settings of the steps that still run -->
                                     <TextBlock Grid.Row="4" Text="{Binding ProfileText}" FontSize="12" Opacity="0.7"
                                                TextTrimming="CharacterEllipsis" />
+                                    <!-- the tags of the summary card (the search's #words
+                                         and the tag buttons match them) -->
+                                    <TextBlock Grid.Row="5" Text="{Binding TagsText}" FontSize="12" Opacity="0.7"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Top" />
                                     <!-- the tile's actions: icons only; the tooltips
                                          and the UI Automation names say what they do -->
                                     <StackPanel Grid.Row="6" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">

@@ -393,6 +393,37 @@ public class SummaryCardTests
     }
 
     [Fact]
+    public void Parse_KeepsTheTagsTrimmedUniqueAndBounded()
+    {
+        var longTag = "#" + new string('x', 50);
+        var card = SummaryCardParser.Parse(
+            "{\"title\": \"T\", \"sections\": [], \"tags\": [\" Rueckenschmerzen \", \"Konsultation\", \"konsultation\", \""
+            + longTag + "\", \"a\\nb\", \" \", \"7\", \"8\", \"9\", \"10\", \"11\"]}")!;
+        // trimmed, a repeated tag dropped (without case), cut to 40 characters,
+        // line breaks replaced, blanks dropped, at most 8
+        Assert.Equal(["Rueckenschmerzen", "Konsultation", longTag[..40], "a b", "7", "8", "9", "10"], card.Tags);
+
+        Assert.Empty(SummaryCardParser.Parse(FullCard)!.Tags); // a card without the field
+        Assert.Empty(SummaryCardParser.Parse("{\"title\": \"T\", \"tags\": \"Rueckenschmerzen\", \"sections\": []}")!.Tags); // not an array
+        Assert.Empty(SummaryCardParser.Parse("{\"title\": \"T\", \"tags\": [1, null], \"sections\": []}")!.Tags); // no strings
+        Assert.Empty(SummaryCardParser.Parse("{\"title\": \"T\", \"tags\": [], \"sections\": []}")!.Tags);
+        Assert.Empty(new SummaryCard("t", null, "", [], [], [], null, [], null, []).Tags); // a constructed card's default
+    }
+
+    [Fact]
+    public void Markdown_AndHtml_ShowTheTags()
+    {
+        var card = new SummaryCard("Title", null, "Overview", [], [], [], null, [], null, []) { Tags = ["A", "B c"] };
+        Assert.Contains("Tags: A · B c\n", SummaryCardMarkdown.Render(card));
+        var html = SummaryCardHtml.Render(card with { Tags = ["A", "<b>"] });
+        Assert.Contains("<div class=\"tags\"><span class=\"tag\">A</span><span class=\"tag\">&lt;b&gt;</span></div>", html);
+
+        var plain = new SummaryCard("Title", null, "Overview", [], [], [], null, [], null, []);
+        Assert.DoesNotContain("Tags:", SummaryCardMarkdown.Render(plain));
+        Assert.DoesNotContain("class=\"tags\"", SummaryCardHtml.Render(plain));
+    }
+
+    [Fact]
     public void ThePrompt_NamesTheFiveThingsTheCardDoes()
     {
         // the standard prompt states the goals explicitly, in the user's words
@@ -402,6 +433,9 @@ public class SummaryCardTests
         Assert.Contains("sections list the important points", SummaryCardPrompt.CardInstructions);
         Assert.Contains("tasks lists the todos", SummaryCardPrompt.CardInstructions);
         Assert.Contains("open_points lists the open questions", SummaryCardPrompt.CardInstructions);
+        Assert.Contains("\"tags\": [\"3 to 6 short tags", SummaryCardPrompt.CardInstructions); // the tags of the library
+        Assert.Contains("- tags name what the recording is about", SummaryCardPrompt.CardInstructions);
+        Assert.Contains("one to three words each, in the transcript's language.", SummaryCardPrompt.CardInstructions);
     }
 
     [Fact]

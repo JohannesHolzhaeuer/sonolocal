@@ -51,6 +51,40 @@ public class RecordingLibraryTests
         new(name, AudioEnhance: enhance, SpeakerAttribution: attribution, SpellingCorrection: spelling);
 
     [Fact]
+    public void Entry_CarriesTheCardTagsAsAText()
+    {
+        using var lib = new Library();
+        lib.RecordingFile("tagged", "tagged.flac");
+        lib.RecordingFile("plain", "plain.flac");
+        lib.RecordingFile("bare", "bare.flac");
+        lib.RecordingFile("tagged", "summary.json",
+            "{\"title\": \"T\", \"tags\": [\"Rueckenschmerzen\", \"Konsultation\"], \"sections\": []}");
+        lib.RecordingFile("plain", "summary.json", Card);
+
+        var entries = RecordingLibrary.List(lib.RecordingsDir);
+        var tagged = entries.Single(e => e.Id == "tagged");
+        Assert.Equal("Rueckenschmerzen\nKonsultation", tagged.TagsText);
+        Assert.Equal(["Rueckenschmerzen", "Konsultation"], tagged.Tags);
+        var plain = entries.Single(e => e.Id == "plain");
+        Assert.Equal("", plain.TagsText); // a card without tags
+        Assert.Empty(plain.Tags);
+        Assert.Empty(entries.Single(e => e.Id == "bare").Tags); // no card at all
+    }
+
+    [Fact]
+    public void FullText_IsTheSummaryAndTheTranscript()
+    {
+        using var lib = new Library();
+        lib.RecordingFile("meeting", "meeting.flac");
+        var entry = RecordingLibrary.Find(lib.RecordingsDir, "meeting")!;
+        Assert.Equal("", RecordingLibrary.FullText(entry)); // neither file exists
+        lib.RecordingFile("meeting", "summary.md", "the summary");
+        lib.RecordingFile("meeting", "transcript.txt", "the transcript");
+        Assert.Contains("the summary", RecordingLibrary.FullText(entry));
+        Assert.Contains("the transcript", RecordingLibrary.FullText(entry));
+    }
+
+    [Fact]
     public void List_IsEmptyWithoutARecordingsDirectory()
     {
         using var tmp = new TempDir();

@@ -54,7 +54,15 @@ public sealed record SummaryCard(
     [property: JsonPropertyName("next_steps_heading")] string? NextStepsHeading,
     [property: JsonPropertyName("next_steps")] IReadOnlyList<CardStep> NextSteps,
     [property: JsonPropertyName("open_points_heading")] string? OpenPointsHeading,
-    [property: JsonPropertyName("open_points")] IReadOnlyList<string> OpenPoints);
+    [property: JsonPropertyName("open_points")] IReadOnlyList<string> OpenPoints)
+{
+    /// <summary>
+    /// The short tags of the recording (its topics, its kind and the people
+    /// involved, see <see cref="SummaryCardPrompt.Schema"/>): the tags the
+    /// recordings library shows, filters and searches by. Empty without any.
+    /// </summary>
+    public IReadOnlyList<string> Tags { get; init; } = [];
+}
 
 /// <summary>
 /// Parses the LLM's card JSON into a <see cref="SummaryCard"/>, tolerating the
@@ -87,6 +95,12 @@ public static class SummaryCardParser
 
     /// <summary>Longest string kept from the model output (defends against runaway generations).</summary>
     public const int MaxTextLength = 2000;
+
+    /// <summary>Maximum number of tags kept.</summary>
+    public const int MaxTags = 8;
+
+    /// <summary>Longest tag kept (a tag is a keyword, not a sentence).</summary>
+    public const int MaxTagLength = 40;
 
     public static SummaryCard? Parse(string raw) => Parse(raw, out _);
 
@@ -142,7 +156,10 @@ public static class SummaryCardParser
             GetString(root, "next_steps_heading"),
             nextSteps,
             GetString(root, "open_points_heading"),
-            openPoints);
+            openPoints)
+        {
+            Tags = GetTags(root),
+        };
     }
 
     /// <summary>
@@ -410,6 +427,33 @@ public static class SummaryCardParser
         return result;
     }
 
+    /// <summary>
+    /// The card's tags: the model's <c>tags</c> strings (trimmed, each cut to
+    /// <see cref="MaxTagLength"/>, line breaks replaced by blanks), without a
+    /// repeated tag (compared without case: the first spelling is kept), at
+    /// most <see cref="MaxTags"/>.
+    /// </summary>
+    private static List<string> GetTags(JsonElement root)
+    {
+        var result = new List<string>();
+        foreach (var tag in GetStrings(root, "tags", int.MaxValue))
+        {
+            var kept = (tag.Length > MaxTagLength ? tag[..MaxTagLength] : tag).Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (result.Contains(kept, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            result.Add(kept);
+            if (result.Count == MaxTags)
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+
     private static CardTone GetTone(JsonElement element)
     {
         var name = GetString(element, "tone");
@@ -561,6 +605,11 @@ public static class SummaryCardMarkdown
         if (card.Subtitle is { Length: > 0 })
         {
             builder.Append('*').Append(card.Subtitle).Append("*\n");
+        }
+
+        if (card.Tags.Count > 0)
+        {
+            builder.Append("Tags: ").Append(string.Join(" · ", card.Tags)).AppendLine();
         }
 
         if (card.Overview.Length > 0)
