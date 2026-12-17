@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.18.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.17.0...v0.18.0) (2026-12-17)
+
+
+### Features
+
+* add next steps and open points to the summary card ([#129](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/129)) ([27de75a](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/27de75a273850bf52aa6415f02ac73385ef7b156))
+* add the Microsoft Store MSIX flavor ([#121](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/121)) ([8442830](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/8442830c9f7accd2b2ab1a8ab71bfdd36bee1245))
+* delete recordings to the Recycle Bin ([#122](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/122)) ([f66c154](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f66c154f138f87f5214b1b8c63b6823de62985cc))
+* delete recordings to the Recycle Bin ([#123](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/123)) ([ff1cdd7](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/ff1cdd7c820c0af8a989f0778360a93407a0c580))
+* export the summary card as PowerPoint and PDF, show the image after a run ([#132](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/132)) ([dba44dd](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/dba44dd8a06fe4799a3b7fdbde4a4303003f9d97))
+* find a model on Hugging Face and sign in with the account ([#142](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/142)) ([0e17495](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/0e174957248fc96bcecb319d11e36702d7d656c4))
+* library tiles, detail view, usage bars, resuming at a step and local-only inference ([#136](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/136)) ([9b42634](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/9b42634c81a6919638414699785d3f4b1964de5a))
+* render the summary card as an editable PowerPoint slide ([#131](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/131)) ([0115550](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/011555084072bc309803af5f65587b19a0820162))
+* reset a recording to re-process it from the first step ([#135](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/135)) ([9c2a7f5](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/9c2a7f5bf6fe0b611b3a63e8b1f544afa2d325da))
+* set the language of the summary card ([#134](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/134)) ([748ec6b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/748ec6b82e4454040ab0e9530f73f412d76c1044))
+* show the diarization stages on the speaker attribution progress bar ([#130](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/130)) ([65c497a](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/65c497a7c4a0640bb097031eb5cc383c1f76b55f))
+* state the five goals of the summary card in the standard prompt ([#133](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/133)) ([e18750b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/e18750bb9d7aa7c76e5c79e2ca5bfedd87cf8b95))
+* summarize recordings as a structured summary card ([#124](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/124)) ([00babdc](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/00babdc994473a96542a4a2fc3069891bb92b876))
+* the recordings button in the title bar and the profile of a recording from its tile ([#137](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/137)) ([8226860](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/82268603d7f94c3d2a6bc2712c6553c7dabd31c4))
+
+
+### Bug Fixes
+
+* a complete whisper transcript survives the tool's exit code ([#141](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/141)) ([f408660](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/f40866060316dbc5aaf4c0c313e7ac174e2dca30))
+* fit the processing page into a maximized window ([#125](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/125)) ([ccbe324](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/ccbe324a2bcc94b39f99f3281f2e4b25ebd7d80a))
+* keep recordings on their profile when it is renamed ([#128](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/128)) ([ecd8650](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/ecd8650358262a08c5b13549fdc2a47d21684e5f))
+* keep the processing page inside a maximized window ([#126](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/126)) ([28f1057](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/28f10577b2b4f2f1ccf5d6438e2896514215fa08))
+* stop whisper repetition loops and let profiles set the speaker count ([#127](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/127)) ([00d8ba6](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/00d8ba640d33cb35ac357fc5bb90fe5a35874e8e))
+* the card picture is rendered in seconds with its stages as progress ([#140](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/140)) ([a4d9246](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/a4d9246b933b291d758c011c3a596fb5b11e3a7f))
+* the profile editor as stacked setting cards with the switch at the end ([#138](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/138)) ([af3d89f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/af3d89f43a56402995ca89353a87dcd2d3a13b6d))
+* the run clock follows the real pace of a step ([#139](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/139)) ([594761b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/594761b0d11b6d64a8bcbf98801bfb3215501987))
+
+
+### Refactoring
+
+* resolve the analyzer warnings of the Hugging Face code ([#143](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/143)) ([13cad7b](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/13cad7bbf3a17a33de9758a27c496f2a6ac031eb))
+
 ## [0.17.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.16.0...v0.17.0) (2026-12-13)
 
 
