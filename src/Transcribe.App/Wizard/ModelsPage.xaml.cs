@@ -27,6 +27,8 @@ public sealed partial class ModelsPage : WizardPage
     {
         InitializeComponent();
         _window = window;
+        Search.ModelAdded += OnModelAdded;
+        Search.SettingsChanged += OnSettingsChanged;
     }
 
     public override string Title => "Models & inference";
@@ -42,10 +44,12 @@ public sealed partial class ModelsPage : WizardPage
         var settings = AppState.Load(context.BaseDir);
         context.SummaryLanguage = settings?.SummaryLanguage;
         context.ModelsDir = settings?.ModelsDir ?? ModelStore.ModelsRoot(context.BaseDir);
+        context.HubModels = settings?.HubModels ?? [];
         ModelDirBox.Text = context.ModelsDir;
         // the recommendation follows the profiles' languages (the recording
         // language is a profile setting now)
         _recommendation = Models.Recommend(context.System, context.Backend, Profile.RecommendationLanguage(settings?.Profiles ?? []));
+        Search.Load(context.BaseDir, context.ModelsDir, context.System.RamGb, context.LlamaBackend);
 
         _loading = true;
         // the summary language: the operating system's language first, then the catalog (without auto)
@@ -54,7 +58,7 @@ public sealed partial class ModelsPage : WizardPage
             .Concat(Models.Languages.Where(l => l.Code != "auto").Select(l => new ComboItem(l.Name, l.Code)))
             .ToList();
         WhisperBox.ItemsSource = Models.WhisperModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
-        LlamaBox.ItemsSource = Models.LlamaModels.Select(m => new ComboItem(m.Name, m.File)).ToList();
+        LlamaBox.ItemsSource = Models.All("llama", context.HubModels).Select(m => new ComboItem(m.Name, m.File)).ToList();
         Select(SummaryLanguageBox, context.SummaryLanguage ?? "");
         Select(WhisperBox, settings?.WhisperModel ?? _recommendation.Whisper.File);
         Select(LlamaBox, settings?.LlamaModel ?? _recommendation.Llama.File);
@@ -147,10 +151,38 @@ public sealed partial class ModelsPage : WizardPage
             + Describe("LLM", _context.LlamaModel, _context.LlamaBackend);
     }
 
-    private static string Describe(string label, string? file, string backend)
+    /// <summary>Describes a model: its needs and its speed on the backend (a searched model resolves through the context's searched models).</summary>
+    private string Describe(string label, string? file, string backend)
     {
-        var model = Models.Resolve(label == "whisper" ? "whisper" : "llama", file ?? "");
+        var model = Models.Resolve(label == "whisper" ? "whisper" : "llama", file ?? "", _context?.HubModels);
         return $"{label}: {model.Name} — ~{model.RamGb:0.0} GiB working set, {model.Estimate(backend)}";
+    }
+
+    /// <summary>A model downloaded through the Hugging Face search: it is offered and selected.</summary>
+    private void OnModelAdded(object? sender, ModelInfo model)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        // the search saved the model in the settings; the context takes them over
+        context.HubModels = AppState.Load(context.BaseDir)?.HubModels ?? [];
+        LlamaBox.ItemsSource = Models.All("llama", context.HubModels).Select(m => new ComboItem(m.Name, m.File)).ToList();
+        Select(LlamaBox, model.File);
+        ApplyAndValidate();
+    }
+
+    /// <summary>Changed saved settings of the search (a renewed sign-in token, an added model) reach the context.</summary>
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        context.HfToken = settings.HfToken;
+        context.HubModels = settings.HubModels;
     }
 
     private static void Select(ComboBox box, string value)

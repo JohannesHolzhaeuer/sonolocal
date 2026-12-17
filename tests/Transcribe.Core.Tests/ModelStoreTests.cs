@@ -464,4 +464,55 @@ public class ModelStoreTests
                 Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(path));
                 Assert.False(File.Exists(path + ".part"));
             }
+
+            [Fact]
+            public async Task EnsureAsync_ChecksASearchedModelsShardsAgainstTheHubsHashes()
+            {
+                using var dir = new TempDir();
+                var model = new ModelInfo(
+                    "llama", "M", "o/r", "M-00001-of-00002.gguf", 8f, 7f, 8f, 60f, "Hugging Face: o/r")
+                {
+                    Revision = "abc",
+                    AdditionalFiles = ["M-00002-of-00002.gguf"],
+                    Hashes = new Dictionary<string, string> { ["M-00001-of-00002.gguf"] = "one", ["M-00002-of-00002.gguf"] = "two" },
+                };
+                var urls = new List<Uri?>();
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (url, dest, _, _) =>
+                    {
+                        urls.Add(url);
+                        File.WriteAllBytes(dest, [1]);
+                        return Task.FromResult(dest.EndsWith("00001-of-00002.gguf.part", StringComparison.Ordinal) ? "one" : "nope");
+                    });
+
+                var exc = await Assert.ThrowsAsync<ProvisionException>(
+                    () => store.EnsureAsync(model, cancellationToken: TestContext.Current.CancellationToken));
+
+                Assert.Contains("checksum mismatch for M-00002-of-00002.gguf: expected two, got nope", exc.Message);
+                Assert.Equal(
+                [
+                    new Uri("https://huggingface.co/o/r/resolve/abc/M-00001-of-00002.gguf"),
+                    new Uri("https://huggingface.co/o/r/resolve/abc/M-00002-of-00002.gguf"),
+                ], urls);
+                Assert.True(File.Exists(store.ModelPath(model))); // the first shard passed
+            }
+
+            [Fact]
+            public async Task EnsureAsync_ASearchedModelWithoutListedHashesIsNotChecked()
+            {
+                using var dir = new TempDir();
+                var model = new ModelInfo("llama", "M", "o/r", "M.gguf", 1f, 1f, 1f, 1f) { Revision = "abc" };
+                var store = new ModelStore(
+                    dir.Path,
+                    downloadFile: (_, dest, _, _) =>
+                    {
+                        File.WriteAllBytes(dest, [1]);
+                        return Task.FromResult("whatever");
+                    });
+
+                var path = await store.EnsureAsync(model, cancellationToken: TestContext.Current.CancellationToken);
+
+                Assert.True(File.Exists(path));
+            }
         }

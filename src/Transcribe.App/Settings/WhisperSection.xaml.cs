@@ -57,7 +57,7 @@ public sealed partial class WhisperSection : SettingsSection
         var settings = state.Settings;
         var recommended = Models.Recommend(
             state.System, state.WhisperBackend, Profile.RecommendationLanguage(settings?.Profiles ?? [])).Whisper;
-        var selected = Models.Resolve("whisper", settings?.WhisperModel ?? recommended.File);
+        var selected = Models.Resolve("whisper", settings?.WhisperModel ?? recommended.File, settings?.HubModels);
         _loading = true;
         ModelBox.SelectedItem = ModelBox.Items.OfType<ModelChoice>().FirstOrDefault(c => c.Model.File == selected.File);
         _loading = false;

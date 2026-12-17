@@ -49,8 +49,8 @@ public sealed partial class DonePage : WizardPage
         if (context.System is { } system)
         {
             lines.Add($"backend:   whisper {context.WhisperBackend} / llama {context.LlamaBackend}");
-            lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel)}");
-            lines.Add($"llama:     {ModelName("llama", context.LlamaModel)}");
+            lines.Add($"whisper:   {ModelName("whisper", context.WhisperModel, context.HubModels)}");
+            lines.Add($"llama:     {ModelName("llama", context.LlamaModel, context.HubModels)}");
             lines.Add($"speakers:  {(context.SpeakerAttribution ? "on (pyannote)" : "off")}");
             lines.Add($"summary:   {SummaryLanguageName(context.SummaryLanguage)}");
             lines.Add($"whisper + llama installed under: {Path.Combine(context.BaseDir, "tools")}");
@@ -65,8 +65,8 @@ public sealed partial class DonePage : WizardPage
 
     public override bool CanGoForward(SetupContext context) => context.System is not null;
 
-    private static string ModelName(string family, string? file) =>
-        file is null ? "recommendation" : Models.Resolve(family, file).Name;
+    private static string ModelName(string family, string? file, IReadOnlyList<ModelInfo> hub) =>
+        file is null ? "recommendation" : Models.Resolve(family, file, hub).Name;
 
     /// <summary>The summary language line: the chosen language, or the operating system's one when none is set.</summary>
     private static string SummaryLanguageName(string? code) =>

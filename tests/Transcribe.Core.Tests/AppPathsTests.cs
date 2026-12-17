@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Transcribe.Core;
 
 namespace Transcribe.Core.Tests;
@@ -46,7 +47,10 @@ public class AppStateTests
             @"D:\recordings", "usb", @"E:\NOTES_DEVICE", "ggml-small.bin", "Qwen3-8B-Q4_K_M.gguf", "doctor",
             "osteochondroma, pain therapy", true, "hf_abc123", true, Source: "local",
             ModelsDir: @"E:\models",
-            SummaryLanguage: "en")
+            SummaryLanguage: "en",
+            HfRefreshToken: "hf_rt",
+            HfExpiresAt: DateTimeOffset.Parse("2026-12-16T13:00:00Z"),
+            HfUser: "jane")
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
             {
@@ -58,6 +62,15 @@ public class AppStateTests
                     "German doctors", "de", "doctor", "osteochondroma", true,
                     ["Mutter", "Dr. Weber"], true, SpellingCorrection: true,
                     SummaryPrompt: "Summarize the medical findings and treatment plan."),
+            ],
+            HubModels =
+            [
+                new ModelInfo("llama", "M-Q4_K_M.gguf", "o/r", "M-Q4_K_M.gguf", 8f, 7f, 8f, 60f, "Hugging Face: o/r")
+                {
+                    Revision = "abc",
+                    AdditionalFiles = ["M-Q4_K_M-00002-of-00002.gguf"],
+                    Hashes = new Dictionary<string, string> { ["M-Q4_K_M.gguf"] = "aa" },
+                },
             ],
         }, dir.Path);
         var settings = AppState.Load(dir.Path)!;
@@ -86,7 +99,23 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(19, AppState.SchemaVersion);
+        Assert.Equal(20, AppState.SchemaVersion);
+        Assert.Equal("hf_rt", settings.HfRefreshToken);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-16T13:00:00Z"), settings.HfExpiresAt);
+        Assert.Equal("jane", settings.HfUser);
+
+        var hub = Assert.Single(settings.HubModels);
+        Assert.Equal("M-Q4_K_M.gguf", hub.Name);
+        Assert.Equal("o/r", hub.Repo);
+        Assert.Equal("abc", hub.Revision);
+        Assert.Equal("M-Q4_K_M.gguf", hub.File);
+        Assert.Equal(8, hub.ParamsB);
+        Assert.Equal(7, hub.RamGb);
+        Assert.Equal(8, hub.CpuFactor);
+        Assert.Equal(60, hub.GpuFactor);
+        Assert.Equal("Hugging Face: o/r", hub.Note);
+        Assert.Equal(["M-Q4_K_M-00002-of-00002.gguf"], hub.AdditionalFiles);
+        Assert.Equal("aa", hub.HashOf("M-Q4_K_M.gguf"));
     }
 
     [Fact]
@@ -1263,5 +1292,91 @@ public class AppStateTests
                 // best-effort restore on CI
             }
         }
+    }
+
+    [Fact]
+    public void Load_Schema19_HasNoSignInAndNoSearchedModels()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """{"schema": 19, "recordings_dir": "D:\\recordings", "hf_token": "hf_pasted"}""");
+
+        var settings = AppState.Load(dir.Path)!;
+
+        Assert.Equal("hf_pasted", settings.HfToken);
+        Assert.Null(settings.HfRefreshToken);
+        Assert.Null(settings.HfExpiresAt);
+        Assert.Null(settings.HfUser);
+        Assert.Empty(settings.HubModels);
+    }
+
+    [Fact]
+    public void Load_SkipsUnusableSearchedModelsAndToleratesDamagedFields()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """
+            {"schema": 20, "recordings_dir": "D:\\recordings", "hub_models": [
+              "nope",
+              {"name": "no repo", "file": "f.gguf"},
+              {"name": "no file", "repo": "o/r"},
+              {"name": "M.gguf", "repo": "o/r", "file": "M.gguf", "revision": "", "files": "oops"},
+              {"name": "dup.gguf", "repo": "o/r", "file": "dup.gguf", "params_b": "x", "ram_gb": 7},
+              {"name": "other", "repo": "o/r", "file": "dup.gguf"},
+              {"name": "N.gguf", "repo": "p/q", "file": "N.gguf", "revision": "rev", "params_b": 1.5,
+               "files": [{"path": "N.gguf", "sha256": "ff"}, "x", {"path": ""}, {"path": "N-2.gguf"}, {"path": 1}]}
+            ]}
+            """);
+
+        var settings = AppState.Load(dir.Path)!;
+        Assert.Equal(20, AppState.SchemaVersion);
+
+        Assert.Equal(3, settings.HubModels.Count);
+        var m = settings.HubModels[0];
+        Assert.Equal(("llama", "M.gguf", "o/r", "M.gguf", 0f, 0f, 0f, 0f, ""), (m.Family, m.Name, m.Repo, m.File, m.ParamsB, m.RamGb, m.CpuFactor, m.GpuFactor, m.Note));
+        Assert.Equal("main", m.Revision);
+        Assert.Empty(m.AdditionalFiles);
+        Assert.Empty(m.Hashes);
+        Assert.Equal(("dup.gguf", 7f), (settings.HubModels[1].File, settings.HubModels[1].RamGb));
+
+        var n = settings.HubModels[2];
+        Assert.Equal("rev", n.Revision);
+        Assert.Equal(1.5f, n.ParamsB);
+        Assert.Equal(new[] { "N-2.gguf" }, n.AdditionalFiles);
+        Assert.Equal("ff", n.HashOf("N.gguf"));
+        Assert.Null(n.HashOf("N-2.gguf"));
+    }
+
+    [Fact]
+    public void Load_DropsUnreadableSignInFields()
+    {
+        using var dir = new TempDir();
+        File.WriteAllText(
+            Path.Combine(dir.Path, AppState.FileName),
+            """{"schema": 20, "recordings_dir": "D:\\recordings", "hf_refresh_token": 7, "hf_expires_at": "soon", "hf_user": 9}""");
+
+        var settings = AppState.Load(dir.Path)!;
+
+        Assert.Null(settings.HfRefreshToken);
+        Assert.Null(settings.HfExpiresAt);
+        Assert.Null(settings.HfUser);
+    }
+
+    [Fact]
+    public void Save_WritesTheSearchedModelsWithoutNulls()
+    {
+        using var dir = new TempDir();
+        var model = new ModelInfo("llama", "M.gguf", "o/r", "M.gguf", 8f, 7f, 8f, 60f, "note") { Revision = "abc" };
+
+        AppState.Save(new AppSettings(@"D:\recordings", "ble", null, null, null) { HubModels = [model] }, dir.Path);
+
+        using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir.Path, AppState.FileName)));
+        var written = document.RootElement.GetProperty("hub_models")[0];
+        Assert.Equal("M.gguf", written.GetProperty("name").ToString());
+        Assert.Equal("abc", written.GetProperty("revision").ToString());
+        Assert.Equal(JsonValueKind.Null, written.GetProperty("files")[0].GetProperty("sha256").ValueKind);
+        Assert.Equal(JsonValueKind.Null, document.RootElement.GetProperty("hf_expires_at").ValueKind);
     }
 }

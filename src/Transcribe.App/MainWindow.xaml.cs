@@ -90,7 +90,15 @@ public sealed partial class MainWindow : Window
             // the summary card image is rendered offline right after the summary
             cardImageRenderer: CardImageRenderer.RenderAsync,
             // the step that is about to run: the processing page shows its output only
-            stepStarted: update => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowStepStarted(update)));
+            stepStarted: update => DispatcherQueue.TryEnqueue(() => _workbenchCurrent?.ShowStepStarted(update)),
+            // a model added through the Hugging Face search may come from a
+            // gated repository: the run's downloads go as the signed-in user
+            // (the token is read when a download starts, so a renewed one is used)
+            seams: new RecordingService.RecordingServiceSeams
+            {
+                DownloadFile = (url, dest, progress, token) => Provisioner.DefaultDownloadFileAuthorized(
+                    url, HuggingFaceHub.Authorization(_workbenchContext.HfToken), dest, progress, token),
+            });
 
         _wizardPages =
         [
@@ -311,6 +319,7 @@ public sealed partial class MainWindow : Window
         _workbenchContext.AudioEnhance = settings?.AudioEnhance ?? true;
         _workbenchContext.SpeakerAttribution = settings?.SpeakerAttribution ?? false;
         _workbenchContext.HfToken = settings?.HfToken;
+        _workbenchContext.HubModels = settings?.HubModels ?? [];
         _workbenchContext.Profiles = settings?.Profiles ?? [];
         _workbenchContext.DeviceBackend = settings?.Backend ?? "ble";
         _workbenchContext.Mount = settings?.Mount;

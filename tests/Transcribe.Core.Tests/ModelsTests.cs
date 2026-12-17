@@ -266,6 +266,51 @@ public class ModelsTests
     }
 
     [Fact]
+    public void Resolve_FindsASearchedModelAfterTheCatalog()
+    {
+        var searched = new ModelInfo("llama", "Mistral-7B-Q4_K_M.gguf", "o/r", "Mistral-7B-Q4_K_M.gguf", 7f, 6f, 9f, 70f, "Hugging Face: o/r")
+        {
+            Revision = "abc",
+            Hashes = new Dictionary<string, string> { ["Mistral-7B-Q4_K_M.gguf"] = "ff" },
+        };
+        var llamaOfAnotherFamily = new ModelInfo("whisper", "w", "o/w", "w", 1f, 1f, 1f, 1f);
+
+        Assert.Equal("o/r", Models.Resolve("llama", "Mistral-7B-Q4_K_M.gguf", [searched, llamaOfAnotherFamily]).Repo);
+        Assert.Equal("Qwen3 14B", Models.Resolve("llama", "Qwen3-14B-Q4_K_M.gguf", [searched]).Name);
+        Assert.Equal("local", Models.Resolve("llama", "my-model-Q4_K_M.gguf", [searched]).Repo);
+        // a model of another family does not answer for a whisper file of the same name
+        Assert.Equal("local", Models.Resolve("whisper", llamaOfAnotherFamily.File, [llamaOfAnotherFamily with { Family = "llama" }]).Repo);
+        Assert.Equal("main", Models.Resolve("llama", "Qwen3-14B-Q4_K_M.gguf").Revision);
+        Assert.Null(Models.Resolve("llama", "Qwen3-14B-Q4_K_M.gguf").HashOf("other.gguf"));
+        Assert.Equal("500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
+            Models.Resolve("llama", "Qwen3-14B-Q4_K_M.gguf").HashOf("Qwen3-14B-Q4_K_M.gguf"));
+    }
+
+    [Fact]
+    public void All_ListsTheCatalogThenTheSearchedModelsOfTheFamily()
+    {
+        var searched = new ModelInfo("llama", "M.gguf", "o/r", "M.gguf", 1f, 1f, 1f, 1f);
+        var whisper = new ModelInfo("whisper", "w", "o/w", "w", 1f, 1f, 1f, 1f);
+
+        var llama = Models.All("llama", [whisper, searched]);
+
+        Assert.Equal(Models.LlamaModels.Count + 1, llama.Count);
+        Assert.Same(searched, llama[^1]);
+        Assert.Equal(Models.WhisperModels, Models.All("whisper", [searched]));
+        Assert.Equal(Models.LlamaModels, Models.All("llama"));
+    }
+
+    [Fact]
+    public void DownloadUrl_UsesTheRevision()
+    {
+        var searched = new ModelInfo("llama", "M.gguf", "o/r", "sub/M.gguf", 1f, 1f, 1f, 1f) { Revision = "abc" };
+
+        Assert.Equal("https://huggingface.co/o/r/resolve/abc/sub/M.gguf", searched.DownloadUrl.ToString());
+        Assert.Equal("https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+            Models.Resolve("llama", "Qwen3-8B-Q4_K_M.gguf").DownloadUrl.ToString());
+    }
+
+    [Fact]
     public void Catalog_ListsAllModelsWithEstimates()
     {
         var lines = Models.Catalog();
