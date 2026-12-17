@@ -842,7 +842,7 @@ public class DiarizationTests
         Assert.Equal(15.0, profiles[0].TotalSeconds);
         Assert.Equal(10.0, profiles[1].TotalSeconds);
         Assert.Equal(["Speaker 1", "Speaker 2"], profiles.Select(p => p.Label).ToArray());
-        Assert.All(profiles, p => Assert.Empty(p.SampleLines));
+        Assert.All(profiles, p => Assert.Equal([Diarization.NoTextSample], p.SampleLines));
     }
 
     [Fact]
@@ -900,7 +900,26 @@ public class DiarizationTests
             new SpeakerSegment("SPEAKER_01", 2, 4),
         ];
         var profiles = Diarization.SpeakerProfiles(lines, segments);
-        Assert.Empty(profiles[0].SampleLines); // only an empty line
+        Assert.Equal([Diarization.NoTextSample], profiles[0].SampleLines); // only an empty line
         Assert.Equal(["a line"], profiles[1].SampleLines);
+    }
+
+    [Fact]
+    public void SpeakerProfiles_SpeakerWithoutALineGetsItsLongestTurnToListen()
+    {
+        TranscriptLine[] lines = [new TranscriptLine(0, 10, "one long line of the first speaker")];
+        SpeakerSegment[] segments =
+        [
+            new SpeakerSegment("SPEAKER_00", 0, 10),
+            new SpeakerSegment("SPEAKER_01", 2, 3),
+            new SpeakerSegment("SPEAKER_01", 5, 7),
+        ];
+        var profiles = Diarization.SpeakerProfiles(lines, segments);
+        Assert.Equal(["one long line of the first speaker"], profiles[0].SampleLines);
+        Assert.Equal([Diarization.NoTextSample], profiles[1].SampleLines);
+        var clip = Assert.Single(profiles[1].Samples!);
+        Assert.Equal(Diarization.NoTextSample, clip.Text);
+        Assert.Equal((5.0, 7.0), (clip.Start, clip.End)); // the longest of the speaker's turns
+        Assert.Equal(3.0, profiles[1].TotalSeconds);
     }
 }
