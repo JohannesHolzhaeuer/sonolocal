@@ -409,7 +409,7 @@ public sealed partial class MainWindow : Window
         NextButtonIcon.Symbol = symbol;
     }
 
-    // the only page you can go back from is the file list, to the source page
+    // the pages that go back return to the recordings library: the file list and a recording's details
     private static int WorkbenchBackTarget() => 0;
 
     private void OnRestartRequested(object? sender, EventArgs e)
@@ -590,10 +590,18 @@ public sealed partial class MainWindow : Window
 
     // -- navigation bar -----------------------------------------------------------
 
-    private void OnBack(object sender, RoutedEventArgs e)
+    private void OnBack(object sender, RoutedEventArgs e) => GoBack();
+
+    /// <summary>
+    /// Back, for the nav bar's Back button and the mouse Back button alike:
+    /// the settings page returns to the page it came from (discarding any
+    /// unsaved changes made on the profiles section); the wizard goes to its
+    /// previous page; the file list and a recording's details return to the
+    /// recordings library. The library and the processing page have no page
+    /// to go back to (a run on the processing page is not interrupted).
+    /// </summary>
+    private void GoBack()
     {
-        // the settings page: Back returns to the page it came from
-        // (discarding any unsaved changes made on the profiles section)
         if (_settingsOpen)
         {
             _ = CloseSettingsAsync();
@@ -606,8 +614,11 @@ public sealed partial class MainWindow : Window
             {
                 _ = ShowWizardPage(_wizardIndex - 1);
             }
+
+            return;
         }
-        else if (_workbenchIndex == FileListIndex)
+
+        if (_workbenchIndex == FileListIndex || _workbenchIndex == DetailIndex)
         {
             _ = EnterWorkbench(WorkbenchBackTarget());
         }
@@ -762,7 +773,7 @@ public sealed partial class MainWindow : Window
         await ShowWizardPage(0);
     }
 
-    // -- minimum window size -------------------------------------------------------------
+    // -- window procedure hook: minimum size and the mouse Back button -------------
 
     // The window has no XAML MinWidth/MinHeight (a WinUI 3 gap), and below a
     // certain size the layout falls apart: the pages span the window's full
@@ -798,12 +809,25 @@ public sealed partial class MainWindow : Window
 
     private const int GWLP_WNDPROC = -4;
     private const uint WM_GETMINMAXINFO = 0x0024;
+    private const uint WM_XBUTTONDOWN = 0x020B;
+    private const int XBUTTON1 = 1; // the mouse Back button (XBUTTON2 is Forward)
 
     // both rooted so the GC never collects the hook while it is installed
     private static WndProc? _minSizeHook;
     private static WndProc? _previousWndProc;
     private static int _minTrackWidth;
     private static int _minTrackHeight;
+
+    /// <summary>
+    /// What the mouse Back button does (the window's Back action); WinUI 3
+    /// has no event for the extra mouse buttons, so the window procedure
+    /// hook below reports the press.
+    /// </summary>
+    private static Action? _mouseBack;
+
+    // the subclass of the content's input site child window (rooted like the size hook)
+    private static WndProc? _mouseBackHook;
+    private static WndProc? _previousMouseBackWndProc;
 
     /// <summary>
     /// The window starts maximized: the pages are built to span the window's
@@ -819,10 +843,12 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Installs the minimum-size hook once the window is fully up: WinUI
-    /// replaces the window procedure during activation, so the previous proc
-    /// must be captured only after the first frame (installing during the
-    /// constructor would forward messages to a transient bootstrap proc).
+    /// Installs the window procedure hook once the window is fully up (the
+    /// minimum size and the mouse Back button, see
+    /// <see cref="MinSizeWndProc"/>): WinUI replaces the window procedure
+    /// during activation, so the previous proc must be captured only after
+    /// the first frame (installing during the constructor would forward
+    /// messages to a transient bootstrap proc).
     /// </summary>
     private async void StartMinSizeHook()
     {
@@ -848,12 +874,55 @@ public sealed partial class MainWindow : Window
                 _minTrackHeight = (int)(MinHeightDiu * scale);
                 _previousWndProc = Marshal.GetDelegateForFunctionPointer<WndProc>(
                     GetWindowLongPtr(hwnd, GWLP_WNDPROC));
+                // the mouse Back button goes back on the UI thread (a window
+                // procedure runs on it, but outside XAML's own input handling)
+                // the mouse Back button arrives at the window under the pointer: the
+                // input site child window of the content, not the top-level window
+                // (a window procedure runs on the UI thread, but outside XAML's own
+                // input handling, so the Back action is queued onto it)
+                _mouseBack = () => DispatcherQueue.TryEnqueue(GoBack);
+                EnumChildWindows(hwnd, (child, _) =>
+                {
+                    if (ClassName(child) != "InputSiteWindowClass")
+                    {
+                        return true;
+                    }
+
+                    _previousMouseBackWndProc = Marshal.GetDelegateForFunctionPointer<WndProc>(
+                        GetWindowLongPtr(child, GWLP_WNDPROC));
+                    _mouseBackHook = MouseBackWndProc;
+                    SetWindowLongPtr(child, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_mouseBackHook));
+                    return false;
+                }, IntPtr.Zero);
                 _minSizeHook = MinSizeWndProc;
                 SetWindowLongPtr(hwnd, GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_minSizeHook));
             });
 
             await Task.Delay(200).ConfigureAwait(true);
         }
+    }
+
+    private static IntPtr MouseBackWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        // the mouse Back button: the high word of wParam names the button
+        if (msg == WM_XBUTTONDOWN && (int)(((long)wParam >> 16) & 0xFFFF) == XBUTTON1)
+        {
+            _mouseBack?.Invoke();
+            return IntPtr.Zero;
+        }
+
+        return _previousMouseBackWndProc is null
+            ? DefWindowProcPtr(hWnd, msg, wParam, lParam)
+            : _previousMouseBackWndProc(hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>The window's registered class name (the content's input site child window is told apart by it).</summary>
+    private static string ClassName(IntPtr hwnd)
+    {
+        var name = new char[256];
+        // the return value is the length of the copied name (0 without one)
+        var length = GetClassName(hwnd, name, name.Length);
+        return length > 0 ? new string(name, 0, length) : string.Empty;
     }
 
     private static IntPtr MinSizeWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
@@ -884,5 +953,13 @@ public sealed partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+    private delegate bool EnumChildProc(IntPtr child, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool EnumChildWindows(IntPtr parent, EnumChildProc proc, IntPtr lParam);
+
+    [DllImport("user32.dll", EntryPoint = "GetClassNameW", CharSet = CharSet.Unicode)]
+    private static extern int GetClassName(IntPtr hWnd, [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.U2)] char[] name, int max);
 
 }
