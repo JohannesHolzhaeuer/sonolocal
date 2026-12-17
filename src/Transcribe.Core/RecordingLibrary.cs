@@ -1,3 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+
 namespace Transcribe.Core;
 
 /// <summary>
@@ -26,7 +29,18 @@ public sealed record LibraryEntry(
     bool HasImage,
     string PdfPath,
     bool HasDerived,
-    string? ProfileName = null);
+    string? ProfileName = null)
+{
+    /// <summary>
+    /// The tags of the recording's summary card (see <see cref="SummaryCard.Tags"/>)
+    /// as one text, one tag per line: a text (not a list) so two entries of
+    /// the same recording compare equal. Empty without a card or without tags.
+    /// </summary>
+    public string TagsText { get; init; } = "";
+
+    /// <summary>The tags of the recording (the lines of <see cref="TagsText"/>); empty without any.</summary>
+    public IReadOnlyList<string> Tags => TagsText.Length == 0 ? [] : TagsText.Split('\n');
+}
 
 /// <summary>
 /// The recordings library: every recording of the recordings directory with
@@ -136,7 +150,9 @@ public static class RecordingLibrary
 
         // the card's title names the recording once there is a card
         var card = Recordings.SummaryCardPath(recordingsDir, id);
-        var title = NonEmpty(card) ? SummaryCardParser.Parse(File.ReadAllText(card))?.Title : null;
+        var parsed = NonEmpty(card) ? SummaryCardParser.Parse(File.ReadAllText(card)) : null;
+        var title = parsed?.Title;
+        var tags = parsed is null ? [] : parsed.Tags;
         var audio = Recordings.FindAudio(recordingsDir, id);
         var image = Recordings.SummaryImagePath(recordingsDir, id);
         return new LibraryEntry(
@@ -155,7 +171,32 @@ public static class RecordingLibrary
             NonEmpty(image),
             Recordings.SummaryPdfPath(recordingsDir, id),
             RecordingResetter.DerivedFiles(recordingsDir, id).Count > 0,
-            saved?.Profile);
+            saved?.Profile)
+        {
+            TagsText = tags.Count > 0 ? string.Join("\n", tags) : "",
+        };
+    }
+
+    /// <summary>
+    /// The text a full-text search matches a recording's entry against: the
+    /// summary (<c>summary.md</c>) and the transcript (<c>transcript.txt</c>)
+    /// of the recording, each when it exists (a recording without either
+    /// gives an empty text). Reading the files is the operating system's
+    /// work, so this seam is excluded from the coverage.
+    /// </summary>
+    [ExcludeFromCodeCoverage]
+    public static string FullText(LibraryEntry entry)
+    {
+        var builder = new StringBuilder();
+        foreach (var path in new[] { entry.SummaryPath, Path.Combine(entry.DirectoryPath, "transcript.txt") })
+        {
+            if (NonEmpty(path))
+            {
+                builder.AppendLine(File.ReadAllText(path));
+            }
+        }
+
+        return builder.ToString();
     }
 
     /// <summary>True when the file exists and is not empty.</summary>
