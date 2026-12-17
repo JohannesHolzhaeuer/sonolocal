@@ -85,7 +85,7 @@ public sealed class HuggingFaceAccount(
     {
         var fields = new Dictionary<string, string> { ["client_id"] = ClientId, ["scope"] = Scopes };
         var body = await _postForm(DeviceUrl, fields, cancellationToken).ConfigureAwait(false);
-        var root = JsonDocument.Parse(body).RootElement;
+        var root = JsonElement.Parse(body);
         return new DeviceAuthorization(
             root.GetProperty("device_code").GetString()!,
             root.GetProperty("user_code").GetString()!,
@@ -223,7 +223,7 @@ public sealed class HuggingFaceAccount(
     /// </summary>
     private async Task<HuggingFaceCredential> CredentialFrom(string body, CancellationToken cancellationToken)
     {
-        var root = JsonDocument.Parse(body).RootElement;
+        var root = JsonElement.Parse(body);
         if (HuggingFaceHub.Text(root, "access_token") is { Length: > 0 } accessToken)
         {
             var refresh = HuggingFaceHub.Text(root, "refresh_token");
@@ -242,8 +242,8 @@ public sealed class HuggingFaceAccount(
     {
         try
         {
-            var root = JsonDocument.Parse(await _fetch(
-                UserInfoUrl, HuggingFaceHub.Authorization(accessToken), cancellationToken).ConfigureAwait(false)).RootElement;
+            var root = JsonElement.Parse(await _fetch(
+                UserInfoUrl, HuggingFaceHub.Authorization(accessToken), cancellationToken).ConfigureAwait(false));
             var name = root.TryGetProperty("preferred_username", out var preferred) && preferred.ValueKind == JsonValueKind.String
                 ? preferred.GetString()
                 : null;
@@ -263,7 +263,7 @@ public sealed class HuggingFaceAccount(
         }
     }
 
-    private HubException Expired() => new("the sign-in code expired: start the sign-in again", "expired_token");
+    private static HubException Expired() => new("the sign-in code expired: start the sign-in again", "expired_token");
 
     private const int DefaultExpiresIn = 900;
     private const int DefaultInterval = 5;

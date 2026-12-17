@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Transcribe.Core;
 
@@ -128,7 +129,7 @@ public class HuggingFaceHubTests
             """);
 
         Assert.Equal(2, models.Count);
-        Assert.Equal(new[] { "x.gguf" }, models[0].GgufFiles);
+        Assert.Equal(["x.gguf"], models[0].GgufFiles);
         Assert.Empty(models[1].GgufFiles);
     }
 
@@ -177,11 +178,11 @@ public class HuggingFaceHubTests
             new HubFile("big/model-q4_k_m.GGUF", 1000, null),
         ]);
 
-        Assert.Equal(new[] { "model-q4_k_m.GGUF", "Model-Q8_0.gguf", "Model-UD-IQ4_XS.gguf" }, versions.Select(v => v.Name));
+        Assert.Equal(["model-q4_k_m.GGUF", "Model-Q8_0.gguf", "Model-UD-IQ4_XS.gguf"], versions.Select(v => v.Name));
         Assert.Equal(1000, versions[0].Size);
         Assert.Equal(6100, versions[2].Size);
         Assert.Equal(
-            new[] { "big/Model-UD-IQ4_XS-00001-of-00002.gguf", "big/Model-UD-IQ4_XS-00002-of-00002.gguf" },
+            ["big/Model-UD-IQ4_XS-00001-of-00002.gguf", "big/Model-UD-IQ4_XS-00002-of-00002.gguf"],
             versions[2].Files.Select(f => f.Path));
     }
 
@@ -307,7 +308,7 @@ public class HuggingFaceHubTests
         Assert.Equal("unsloth/Qwen3-GGUF", entry.Repo);
         Assert.Equal("abc", entry.Revision);
         Assert.Equal("Qwen3-8B-UD-Q4_K_XL-00001-of-00002.gguf", entry.File);
-        Assert.Equal(new[] { "Qwen3-8B-UD-Q4_K_XL-00002-of-00002.gguf" }, entry.AdditionalFiles);
+        Assert.Equal(["Qwen3-8B-UD-Q4_K_XL-00002-of-00002.gguf"], entry.AdditionalFiles);
         Assert.Equal(8, entry.ParamsB);
         Assert.Equal(7, entry.RamGb, 1e-5);
         Assert.Equal(8, entry.CpuFactor, 1e-4);
@@ -330,7 +331,7 @@ public class HuggingFaceHubTests
             new HubFile("v-00002-of-00002.gguf", 1024L * 1024 * 1024, null)]);
 
         // formatted in the running culture, like the catalog's own figures
-        Assert.Equal(string.Format(expected, 7.0, ramGb), HuggingFaceHub.Verdict(version, ramGb));
+        Assert.Equal(string.Format(CultureInfo.CurrentCulture, expected, 7.0, ramGb), HuggingFaceHub.Verdict(version, ramGb));
     }
 
     [Fact]

@@ -113,7 +113,7 @@ public sealed class HuggingFaceHub(HubFetch? fetch = null)
         var url = $"{Endpoint}/api/models/{repository}/revision/{revision}?blobs=true";
         var body = await _fetch(new Uri(url), Authorization(token), cancellationToken).ConfigureAwait(false);
         var files = new List<HubFile>();
-        foreach (var sibling in JsonDocument.Parse(body).RootElement.GetProperty("siblings").EnumerateArray())
+        foreach (var sibling in JsonElement.Parse(body).GetProperty("siblings").EnumerateArray())
         {
             if (sibling.ValueKind == JsonValueKind.Object && Text(sibling, "rfilename") is { } path && IsModelFile(path))
             {
@@ -270,7 +270,7 @@ public sealed class HuggingFaceHub(HubFetch? fetch = null)
     public static IReadOnlyList<HubModel> ParseModels(string body)
     {
         var models = new List<HubModel>();
-        foreach (var element in JsonDocument.Parse(body).RootElement.EnumerateArray())
+        foreach (var element in JsonElement.Parse(body).EnumerateArray())
         {
             if (ParseModel(element) is { } model)
             {
@@ -393,7 +393,7 @@ public sealed class HuggingFaceHub(HubFetch? fetch = null)
     {
         try
         {
-            var root = JsonDocument.Parse(body).RootElement;
+            var root = JsonElement.Parse(body);
             return root.ValueKind == JsonValueKind.Object && Text(root, "error") is { Length: > 0 } code
                 ? code
                 : null;
