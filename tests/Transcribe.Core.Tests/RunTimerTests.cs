@@ -56,10 +56,168 @@ public class RunTimerTests
         // the transcription took longer than estimated: nothing of it is left, the rest stays
         Assert.Equal(60, timer.RemainingSeconds(Start.AddMinutes(3)));
 
-        // the summary starts: the transcription's estimate is gone for good
-        timer.StepStarted(ProcessingStep.Summarize, Start.AddMinutes(4));
-        Assert.Equal(45, timer.RemainingSeconds(Start.AddMinutes(4).AddSeconds(15)));
-        Assert.Equal(255 + 45, timer.TotalSeconds(Start.AddMinutes(4).AddSeconds(15)));
+        // the summary starts after the transcription's estimated time: the
+        // transcription's estimate is gone for good (the run is on schedule:
+        // the summary's estimate is not scaled)
+        timer.StepStarted(ProcessingStep.Summarize, Start.AddMinutes(2));
+        Assert.Equal(45, timer.RemainingSeconds(Start.AddMinutes(2).AddSeconds(15)));
+        Assert.Equal(135 + 45, timer.TotalSeconds(Start.AddMinutes(2).AddSeconds(15)));
+    }
+
+    // -- the real pace of the run ---------------------------------------------------------
+
+    [Fact]
+    public void StepProgress_TheStepsPaceProjectsItsEnd()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        // the model loads (no progress), then the step reports 10 % and 20 %:
+        // 10 % took 100 s, so the other 80 % take 800 s - ten times the estimate
+        timer.StepProgress(null, Start.AddSeconds(30));
+        timer.StepProgress(10, Start.AddSeconds(100));
+        timer.StepProgress(20, Start.AddSeconds(200));
+
+        // 300 s in: 700 s of the step are left by its pace (its estimate would be over
+        // long ago), and the summary counts fivefold (the pace factor's maximum)
+        Assert.Equal(700 + 60 * RunTimer.MaxPaceFactor, timer.RemainingSeconds(Start.AddSeconds(300)));
+        // the projected end counts down between the reports
+        Assert.Equal(600 + 60 * RunTimer.MaxPaceFactor, timer.RemainingSeconds(Start.AddSeconds(400)));
+        Assert.Equal(400 + 900, timer.TotalSeconds(Start.AddSeconds(400)));
+    }
+
+    [Fact]
+    public void StepProgress_ScalesTheLaterStepsByTheRunsPace()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        // 10 % per 20 s: the step takes 200 s, twice its estimate
+        timer.StepProgress(10, Start.AddSeconds(20));
+        timer.StepProgress(20, Start.AddSeconds(40));
+
+        // 140 s of the step are left (by its pace and by its doubled estimate alike), the summary takes twice its estimate
+        Assert.Equal(140 + 120, timer.RemainingSeconds(Start.AddSeconds(60)));
+    }
+
+    [Fact]
+    public void StepProgress_OneReportAloneDoesNotPaceTheStep()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        // one report says nothing about the pace (the model loads first): the estimates count
+        timer.StepProgress(50, Start.AddSeconds(90));
+        Assert.Equal(10 + 60, timer.RemainingSeconds(Start.AddSeconds(90)));
+    }
+
+    [Fact]
+    public void StepProgress_ReportsWithoutARunningStepDoNotPace()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+
+        // a step without an estimate reports its progress: nothing is paced
+        timer.StepStarted(ProcessingStep.Enhance, Start);
+        timer.StepProgress(10, Start.AddSeconds(10));
+        timer.StepProgress(20, Start.AddSeconds(20));
+        Assert.Equal(160, timer.RemainingSeconds(Start.AddSeconds(20)));
+
+        // the estimated step starts afterwards: its own reports pace it from scratch
+        timer.StepStarted(ProcessingStep.Transcribe, Start.AddSeconds(30));
+        timer.StepProgress(10, Start.AddSeconds(40));
+        timer.StepProgress(20, Start.AddSeconds(50));
+        Assert.Equal(70 + 60, timer.RemainingSeconds(Start.AddSeconds(60))); // 10 % per 10 s: on schedule
+    }
+
+    [Fact]
+    public void StepProgress_WithoutProgressOrAtZeroThePaceIsDropped()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        timer.StepProgress(10, Start.AddSeconds(100));
+        timer.StepProgress(20, Start.AddSeconds(200));
+        timer.StepProgress(null, Start.AddSeconds(250)); // the step does not tell anymore
+        Assert.Equal(0 + 60, timer.RemainingSeconds(Start.AddSeconds(300)));
+
+        timer.StepProgress(10, Start.AddSeconds(310));
+        timer.StepProgress(20, Start.AddSeconds(320));
+        timer.StepProgress(0, Start.AddSeconds(330)); // the step starts over (a retry)
+        Assert.Equal(60, timer.RemainingSeconds(Start.AddSeconds(340)));
+        timer.StepProgress(-1, Start.AddSeconds(350)); // a negative report is no progress either
+        Assert.Equal(60, timer.RemainingSeconds(Start.AddSeconds(360)));
+    }
+
+    [Fact]
+    public void StepProgress_ReportsAtTheSameMomentOrBackwardsDoNotPace()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        // two reports at the same moment: no time to measure the pace
+        timer.StepProgress(10, Start.AddSeconds(100));
+        timer.StepProgress(20, Start.AddSeconds(100));
+        Assert.Equal(60, timer.RemainingSeconds(Start.AddSeconds(150)));
+
+        // a report behind the first one (5 % after 10 %): no progress to measure the pace
+        timer.StepProgress(5, Start.AddSeconds(200));
+        Assert.Equal(60, timer.RemainingSeconds(Start.AddSeconds(250)));
+    }
+
+    [Fact]
+    public void StepProgress_AboveHundredCountsAsTheWholeStep()
+    {
+        var timer = Timer((ProcessingStep.Transcribe, 100), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+
+        // half the step at 100 s, all of it at 120 s: it takes 120 s (1.2 times its estimate)
+        timer.StepProgress(50, Start.AddSeconds(100));
+        timer.StepProgress(150, Start.AddSeconds(120));
+        Assert.Equal(0 + 60 * 1.2, timer.RemainingSeconds(Start.AddSeconds(130)), 6);
+    }
+
+    [Fact]
+    public void PaceFactor_TheStepsThatAreOverSlowTheLaterOnes()
+    {
+        // the transcription took twice its estimate: the summary counts twice
+        var slow = Timer((ProcessingStep.Transcribe, 120), (ProcessingStep.Summarize, 60));
+        slow.Start(Start);
+        slow.StepStarted(ProcessingStep.Transcribe, Start);
+        slow.StepStarted(ProcessingStep.Summarize, Start.AddSeconds(240));
+        Assert.Equal(120 - 15, slow.RemainingSeconds(Start.AddSeconds(255)));
+        Assert.Equal(255 + 105, slow.TotalSeconds(Start.AddSeconds(255)));
+
+        // a transcription that took ten times its estimate: the summary counts fivefold at most
+        var verySlow = Timer((ProcessingStep.Transcribe, 120), (ProcessingStep.Summarize, 60));
+        verySlow.Start(Start);
+        verySlow.StepStarted(ProcessingStep.Transcribe, Start);
+        verySlow.StepStarted(ProcessingStep.Summarize, Start.AddSeconds(1200));
+        Assert.Equal(60 * RunTimer.MaxPaceFactor - 15, verySlow.RemainingSeconds(Start.AddSeconds(1215)));
+
+        // a transcription that took half its estimate: the estimates stay the floor
+        var fast = Timer((ProcessingStep.Transcribe, 120), (ProcessingStep.Summarize, 60));
+        fast.Start(Start);
+        fast.StepStarted(ProcessingStep.Transcribe, Start);
+        fast.StepStarted(ProcessingStep.Summarize, Start.AddSeconds(60));
+        Assert.Equal(45, fast.RemainingSeconds(Start.AddSeconds(75)));
+    }
+
+    [Fact]
+    public void PaceFactor_AStepWithoutAnEstimateIsNotThePace()
+    {
+        // a step estimated at nothing: it divides by nothing - the estimates stay unscaled
+        var timer = Timer((ProcessingStep.Transcribe, 0), (ProcessingStep.Summarize, 60));
+        timer.Start(Start);
+        timer.StepStarted(ProcessingStep.Transcribe, Start);
+        timer.StepStarted(ProcessingStep.Summarize, Start.AddSeconds(300));
+        Assert.Equal(45, timer.RemainingSeconds(Start.AddSeconds(315)));
     }
 
     [Fact]
