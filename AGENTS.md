@@ -126,7 +126,7 @@ packaging are part of this tree.
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
-│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay
+│   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay; the window-procedure hooks (minimum size, mouse Back button on the content's InputSiteWindowClass child)
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
 │   ├── CardImageRenderer.cs        # summary.json → summary.png + summary.pdf via an off-screen WebView2 (own STA thread)
 │   ├── NativeTrash.cs             # WinRT StorageFolder delete = Recycle Bin (the deleter's trash seam)

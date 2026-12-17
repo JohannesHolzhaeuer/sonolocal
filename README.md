@@ -213,6 +213,14 @@ recordings. A line names the number of recordings shown ("3 of 12
 recordings") or that nothing matches; an empty search shows every recording.
 Each tile names its tags in a line ("Tags: ...") under the profile.
 
+The **mouse Back button** (the side button many mice have) goes back like
+the nav bar's **Back** button: from the audio file list and from a
+recording's details to the recordings library, from the settings page to
+the page underneath and in the setup wizard to the previous page. The
+recordings library and the processing page have nothing to go back to, so
+the button does nothing there — a running transcription is never
+interrupted by it.
+
 The **details view** of a recording shows the summary card as a picture next
 to the readable summary, the recording's profile next to the buttons, with
 icon-only buttons to **export the summary to
