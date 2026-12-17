@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
@@ -9,31 +10,45 @@ namespace Transcribe.App;
 
 /// <summary>
 /// Renders the summary card (<c>summary.json</c>) offline with WebView2 to a
-/// PNG image and a PDF of the same page: an off-screen controller on a hidden
-/// window, on a dedicated STA thread with its own message pump, so it can be
-/// awaited from any thread. The card page is self-contained (no network).
-/// Throws when the outputs could not be rendered; the caller reports that as
-/// a milestone.
+/// PNG image and a PDF of the same page: a controller on an off-screen window
+/// (shown, so WebView2 renders its frames - a window that is never shown gets
+/// no frames and the capture would wait minutes for one - but placed far
+/// outside every monitor, never activated and without a taskbar button), on a
+/// dedicated STA thread with its own message pump, so it can be awaited from
+/// any thread. The stages of the rendering are reported through the <c>stage</c>
+/// callback; a cancelled token or the <see cref="Timeout"/> ends it with an
+/// exception. The card page is self-contained (no network). Throws when the
+/// outputs could not be rendered; the caller reports that as a milestone.
 /// </summary>
 internal static class CardImageRenderer
 {
     private const string MessageFilter = "document.documentElement.scrollHeight";
 
     /// <summary>CSS pixels per inch: the print page size is given in inches.</summary>
-    private const double CssPixelsPerInch = 96d;
+    public const double CssPixelsPerInch = 96d;
+
+    /// <summary>
+    /// How long the whole rendering may take: a render on this machine takes
+    /// about a second (WebView2 starting, the page loading, the capture, the
+    /// PDF); a hung WebView2 ends the run after this time instead of blocking
+    /// it forever.
+    /// </summary>
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
     /// <summary>
     /// Renders the card file <paramref name="cardPath"/> to the image
-    /// <paramref name="imagePath"/> (PNG) and the PDF <paramref name="pdfPath"/>.
+    /// <paramref name="imagePath"/> (PNG) and the PDF <paramref name="pdfPath"/>,
+    /// reporting its stages to <paramref name="stage"/> as it goes.
     /// </summary>
-    public static Task RenderAsync(string cardPath, string imagePath, string pdfPath)
+    public static Task RenderAsync(
+        string cardPath, string imagePath, string pdfPath, Action<CardRenderStage> stage, CancellationToken cancellationToken)
     {
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
             try
             {
-                Render(cardPath, imagePath, pdfPath);
+                Render(cardPath, imagePath, pdfPath, stage, cancellationToken);
                 completion.TrySetResult();
             }
             catch (Exception exc)
@@ -50,8 +65,10 @@ internal static class CardImageRenderer
         return completion.Task;
     }
 
-    private static void Render(string cardPath, string imagePath, string pdfPath)
+    private static void Render(
+        string cardPath, string imagePath, string pdfPath, Action<CardRenderStage> stage, CancellationToken cancellationToken)
     {
+        stage(new CardRenderStage(5, "starting the card renderer (WebView2) ..."));
         var card = SummaryCardParser.Parse(File.ReadAllText(cardPath))
             ?? throw new InvalidOperationException("the summary card is not readable");
         var html = SummaryCardHtml.Render(card);
@@ -62,9 +79,10 @@ internal static class CardImageRenderer
         var userDataFolder = Path.Combine(AppPaths.BaseDir, "webview2");
         Directory.CreateDirectory(userDataFolder);
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", userDataFolder);
-        var environment = Pump(CoreWebView2Environment.CreateAsync());
-        using var window = HiddenWindow.Create();
-        var controller = Pump(environment.CreateCoreWebView2ControllerAsync(
+        var pump = new MessagePump(Timeout, cancellationToken);
+        var environment = pump.Wait(CoreWebView2Environment.CreateAsync());
+        using var window = OffscreenWindow.Create();
+        var controller = pump.Wait(environment.CreateCoreWebView2ControllerAsync(
             CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)window.Handle)));
         try
         {
@@ -74,26 +92,31 @@ internal static class CardImageRenderer
             controller.RasterizationScale = 1.0;
             controller.Bounds = new Rect(0, 0, SummaryCardHtml.Width, 1);
 
+            stage(new CardRenderStage(25, "loading the card page ..."));
             var navigated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             controller.CoreWebView2.NavigationCompleted += (_, args) => navigated.TrySetResult(args.IsSuccess);
             controller.CoreWebView2.NavigateToString(html);
-            if (!Pump(navigated.Task))
+            if (!pump.Wait(navigated.Task))
             {
                 throw new InvalidOperationException("the card page did not load in WebView2");
             }
 
             // Size the viewport to the document so the capture shows the whole card.
-            var height = JsonElement.Parse(Pump(controller.CoreWebView2.ExecuteScriptAsync(MessageFilter))).GetInt32();
+            var height = JsonElement.Parse(pump.Wait(controller.CoreWebView2.ExecuteScriptAsync(MessageFilter))).GetInt32();
             controller.Bounds = new Rect(0, 0, SummaryCardHtml.Width, Math.Max(height, 1));
-            Pump(Task.Delay(150)); // let the resized viewport re-layout before the capture
+            pump.Wait(Task.Delay(150, cancellationToken)); // let the resized viewport re-layout before the capture
 
-            using var stream = File.Create(imagePath);
-            Pump(controller.CoreWebView2.CapturePreviewAsync(
-                CoreWebView2CapturePreviewImageFormat.Png, stream.AsRandomAccessStream()));
+            stage(new CardRenderStage(50, "capturing the picture (summary.png) ..."));
+            using (var stream = File.Create(imagePath))
+            {
+                pump.Wait(controller.CoreWebView2.CapturePreviewAsync(
+                    CoreWebView2CapturePreviewImageFormat.Png, stream.AsRandomAccessStream()));
+            }
 
             // The PDF prints the same loaded page: one page exactly the card's
             // size (no margins, no header/footer) with the tinted panels, so the
             // text stays selectable and the card is not split across pages.
+            stage(new CardRenderStage(85, "printing the PDF (summary.pdf) ..."));
             var print = environment.CreatePrintSettings();
             print.ShouldPrintBackgrounds = true;
             print.ShouldPrintHeaderAndFooter = false;
@@ -103,7 +126,7 @@ internal static class CardImageRenderer
             print.MarginBottom = 0;
             print.MarginLeft = 0;
             print.MarginRight = 0;
-            if (!Pump(controller.CoreWebView2.PrintToPdfAsync(pdfPath, print)))
+            if (!pump.Wait(controller.CoreWebView2.PrintToPdfAsync(pdfPath, print)))
             {
                 throw new InvalidOperationException("the card page could not be printed to PDF");
             }
@@ -115,41 +138,54 @@ internal static class CardImageRenderer
     }
 
     /// <summary>
-    /// Waits for <paramref name="task"/> while dispatching the thread's window
+    /// Waits for WebView2's operations while dispatching the thread's window
     /// messages: WebView2 delivers its completions through them, so a plain
-    /// blocking wait would deadlock.
+    /// blocking wait would deadlock. Every wait ends with an <see
+    /// cref="OperationCanceledException"/> once the token is cancelled, and
+    /// with a <see cref="TimeoutException"/> once <see cref="Timeout"/> passed
+    /// since the pump was created (the whole rendering shares the one deadline).
     /// </summary>
-    private static T Pump<T>(Task<T> task)
+    private sealed class MessagePump(TimeSpan timeout, CancellationToken cancellationToken)
     {
-        while (!task.IsCompleted)
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        public T Wait<T>(Task<T> task)
         {
-            if (PeekMessageW(out var message, IntPtr.Zero, 0, 0, PmRemove))
+            while (!task.IsCompleted)
             {
-                TranslateMessage(ref message);
-                DispatchMessageW(ref message);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_clock.Elapsed > timeout)
+                {
+                    throw new TimeoutException($"the summary card was not rendered within {timeout.TotalSeconds:0} s");
+                }
+
+                if (PeekMessageW(out var message, IntPtr.Zero, 0, 0, PmRemove))
+                {
+                    TranslateMessage(ref message);
+                    DispatchMessageW(ref message);
+                }
+                else
+                {
+                    // waits for input or 50 ms (the result is irrelevant: the loop
+                    // only needs the thread to yield while it keeps pumping)
+                    _ = MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 50, QsAllInput, MwmoInputAvailable);
+                }
             }
-            else
-            {
-                // waits for input or 50 ms (the result is irrelevant: the loop
-                // only needs the thread to yield while it keeps pumping)
-                _ = MsgWaitForMultipleObjectsEx(0, IntPtr.Zero, 50, QsAllInput, MwmoInputAvailable);
-            }
+
+            return task.GetAwaiter().GetResult();
         }
 
-        return task.GetAwaiter().GetResult();
-    }
-
-    private static void Pump(Task task) =>
-        Pump(task.ContinueWith(
+        public void Wait(Task task) => Wait(task.ContinueWith(
             t => { t.GetAwaiter().GetResult(); return true; }, TaskScheduler.Default));
 
-    private static T Pump<T>(IAsyncOperation<T> operation) => Pump(AsTask(operation));
+        public T Wait<T>(IAsyncOperation<T> operation) => Wait(AsTask(operation));
 
-    private static void Pump(IAsyncAction action) => Pump(AsTask(action));
+        public void Wait(IAsyncAction action) => Wait(AsTask(action));
 
-    private static async Task<T> AsTask<T>(IAsyncOperation<T> operation) => await operation;
+        private static async Task<T> AsTask<T>(IAsyncOperation<T> operation) => await operation;
 
-    private static async Task AsTask(IAsyncAction action) => await action;
+        private static async Task AsTask(IAsyncAction action) => await action;
+    }
 
     private const uint PmRemove = 0x0001;
     private const uint QsAllInput = 0x04FF;
@@ -180,13 +216,19 @@ internal static class CardImageRenderer
     private static extern uint MsgWaitForMultipleObjectsEx(uint count, IntPtr handles, uint milliseconds, uint wakeMask, uint flags);
 
     /// <summary>
-    /// A hidden, off-screen top-level window: the parent HWND the WebView2
-    /// controller needs. Never shown; destroyed on dispose.
+    /// An off-screen top-level window: the parent HWND the WebView2 controller
+    /// needs. It is shown (WebView2 renders frames for a shown window only) at
+    /// Windows' minimized-window position, far outside every monitor, as a tool
+    /// window that never takes the focus and has no taskbar button; destroyed
+    /// on dispose.
     /// </summary>
-    private sealed class HiddenWindow : IDisposable
+    private sealed class OffscreenWindow : IDisposable
     {
         private const string ClassName = "TranscribeSummaryCardWindow";
         private const uint WsPopup = 0x80000000;
+        private const uint WsExToolWindow = 0x00000080;
+        private const uint WsExNoActivate = 0x08000000;
+        private const int SwShownoActivate = 4;
         private const int ErrorClassAlreadyExists = 1410;
 
         // static: keeps the marshaled procedure alive while windows use it
@@ -218,6 +260,9 @@ internal static class CardImageRenderer
             uint extendedStyle, string className, string windowName, uint style,
             int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr parameter);
 
+        [DllImport("user32.dll", ExactSpelling = true)]
+        private static extern bool ShowWindow(IntPtr window, int command);
+
         [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
         private static extern bool DestroyWindow(IntPtr window);
 
@@ -232,9 +277,9 @@ internal static class CardImageRenderer
 
         public IntPtr Handle { get; }
 
-        private HiddenWindow(IntPtr handle) => Handle = handle;
+        private OffscreenWindow(IntPtr handle) => Handle = handle;
 
-        public static HiddenWindow Create()
+        public static OffscreenWindow Create()
         {
             var instance = GetModuleHandleW(null);
             var windowClass = new WindowClass
@@ -249,9 +294,10 @@ internal static class CardImageRenderer
                     $"could not register the card renderer window class (error {Marshal.GetLastWin32Error()})");
             }
 
-            // WS_POPUP without WS_VISIBLE: the window exists but is never shown.
+            // A tool window that never activates, at the position Windows puts
+            // minimized windows at (-32000): shown, but nowhere in sight.
             var handle = CreateWindowExW(
-                0, ClassName, ClassName, WsPopup,
+                WsExToolWindow | WsExNoActivate, ClassName, ClassName, WsPopup,
                 -32000, -32000, SummaryCardHtml.Width, 600,
                 IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
             if (handle == IntPtr.Zero)
@@ -260,7 +306,8 @@ internal static class CardImageRenderer
                     $"could not create the card renderer window (error {Marshal.GetLastWin32Error()})");
             }
 
-            return new HiddenWindow(handle);
+            ShowWindow(handle, SwShownoActivate);
+            return new OffscreenWindow(handle);
         }
 
         public void Dispose() => DestroyWindow(Handle);

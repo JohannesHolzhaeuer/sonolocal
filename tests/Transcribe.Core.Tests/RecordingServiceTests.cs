@@ -138,7 +138,7 @@ public class RecordingServiceTests : IDisposable
             Action<LiveOutputUpdate>? liveOutput = null,
             ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
             Func<ToolSpec, ToolStatus>? checkTool = null,
-            Func<string, string, string, Task>? cardImageRenderer = null,
+            CardImageRenderer? cardImageRenderer = null,
             Action<ProcessingStepUpdate>? stepStarted = null)
         {
             _base = new TempDir();
@@ -164,7 +164,7 @@ public class RecordingServiceTests : IDisposable
             Action<double?>? progress, ProcessRunner.StreamingRunner? streaming,
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
             Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
-            Func<ToolSpec, ToolStatus>? checkTool, Func<string, string, string, Task>? cardImageRenderer,
+            Func<ToolSpec, ToolStatus>? checkTool, CardImageRenderer? cardImageRenderer,
             Action<ProcessingStepUpdate>? stepStarted) =>
             new(
                 BaseDir,
@@ -737,8 +737,10 @@ public class RecordingServiceTests : IDisposable
         var rendered = new List<(string Card, string Image, string Pdf)>();
         using var s = new Setup(
             null,
-            cardImageRenderer: (cardPath, imagePath, pdfPath) =>
+            cardImageRenderer: (cardPath, imagePath, pdfPath, stage, _) =>
             {
+                // a stage without a progress listener: its milestone shows, nothing is reported
+                stage(new CardRenderStage(50, "capturing the picture ..."));
                 rendered.Add((cardPath, imagePath, pdfPath));
                 WriteRecordingFile(imagePath, "png");
                 WriteRecordingFile(pdfPath, "pdf");
@@ -755,6 +757,7 @@ public class RecordingServiceTests : IDisposable
         Assert.Equal([(cardPath, imagePath, pdfPath)], rendered);
         Assert.Equal("png", File.ReadAllText(imagePath));
         Assert.Equal("pdf", File.ReadAllText(pdfPath));
+        Assert.Contains("1730000000: capturing the picture ...", s.Milestones);
         Assert.Contains("1730000000: summary card image and PDF written (summary.png, summary.pdf)", s.Milestones);
         Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image/PDF skipped", StringComparison.Ordinal));
     }
@@ -764,7 +767,7 @@ public class RecordingServiceTests : IDisposable
     {
         using var s = new Setup(
             null,
-            cardImageRenderer: (_, imagePath, pdfPath) =>
+            cardImageRenderer: (_, imagePath, pdfPath, _, _) =>
             {
                 WriteRecordingFile(imagePath, "partial");
                 WriteRecordingFile(pdfPath, "partial");
@@ -783,12 +786,76 @@ public class RecordingServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SummarizeAsync_ReportsTheCardRenderingStagesAsMilestonesAndProgress()
+    {
+        var progress = new List<double?>();
+        var stages = new List<CardRenderStage>();
+        using var s = new Setup(
+            null,
+            progress: progress.Add,
+            cardImageRenderer: (cardPath, imagePath, pdfPath, stage, _) =>
+            {
+                foreach (var reported in new[] { new CardRenderStage(25, "loading the card page ..."), new CardRenderStage(85, "printing the PDF ...") })
+                {
+                    stage(reported);
+                    stages.Add(reported);
+                }
+
+                WriteRecordingFile(imagePath, "png");
+                WriteRecordingFile(pdfPath, "pdf");
+                return Task.CompletedTask;
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        await s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: CancellationToken.None);
+
+        // every stage is a milestone of the recording and fills the bar; the written outputs complete it
+        Assert.Contains("1730000000: loading the card page ...", s.Milestones);
+        Assert.Contains("1730000000: printing the PDF ...", s.Milestones);
+        Assert.Equal([null, 25, 85, 100], progress); // indeterminate while the model generates, then the stages
+        Assert.Equal(new CardRenderStage(25, "loading the card page ..."), stages[0]); // a value type: equal by content
+        Assert.NotEqual(new CardRenderStage(25, "capturing the picture ..."), stages[0]);
+        Assert.True(stages[1] == new CardRenderStage(85, "printing the PDF ..."));
+        Assert.True(stages[1] != new CardRenderStage(85, "loading the card page ..."));
+    }
+
+    [Fact]
+    public async Task SummarizeAsync_ACancellationDuringTheCardRenderingEndsTheRun()
+    {
+        var cancelled = new CancellationTokenSource();
+        using var s = new Setup(
+            null,
+            // a cancellable token routes the model through the streaming runner: it answers the card
+            lineStreaming: (_, _, _, _, _) => (0, CardStdout, ""),
+            cardImageRenderer: (_, imagePath, pdfPath, _, _) =>
+            {
+                cancelled.Cancel();
+                WriteRecordingFile(imagePath, "partial");
+                WriteRecordingFile(pdfPath, "partial");
+                return Task.FromException(new OperationCanceledException(cancelled.Token));
+            });
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "TRANSCRIPT");
+        s.ModelRunner.LlamaOutput = CardStdout;
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => s.Service.SummarizeAsync("1730000000", s.Llama, cancellationToken: cancelled.Token));
+
+        // the cancelled run leaves nothing half-made behind
+        Assert.False(File.Exists(Recordings.SummaryPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryCardPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryImagePath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(Recordings.SummaryPdfPath(s.RecordingsDir, "1730000000")));
+        Assert.DoesNotContain(s.Milestones, m => m.Contains("summary card image/PDF skipped", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task SummarizeAsync_DoesNotRenderAnImageForAPlainSummary()
     {
         var rendered = 0;
         using var s = new Setup(
             null,
-            cardImageRenderer: (_, _, _) =>
+            cardImageRenderer: (_, _, _, _, _) =>
             {
                 rendered++;
                 return Task.CompletedTask;
@@ -1534,7 +1601,7 @@ public class RecordingServiceTests : IDisposable
         // as the summary, without the card outputs
         using var s = new Setup(
             null,
-            cardImageRenderer: (_, imagePath, pdfPath) =>
+            cardImageRenderer: (_, imagePath, pdfPath, _, _) =>
             {
                 WriteRecordingFile(imagePath, "png");
                 WriteRecordingFile(pdfPath, "pdf");

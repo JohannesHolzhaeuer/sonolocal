@@ -47,6 +47,24 @@ public enum ProcessingStep
 public sealed record ProcessingStepUpdate(string RecordingId, ProcessingStep Step);
 
 /// <summary>
+/// A stage of the rendering of the summary card's picture and PDF, which the
+/// app's renderer (<see cref="CardImageRenderer"/>) reports while it runs:
+/// the progress of the rendering in percent (0..100) and the line naming the
+/// stage.
+/// </summary>
+public readonly record struct CardRenderStage(double Percent, string Text);
+
+/// <summary>
+/// Renders the picture (<c>summary.png</c>) and the PDF (<c>summary.pdf</c>)
+/// of the summary card from the card file (<c>summary.json</c>): the paths
+/// of the card, the picture and the PDF. The stages of the rendering are
+/// reported to <paramref name="stage"/> as it goes, and a cancelled <paramref
+/// name="cancellationToken"/> ends the rendering with an <see
+/// cref="OperationCanceledException"/>.
+/// </summary>
+public delegate Task CardImageRenderer(string cardPath, string imagePath, string pdfPath, Action<CardRenderStage> stage, CancellationToken cancellationToken);
+
+/// <summary>
 /// Drives the recordings workbench. Recordings are local audio: either already
 /// present in the recordings directory or still on the machine, where an
 /// import moves them into the directory as FLAC (converting non-FLAC sources
@@ -119,11 +137,11 @@ public sealed class RecordingService
     /// <see cref="Recordings.SummaryImagePath"/>) and the PDF
     /// (<c>summary.pdf</c>, see <see cref="Recordings.SummaryPdfPath"/>) from
     /// the card file (<c>summary.json</c>) right after a summary produced a
-    /// card. The arguments are the card path, the image path and the PDF
-    /// path. <see langword="null"/> when nobody renders them. A failure is
-    /// reported as a milestone and never fails the summary itself.
+    /// card; its stages are shown as the run's progress. <see langword="null"/>
+    /// when nobody renders them. A failure is reported as a milestone and
+    /// never fails the summary itself; a cancellation ends the run.
     /// </summary>
-    public Func<string, string, string, Task>? CardImageRenderer { get; }
+    public CardImageRenderer? CardImageRenderer { get; }
 
     /// <summary>
     /// The pipeline step (<see cref="ProcessingStep"/>) that is about to run
@@ -202,7 +220,7 @@ public sealed class RecordingService
         RecordingServiceSeams? seams = null,
         Action<ModelDownloadProgress>? modelDownloadProgress = null,
         Action<LiveOutputUpdate>? liveOutput = null,
-        Func<string, string, string, Task>? cardImageRenderer = null,
+        CardImageRenderer? cardImageRenderer = null,
         Action<ProcessingStepUpdate>? stepStarted = null)
     {
         BaseDir = baseDir;
@@ -391,7 +409,7 @@ public sealed class RecordingService
         PublishLiveOutput(id, LiveOutputKind.Summary,
             File.Exists(outPath) ? File.ReadAllText(outPath) : "");
         if (File.Exists(outPath) && new FileInfo(outPath).Length > 0
-            && await CompleteSummaryAsync(id, outPath).ConfigureAwait(false))
+            && await CompleteSummaryAsync(id, outPath, cancellationToken).ConfigureAwait(false))
         {
             return outPath;
         }
@@ -416,7 +434,7 @@ public sealed class RecordingService
                     onOutput: LiveOutputFor(id, LiveOutputKind.Summary),
                     cancellationToken: cancellationToken, instructions: instructions),
                 cancellationToken).ConfigureAwait(false);
-            await FinalizeSummaryCardAsync(id, localSummary).ConfigureAwait(false);
+            await FinalizeSummaryCardAsync(id, localSummary, cancellationToken).ConfigureAwait(false);
             PublishLiveFile(id, LiveOutputKind.Summary, localSummary);
             return localSummary;
         }
@@ -439,7 +457,7 @@ public sealed class RecordingService
     /// plain text stays and stale card outputs from an earlier run are
     /// removed.
     /// </summary>
-    private async Task FinalizeSummaryCardAsync(string id, string summaryPath)
+    private async Task FinalizeSummaryCardAsync(string id, string summaryPath, CancellationToken cancellationToken)
     {
         var cardPath = Recordings.SummaryCardPath(RecordingsDir, id);
         var card = SummaryCardParser.Parse(File.ReadAllText(summaryPath), out var truncated);
@@ -455,7 +473,7 @@ public sealed class RecordingService
         }
 
         WriteCardFiles(id, summaryPath, cardPath, card);
-        await RenderCardImageAsync(id).ConfigureAwait(false);
+        await RenderCardImageAsync(id, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -470,7 +488,7 @@ public sealed class RecordingService
     /// card but was cut off (it does not parse, or only leniently) is not
     /// finished and is summarized again. Plain text is a finished summary.
     /// </summary>
-    private async Task<bool> CompleteSummaryAsync(string id, string summaryPath)
+    private async Task<bool> CompleteSummaryAsync(string id, string summaryPath, CancellationToken cancellationToken)
     {
         var text = File.ReadAllText(summaryPath);
         var card = SummaryCardParser.Parse(text, out var truncated);
@@ -478,7 +496,7 @@ public sealed class RecordingService
         {
             Milestone($"{id}: completing the summary card outputs");
             WriteCardFiles(id, summaryPath, Recordings.SummaryCardPath(RecordingsDir, id), card);
-            await RenderCardImageAsync(id).ConfigureAwait(false);
+            await RenderCardImageAsync(id, cancellationToken).ConfigureAwait(false);
             return true;
         }
 
@@ -504,10 +522,12 @@ public sealed class RecordingService
 
     /// <summary>
     /// Renders the card image and the PDF through <see cref="CardImageRenderer"/>
-    /// from the card file. A failure is reported as a milestone and never
-    /// fails the summary itself.
+    /// from the card file. The stages of the rendering are reported as the
+    /// run's milestones and its progress (the bar fills while the picture and
+    /// the PDF are made). A failure is reported as a milestone and never fails
+    /// the summary itself; a cancellation propagates.
     /// </summary>
-    private async Task RenderCardImageAsync(string id)
+    private async Task RenderCardImageAsync(string id, CancellationToken cancellationToken)
     {
         if (CardImageRenderer is not { } render)
         {
@@ -518,10 +538,18 @@ public sealed class RecordingService
         var pdfPath = Recordings.SummaryPdfPath(RecordingsDir, id);
         try
         {
-            await render(Recordings.SummaryCardPath(RecordingsDir, id), imagePath, pdfPath).ConfigureAwait(false);
+            await render(
+                Recordings.SummaryCardPath(RecordingsDir, id), imagePath, pdfPath,
+                stage =>
+                {
+                    Milestone($"{id}: {stage.Text}");
+                    Progress?.Invoke(stage.Percent);
+                },
+                cancellationToken).ConfigureAwait(false);
             Milestone($"{id}: summary card image and PDF written (summary.png, summary.pdf)");
+            Progress?.Invoke(100);
         }
-        catch (Exception exc)
+        catch (Exception exc) when (exc is not OperationCanceledException)
         {
             // the image and the PDF are a bonus: the summary stays valid without them
             Provisioner.TryDelete(imagePath);
