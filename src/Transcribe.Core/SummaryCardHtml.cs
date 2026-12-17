@@ -31,6 +31,17 @@ public static class SummaryCardHtml
             builder.Append("<div class=\"subtitle\">").Append(Esc(card.Subtitle)).AppendLine("</div>");
         }
 
+        if (card.Tags.Count > 0)
+        {
+            builder.Append("<div class=\"tags\">");
+            foreach (var tag in card.Tags)
+            {
+                builder.Append("<span class=\"tag\">").Append(Esc(tag)).Append("</span>");
+            }
+
+            builder.AppendLine("</div>");
+        }
+
         if (card.Overview.Length > 0)
         {
             builder.Append("<p class=\"overview\">").Append(Esc(card.Overview)).AppendLine("</p>");
@@ -211,6 +222,8 @@ public static class SummaryCardHtml
         "  font-family: 'Segoe UI', system-ui, sans-serif; color: #1f2430; }" +
         ".title { font-size: 30px; font-weight: 700; line-height: 1.2; margin: 0 0 6px; }" +
         ".subtitle { font-size: 14px; color: #5a6272; margin: 0 0 16px; }" +
+        ".tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }" +
+        ".tag { font-size: 12px; padding: 3px 10px; border-radius: 10px; background: #e3e8f0; color: #3b4252; }" +
         ".overview { font-size: 15px; line-height: 1.55; margin: 0 0 16px; }" +
         ".grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }" +
         ".panel { border-radius: 12px; padding: 18px 20px; }" +

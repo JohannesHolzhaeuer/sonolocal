@@ -639,6 +639,13 @@ public static class Diarization
     public sealed record SpeakerSample(string Text, double Start, double End);
 
     /// <summary>
+    /// The sample text of a speaker that got no transcript line (its turns lie
+    /// within other speakers' lines): its longest turn is offered for playback
+    /// instead, so the speaker can still be heard and named.
+    /// </summary>
+    public const string NoTextSample = "(no transcribed text - listen to hear this speaker)";
+
+    /// <summary>
     /// One speaker of a recording for the naming UI: the raw id, the default
     /// display label, the total speaking time (from the RTTM) and up to three
     /// of the speaker's longest transcript lines (in their original order),
@@ -693,6 +700,12 @@ public static class Diarization
                     .OrderBy(t => t.Index)
                     .Select(t => new SpeakerSample(t.Line.Text, t.Line.Start, t.Line.End))
                     .ToList();
+                if (samples.Count == 0)
+                {
+                    var turn = segments.Where(s => s.Speaker == id).OrderByDescending(s => s.End - s.Start).First();
+                    samples = [new SpeakerSample(NoTextSample, turn.Start, turn.End)];
+                }
+
                 return new SpeakerProfile(
                     id,
                     LabelFor(id),

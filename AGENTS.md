@@ -46,14 +46,18 @@ Distribution & self-provisioning design:
 directory becomes FLAC in per-recording subdirectories. Local inference then
 transcribes it and summarizes it as a
 structured **summary card** (title, tinted sections, badges, key figures,
-tasks; `summary.md` is rendered from `summary.json`), with optional
+tasks, tags; `summary.md` is rendered from `summary.json`), with optional
 speaker attribution/naming, spelling correction and all outputs next to the
 audio. The card is copied to OneNote as a picture and rendered to
 `summary.png`/`summary.pdf` offline with WebView2; recordings can be reset
 (from a chosen step) or deleted to the
 Recycle Bin from the library, the profile of a recording is changed from its
 tile or from the details view (the shared profile dialog), and the details view
-opens from a library tile or at the end of a run. The microphone button in the
+opens from a library tile or at the end of a run. The recordings library
+(the start page) has a search box (words match the title, the file name and
+the full text of the summary and transcript; `#tag` words match the card's
+tags), tag buttons with the number of recordings per tag and a
+finished/open status filter; every tile names its tags. The microphone button in the
 title bar opens the recordings library from every page (a running run is
 cancelled first). The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
@@ -82,7 +86,8 @@ packaging are part of this tree.
 │   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte snapshots (per percent change and per second, with their time)
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
 │   ├── Recordings.cs                # local audio input, per-recording layout and library listing
-│   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths)
+│   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths, tags) + the full text of a recording
+│   ├── LibrarySearch.cs            # the library search: words over title/file name/full text, #tag words and tag buttons, tag counts, status filter
 │   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
 │   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
 │   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries

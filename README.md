@@ -200,6 +200,19 @@ next run takes the profile's settings for the steps that still run (finished
 steps are kept); **Manage profiles ...** opens the profiles settings.
 **Add audio files ...** opens the local input list.
 
+Above the tiles, the library has a **search box**: every word of the search
+text must occur in a recording's title, its audio file's name or its full
+text (the readable summary and the transcript), ignoring case. A word that
+starts with `#` matches the recording's **tags** by their start (`#ruecken`
+finds `Rueckenschmerzen`); plain words also match tags that occur in the
+full text. The **tag buttons** below list every tag of the library with the
+number of recordings carrying it (the most used first); a pressed button
+keeps only the recordings with that tag (several buttons and `#` words must
+all match). The **status** box narrows the result to finished or open
+recordings. A line names the number of recordings shown ("3 of 12
+recordings") or that nothing matches; an empty search shows every recording.
+Each tile names its tags in a line ("Tags: ...") under the profile.
+
 The **mouse Back button** (the side button many mice have) goes back like
 the nav bar's **Back** button: from the audio file list and from a
 recording's details to the recordings library, from the settings page to
@@ -321,7 +334,12 @@ for it when the transcript names one - and the open points) instead of
 free-form prose. The standard prompt states what the card does in so many
 words: summarize the recording, name the speakers (in the overview), list the
 important points (the sections), the todos (the tasks) and the open questions
-(the open points). The readable `summary.md` is rendered from that card, which
+(the open points). The card also carries the recording's **tags**: 3 to 6
+short tags of one to three words naming what the recording is about, what
+kind of recording it is and who takes part (written in the summary
+language); they are shown on the card image, in the summary text and on the
+library tile, and the library's search box and tag buttons find recordings
+by them. The readable `summary.md` is rendered from that card, which
 is also kept as `summary.json`. The card is written in the **summary language**
 chosen on the wizard's Models page — the operating system's language by
 default — including the headings of the next-steps and open-points blocks.
