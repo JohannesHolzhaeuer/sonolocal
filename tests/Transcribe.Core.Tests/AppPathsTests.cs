@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Transcribe.Core;
 
@@ -49,7 +50,7 @@ public class AppStateTests
             ModelsDir: @"E:\models",
             SummaryLanguage: "en",
             HfRefreshToken: "hf_rt",
-            HfExpiresAt: DateTimeOffset.Parse("2026-12-16T13:00:00Z"),
+            HfExpiresAt: DateTimeOffset.Parse("2026-12-16T13:00:00Z", CultureInfo.InvariantCulture),
             HfUser: "jane")
         {
             Files = new Dictionary<string, FileSettings>(StringComparer.Ordinal)
@@ -101,7 +102,7 @@ public class AppStateTests
         Assert.Equal("local", settings.Source);
         Assert.Equal(20, AppState.SchemaVersion);
         Assert.Equal("hf_rt", settings.HfRefreshToken);
-        Assert.Equal(DateTimeOffset.Parse("2026-12-16T13:00:00Z"), settings.HfExpiresAt);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-16T13:00:00Z", CultureInfo.InvariantCulture), settings.HfExpiresAt);
         Assert.Equal("jane", settings.HfUser);
 
         var hub = Assert.Single(settings.HubModels);
@@ -1344,7 +1345,7 @@ public class AppStateTests
         var n = settings.HubModels[2];
         Assert.Equal("rev", n.Revision);
         Assert.Equal(1.5f, n.ParamsB);
-        Assert.Equal(new[] { "N-2.gguf" }, n.AdditionalFiles);
+        Assert.Equal(["N-2.gguf"], n.AdditionalFiles);
         Assert.Equal("ff", n.HashOf("N.gguf"));
         Assert.Null(n.HashOf("N-2.gguf"));
     }

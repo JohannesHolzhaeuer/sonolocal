@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Transcribe.Core;
 
@@ -309,7 +310,7 @@ public class HuggingFaceAccountTests
         var settings = new AppSettings("r", "ble", null, null, null)
         {
             HfRefreshToken = refresh,
-            HfExpiresAt = expiry is null ? null : DateTimeOffset.Parse(expiry),
+            HfExpiresAt = expiry is null ? null : DateTimeOffset.Parse(expiry, CultureInfo.InvariantCulture),
         };
 
         Assert.Equal(expected, HuggingFaceAccount.NeedsRefresh(settings, new DateTimeOffset(2026, 12, 16, 12, 0, 0, TimeSpan.Zero)));
