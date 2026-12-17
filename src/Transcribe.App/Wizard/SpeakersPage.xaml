@@ -14,10 +14,17 @@
             locally through ONNX Runtime. It tries CUDA (NVIDIA) or DirectML (Windows AMD/Intel), with CPU fallback.
         </TextBlock>
 
-        <ToggleSwitch x:Name="EnableSwitch"
-                      Header="Attribute speakers for new recordings"
-                      OnContent="On" OffContent="Off"
-                      Toggled="OnToggled" />
+        <!-- the text in front, the switch at the end (like the settings'
+             setting rows); the switch carries no header or On/Off content -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Attribute speakers for new recordings" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <ToggleSwitch Grid.Column="1" x:Name="EnableSwitch" Style="{StaticResource SettingSwitchStyle}"
+                          Toggled="OnToggled" AutomationProperties.Name="Attribute speakers for new recordings" />
+        </Grid>
 
         <StackPanel x:Name="TokenPanel" Spacing="8" Visibility="Collapsed">
             <TextBlock Text="Hugging Face token" />

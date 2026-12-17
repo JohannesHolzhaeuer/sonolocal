@@ -11,13 +11,23 @@
             </StackPanel>
         </Border>
         <Border Style="{StaticResource SettingsCardStyle}">
-            <StackPanel Spacing="6">
-                <TextBlock Text="Speaker attribution" Style="{StaticResource SettingsCardTitleStyle}" />
-                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
-                           Text="Label the lines of the transcript with the speaker. Names are assigned to the speakers in the naming dialog after a run; a profile can set the number of speakers and the names to suggest. The models are downloaded from Hugging Face with the token of the Huggingface section." />
-                <ToggleSwitch x:Name="AttributionSwitch" OnContent="On" OffContent="Off" Toggled="OnAttributionToggled"
-                              Header="Label the lines with the speaker" />
-            </StackPanel>
+            <!-- the text in front, the switch at the end (the editor's row
+                 look); the switch carries no header or On/Off content -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE716;" />
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="Speaker attribution" Style="{StaticResource SettingTitleStyle}" />
+                    <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                               Text="Label the lines of the transcript with the speaker for recordings without a profile. Names are assigned to the speakers in the naming dialog after a run; a profile can set the number of speakers and the names to suggest. The models are downloaded from Hugging Face with the token of the Hugging Face section." />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="2" x:Name="AttributionSwitch" Style="{StaticResource SettingSwitchStyle}"
+                              Toggled="OnAttributionToggled" AutomationProperties.Name="Speaker attribution" />
+            </Grid>
         </Border>
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Spacing="8">
