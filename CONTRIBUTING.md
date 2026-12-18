@@ -18,8 +18,7 @@ Thanks for your interest in `transcribe`!
 | --- | --- |
 | `src/Sonolocal.Core/` | Platform-neutral setup logic (net11.0) — **all** testable code; imports without WinUI/GPU tooling. |
 | `src/Sonolocal/` | WinUI 3 UI: setup wizard + main view (net11.0-windows, MSIX, x64). Not unit-tested (Codecov-ignored). |
-| `scripts/` | `Test-Mcdc.ps1` (the MC/DC gate) and `New-WingetManifest.ps1` (finishes a release: attach the Store-signed MSIX, publish, open the winget PR). |
-| `winget/` | winget manifest template and README. |
+| `scripts/` | `Test-Mcdc.ps1` (the MC/DC gate). |
 | `tests/Sonolocal.Core.Tests/` | xunit v3 suite + coverlet.msbuild (100 % line-coverage floor). |
 | `Sonolocal.slnx` | Solution; maps the App project to `x64`. |
 | `Directory.Build.props` | Shared build settings + the release version (release-please-managed). |
@@ -94,16 +93,14 @@ committed.
   `.github/workflows/release-please.yml` detects the new version and calls
   `.github/workflows/release-artifact.yml`, which builds and validates the
   **Store submission package** (`.msixupload`) on windows-latest, uploads it
-  as a workflow artifact and creates a **draft** release. It does not
-  publish: the only installable asset is the **Store-signed MSIX**, which only
-  exists after certification. Finishing a release is manual: submit the
-  artifact in Partner Center, wait for certification, then run
-  `scripts/New-WingetManifest.ps1`, which downloads the Store-signed MSIX,
-  attaches it to the draft release, publishes the release and opens the
-  winget pull request. The draft step is required because this repository
-  uses **immutable releases**: once published, assets can no longer be added.
-  No signing secrets are involved (the Store signs the package).
-  release-please optionally
+  as a workflow artifact and creates the GitHub release right away with
+  the Store link at the top of its release notes. The release carries no
+  asset: the app is installed from the Store, and the Store-signed MSIX only
+  exists after certification. Publishing the version in the Store is manual
+  (submit the artifact in Partner Center, Submission > Packages). This
+  repository uses **immutable releases**: once published, assets can no
+  longer be added. No signing secrets are involved (the Store signs the
+  package). release-please optionally
   uses the `holzhaeuer-release` GitHub App
   (repository variable `HOLZHAEUER_RELEASE_APP_ID`, secret
   `HOLZHAEUER_RELEASE_PRIVATE_KEY`).

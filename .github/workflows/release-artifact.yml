@@ -2,13 +2,12 @@ name: release-artifact
 
 # Builds and validates the Microsoft Store submission package (.msixupload) for
 # a release, uploads it as a workflow artifact for the Partner Center
-# submission and creates the GitHub release as a DRAFT.
+# submission and creates the GitHub release with a link to the Store.
 #
-# The only installable MSIX is the one the Store signs during certification,
-# so the release is NOT published from CI: after certification passes, download
-# the Store-signed MSIX from Partner Center (Submission > Packages), attach it
-# to the draft release and publish it. scripts/New-WingetManifest.ps1 does all
-# three and opens the winget pull request.
+# The app is installed from the Microsoft Store: the release carries no
+# installable asset. The Store-signed MSIX only exists after certification and
+# is not distributed through GitHub, so nothing has to be attached later and
+# the release is published right away (published releases are immutable).
 #
 # The package identity is checked in (Package.appxmanifest); the package names
 # derive from the Sonolocal assembly name (Sonolocal_<version>.0_x64.msixupload).
@@ -21,7 +20,7 @@ on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to create the draft release for
+        description: Release tag to build and create the release for
         required: true
         type: string
       sha:
@@ -29,21 +28,20 @@ on:
         required: false
         default: ""
         type: string
-      publish:
-        description: Publish the draft release (only after the Store-signed MSIX was attached)
-        required: false
-        default: false
-        type: boolean
 
-# Manual runs go through release-artifact-manual.yml. The release PR lookup
-# and label swap at the end require pull request read/write permissions.
+# Manual runs go through release-artifact-manual.yml. The release creation and
+# the label swap at the end require the matching permissions.
 permissions:
   contents: write
   pull-requests: write
 
+env:
+  # The Store product page (Partner Center > Product management > Store ID).
+  STORE_URL: https://apps.microsoft.com/detail/9NDH3W46PZLR
+
 jobs:
   build-and-upload:
-    name: Build Store package + draft release
+    name: Build Store package + release
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -125,40 +123,41 @@ jobs:
           if-no-files-found: error
 
       # Git Bash is retained for the release-management steps.
-      - name: Ensure draft release exists
+      - name: Create release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ inputs.tag_name }}
           TARGET_SHA: ${{ inputs.sha }}
+          STORE_URL: ${{ env.STORE_URL }}
         run: |
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            draft=$(gh release view "$TAG_NAME" --json isDraft --jq '.isDraft')
-            if [ "$draft" != "true" ]; then
-              echo "::error::Release $TAG_NAME is already published; cannot attach assets."
-              exit 1
-            fi
-          elif gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq .ref >/dev/null 2>&1; then
-            # Re-attaching to an existing tag must not touch its target commit.
-            gh release create "$TAG_NAME" --draft --title "$TAG_NAME" --generate-notes
-          else
-            target="$TARGET_SHA"
-            if [ -z "$target" ]; then
-              target="$TAG_NAME"
-            fi
-            gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
+            echo "Release $TAG_NAME already exists; nothing to create."
+            exit 0
           fi
-
-      # Only for a manual re-run after the Store-signed MSIX was attached to
-      # the draft release (published releases are immutable).
-      - name: Publish release
-        if: ${{ inputs.publish }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag_name }}
-        run: |
-          gh release edit "$TAG_NAME" --draft=false
+          target="$TARGET_SHA"
+          if [ -z "$target" ]; then
+            target="$TAG_NAME"
+          fi
+          # The Store link leads the notes; the release notes are generated
+          # from the Conventional Commits since the previous release.
+          notes=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG_NAME" -f target_commitish="$target" --jq '.body')
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          {
+            echo "**Install:** [Microsoft Store]($STORE_URL)"
+            echo
+            echo "$notes"
+          } > "$notes_file"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG_NAME" --jq .ref >/dev/null 2>&1; then
+            # The tag exists: create the release from it, without a target
+            # commit (a target_commitish on an existing tag is rejected, and no
+            # token can create a release whose commit range touches workflow
+            # files without the workflow scope).
+            gh release create "$TAG_NAME" --title "$TAG_NAME" --notes-file "$notes_file"
+          else
+            gh release create "$TAG_NAME" --target "$target" --title "$TAG_NAME" --notes-file "$notes_file"
+          fi
 
       - name: Mark the release pull request as tagged
         shell: bash

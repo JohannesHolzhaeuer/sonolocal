@@ -1,26 +1,26 @@
 name: release-artifact (manual)
 
 # Manual trigger for the reusable release-artifact.yml: to rebuild the Store
-# submission package for a tag, or to publish a draft release after the
-# Store-signed MSIX was attached to it (publish=true).
+# submission package for a tag (the release itself is only created when it
+# does not exist yet; a published release is immutable).
 #
 # It is a separate, non-reusable caller workflow on purpose: the calling
 # job explicitly grants the permissions the release steps need
-# (contents:write for creating/publishing the release, pull-requests:write
-# for the label swap) — the documented pattern for reusable workflows.
+# (contents:write for creating the release, pull-requests:write for the
+# label swap) — the documented pattern for reusable workflows.
 #
 # Caveat: no token can create a release whose target_commitish commit range
 # to the default branch head touches .github/workflows files without the
 # workflow scope, which the GITHUB_TOKEN never has (GitHub security rule,
 # 2023-11). For an already released tag, release-artifact.yml therefore
 # creates the release from the tag alone (no target_commitish) — see its
-# "Ensure draft release exists" step.
+# "Create release" step.
 
 on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: Release tag to (re)build the draft release for
+        description: Release tag to (re)build the Store submission package for
         required: true
         type: string
       sha:
@@ -28,15 +28,10 @@ on:
         required: false
         default: ""
         type: string
-      publish:
-        description: Publish the draft release after the Store-signed MSIX was attached
-        required: false
-        default: false
-        type: boolean
 
 jobs:
   build-and-upload:
-    name: Build Store package + draft release
+    name: Build Store package + release
     permissions:
       contents: write
       pull-requests: write
@@ -44,5 +39,4 @@ jobs:
     with:
       tag_name: ${{ inputs.tag_name }}
       sha: ${{ inputs.sha }}
-      publish: ${{ inputs.publish }}
     # The Store signs the package during certification; no signing secrets.

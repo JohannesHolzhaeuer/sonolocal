@@ -7,39 +7,32 @@ leaves it.
 
 ## Installation
 
-Sonolocal is distributed as an **MSIX package through the Microsoft Store**.
+Sonolocal is available in the **Microsoft Store**:
+[apps.microsoft.com/detail/9NDH3W46PZLR](https://apps.microsoft.com/detail/9NDH3W46PZLR).
 The Store installs it per user and keeps it up to date; no code-signing
 certificate has to be trusted by hand, because the Store signs the package
-during certification.
+during certification. With winget, install it from the Store source:
 
-Releases contain exactly one asset:
-
-```text
-Sonolocal_<version>.0_x64.msix
+```powershell
+winget install 9NDH3W46PZLR --source msstore
 ```
 
-It is the **Store-signed** package of that release, downloaded from Partner
-Center after certification passed and attached to the release by hand. It
-installs everywhere by default, since it chains to the Microsoft root, and is
-the recommended MSIX distribution outside the Store. The package is
-framework-dependent: it declares the **Windows App Runtime 2** framework
-package as a dependency, which Windows resolves on install; the **.NET
-Desktop Runtime 11** must be installed on the machine.
+The package is framework-dependent: it declares the **Windows App Runtime 2**
+framework package as a dependency, which Windows resolves on install; the
+**.NET Desktop Runtime 11** must be installed on the machine.
+
+GitHub releases carry the release notes only — there is no separate installer
+or MSIX download.
 
 ### Building the Store submission package
 
 The `release-artifact` workflow builds the Store submission package for a
 release: an unsigned `.msixupload` (the framework-dependent package with its
 symbol package) that the release workflow validates and uploads as a workflow
-artifact. The package identity Partner Center assigned on the app-name
-reservation is checked in (`Package.appxmanifest`); there is no build-time
-identity swap. To submit a version to the Store, download the artifact and
-upload it in Partner Center (Submission > Packages).
-
-After certification passed, download the Store-signed MSIX from Partner
-Center (Submission > Packages), attach it to the draft release and publish the
-release. `scripts/New-WingetManifest.ps1` does all three and opens the winget
-pull request (see [`winget/README.md`](winget/README.md)).
+artifact (`sonolocal-store-<tag>`). The package identity Partner Center
+assigned on the app-name reservation is checked in (`Package.appxmanifest`);
+there is no build-time identity swap. To publish a version, download the
+artifact and upload it in Partner Center (Submission > Packages).
 
 Runtime tools are provisioned to `%APPDATA%\sonolocal`; model downloads default
 to its `models` subdirectory and can be moved to a custom directory. Build
@@ -453,5 +446,5 @@ never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 Local file import, local Whisper/Llama/Qwen inference, Qwen4 quant selections,
 profiles, speaker attribution and the Microsoft Store MSIX are implemented in
 the current development tree. CI builds and tests the solution; the release
-workflow builds and validates the Store submission package and creates the
-draft release the Store-signed MSIX is attached to.
+workflow builds and validates the Store submission package and publishes the
+release notes with a link to the Store.

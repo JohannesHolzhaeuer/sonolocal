@@ -13,15 +13,13 @@ name: release-please
 #     "Detect version to publish" step notices when a release PR has just
 #     bumped the version and calls release-artifact.yml. That workflow
 #     builds and validates the Store submission package (.msixupload),
-#     uploads it as a workflow artifact and creates the GitHub release as a
-#     DRAFT. The draft is not published from CI: the only installable MSIX
-#     is the one the Store signs during certification, which is downloaded
-#     from Partner Center, attached to the draft release and published by
-#     hand (scripts/New-WingetManifest.ps1). It also means release-please
-#     never sees its own release, so release-artifact.yml has to swap the
-#     merged release PR's "autorelease: pending" label for "autorelease:
-#     tagged" itself: release-please refuses to open the next release PR
-#     while a merged one is pending.
+#     uploads it as a workflow artifact and creates the GitHub release with
+#     a link to the Store (the app is installed from the Store; the release
+#     carries no asset). It also means release-please never sees its own
+#     release, so release-artifact.yml has to swap the merged release PR's
+#     "autorelease: pending" label for "autorelease: tagged" itself:
+#     release-please refuses to open the next release PR while a merged one
+#     is pending.
 #
 # The reusable workflow is called in the same run because a separate
 # `release: published` trigger would NOT fire when release-please uses the
@@ -110,15 +108,13 @@ jobs:
           fi
 
   release-artifact:
-    name: Build Store package + draft release
+    name: Build Store package + release
     needs: release-please
     if: needs.release-please.outputs.create_release == 'true'
     uses: ./.github/workflows/release-artifact.yml
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       sha: ${{ needs.release-please.outputs.sha }}
-      # stays a draft until the Store-signed MSIX is attached by hand
-      publish: false
     # The Store signs the package during certification; no signing secrets.
     permissions:
       contents: write

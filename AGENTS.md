@@ -10,15 +10,13 @@ them with **Llama/Qwen**. Everything runs locally on the machine; nothing leaves
 
 Distribution & self-provisioning design:
 
-* The app ships as an **MSIX package** (x64). The only release asset is the
-  **Store-signed MSIX** of the release: the `release-artifact` workflow builds
-  and validates the Store submission package (`.msixupload`), uploads it as a
-  workflow artifact and creates the GitHub release as a **draft**. After Store
-  certification, the Store-signed MSIX downloaded from Partner Center is
-  attached to the draft release and the release is published —
-  `scripts/New-WingetManifest.ps1` does all three and opens the winget pull
-  request. The package is framework-dependent (it needs the .NET Desktop
-  Runtime 11 and declares the Windows App Runtime 2 framework package).
+* The app ships as a **Microsoft Store MSIX** (x64) only — there is no MSI and
+  no separate download. The `release-artifact` workflow builds and validates
+  the Store submission package (`.msixupload`), uploads it as a workflow
+  artifact (`sonolocal-store-<tag>`) for the Partner Center submission and
+  creates the GitHub release (release notes with the Store link, no asset).
+  The package is framework-dependent (it needs the .NET Desktop Runtime 11
+  and declares the Windows App Runtime 2 framework package).
 * The package identity Partner Center assigned on the app-name reservation
   (`JohannesHolzhuer.Sonolocal` / `CN=B79B145E-3F1C-4DB9-8004-4F127DA99547`)
   is checked in: `Package.appxmanifest` has the package identity, version and
@@ -69,8 +67,7 @@ packaging are part of this tree.
 ├── Sonolocal.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
-├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate), New-WingetManifest.ps1 (finishes a release)
-├── winget/                           # winget manifest template + README (the winget-pkgs pull request)
+├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate)
 ├── src/Sonolocal.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
@@ -255,14 +252,14 @@ Test-suite conventions (keep them when adding tests):
   builds and validates the **Store submission package** (`.msixupload`, built
   on windows-latest because the symbol conversion needs Visual Studio's
   `mspdbcmf.exe`). The workflow uploads it as a workflow artifact
-  (`sonolocal-store-<tag>`) and creates the GitHub release as a **draft**; it
-  never publishes (published releases are immutable, and the installable
-  asset only exists after certification). Finishing a release is manual:
-  submit the artifact in Partner Center, wait for certification, then run
-  `scripts/New-WingetManifest.ps1`, which downloads the Store-signed MSIX,
-  attaches it to the draft release, publishes the release and opens the
-  winget pull request. The separate CI packaging test artifact is not a
-  release asset; no signing secrets are involved anywhere (the Store signs).
+  (`sonolocal-store-<tag>`) and creates the GitHub release right away with
+  the Store link at the top of its release notes — the release carries no
+  asset, because the app is installed from the Store (the Store-signed MSIX
+  only exists after certification and is not distributed through GitHub).
+  Publishing the version in the Store is manual: submit the artifact in
+  Partner Center (Submission > Packages). The separate CI packaging test
+  artifact is not a release asset; no signing secrets are involved anywhere
+  (the Store signs).
 
 ## When adding a feature
 
