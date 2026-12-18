@@ -174,10 +174,11 @@ dotnet build Sonolocal.slnx                                   # whole solution (
 # → dist/Sonolocal.exe (same location for Debug and Release; normal builds
 # are self-contained in both .NET and the Windows App SDK, so no runtime
 # installation is needed; keep the generated DLLs beside the exe)
-dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true -p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false
+dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true -p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false "-p:VsInstallRoot=<Visual Studio directory>"
 # → dist/AppPackages/Sonolocal_<version>.0_x64.msixupload (the Store submission package; the
-#   release workflow builds it on windows-latest, because the symbol package needs mspdbcmf.exe
-#   from Visual Studio)
+#   symbol conversion needs mspdbcmf.exe from Visual Studio's C++ tools, and under
+#   dotnet publish the packaging targets only find it through VsInstallRoot —
+#   the release workflow resolves it with vswhere)
 ```
 
 ## How to test

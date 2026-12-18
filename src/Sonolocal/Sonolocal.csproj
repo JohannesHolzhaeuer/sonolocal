@@ -27,6 +27,12 @@
     <!-- the MSIX packaging output goes to the shared dist/ directory
          (defined in Directory.Build.props), not the project directory -->
     <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
+    <!-- One architecture, one package: never bundle. Besides keeping the
+         package name Sonolocal_<version>.0_x64.msix, this is what makes the
+         StoreUpload build compute its container output at all (with
+         AppxBundle unset the packaging targets leave ProduceAppxBundle empty
+         and skip the .msixupload). -->
+    <AppxBundle>Never</AppxBundle>
     <!-- Development builds stay self-contained in the Windows App SDK so
          dist/Sonolocal.exe starts on machines WITHOUT a registered
          Windows App Runtime framework package (e.g. managed dev boxes where

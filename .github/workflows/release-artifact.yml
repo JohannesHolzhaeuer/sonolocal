@@ -54,6 +54,18 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      # The Store container bundles a symbol package, whose conversion needs
+      # mspdbcmf.exe from Visual Studio's C++ tools. Under `dotnet publish` the
+      # packaging targets do not know the Visual Studio location (that is a
+      # Visual Studio MSBuild property), so it is resolved here and passed in.
+      - name: Locate Visual Studio (mspdbcmf.exe for the symbol package)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsRoot = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsRoot) { throw 'Visual Studio with the C++ tools was not found' }
+          "VS_ROOT=$vsRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       # Framework-dependent and unsigned: the MSIX declares the Windows App
       # Runtime framework package as a dependency, which the Store serves, and
       # the Store signs the package during certification.
@@ -62,6 +74,7 @@ jobs:
           dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64
           -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
           -p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false
+          -p:VsInstallRoot="${{ env.VS_ROOT }}"
 
       # The Store requires exactly one upload package whose version matches the
       # release and whose manifest carries the identity Partner Center assigned;
