@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.19.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.18.0...v0.19.0) (2026-12-18)
+
+
+### Features
+
+* go back with the mouse Back button ([#146](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/146)) ([01d94c5](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/01d94c505240b39815bc7c36494d6a76ae1d8dfd))
+* tags per recording with search and filtering in the library ([#145](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/145)) ([502e41f](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/502e41f9ef0f5d9ac392b70704e8410d18a7fe53))
+
+
+### Bug Fixes
+
+* a speaker without a transcript line gets its longest turn to listen to ([#144](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/144)) ([c8d3580](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/c8d3580a9487cd40985562bde48a887d64effc8a))
+* send the client id with the Hugging Face sign-in poll ([#148](https://github.com/JohannesHolzhaeuer/transcribe-local/issues/148)) ([bf06475](https://github.com/JohannesHolzhaeuer/transcribe-local/commit/bf064750117dad4d61af493078adbf6b2351f8e2))
+
 ## [0.18.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.17.0...v0.18.0) (2026-12-17)
 
 
