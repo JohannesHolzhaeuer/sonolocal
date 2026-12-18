@@ -18,8 +18,10 @@ public class HuggingFaceAccountTests
         public List<TimeSpan> Waits { get; } = [];
         public Queue<string> TokenAnswers { get; } = new();
         public string UserInfo { get; set; } = """{"preferred_username":"jane","name":"Jane Doe"}""";
+
+        /// <summary>The Hub's device answer: the short link to its device page, no complete URI, no interval.</summary>
         public string DeviceAnswer { get; set; } =
-            """{"device_code":"dc","user_code":"ABCD-EFGH","verification_uri":"https://huggingface.co/devices","verification_uri_complete":"https://huggingface.co/devices?code=ABCD-EFGH","expires_in":900,"interval":5}""";
+            """{"device_code":"dc","user_code":"HUGC-H8SM","verification_uri":"https://hf.co/oauth/device","expires_in":300}""";
 
         public HuggingFaceAccount Build() => new(
             (url, fields, _) =>
@@ -33,6 +35,13 @@ public class HuggingFaceAccountTests
 
                 if (url.AbsolutePath == "/oauth/token")
                 {
+                    // like the Hub: a token request of the public app that does not name it is
+                    // refused before the grant is even looked at
+                    if (fields.GetValueOrDefault("client_id") != HuggingFaceAccount.ClientId)
+                    {
+                        throw new HubException("""{"error":"invalid_request"}""", "invalid_request");
+                    }
+
                     var answer = TokenAnswers.Count > 0 ? TokenAnswers.Dequeue() : Token;
                     // like the Hub: an error answer comes as a failed request carrying the Hub's code
                     if (HuggingFaceHub.ErrorCodeOf(answer) is { } code)
@@ -74,8 +83,7 @@ public class HuggingFaceAccountTests
         Assert.Equal(HuggingFaceAccount.ClientId, server.Forms[0]["client_id"]);
         Assert.Equal("openid profile read-repos", server.Forms[0]["scope"]);
         Assert.Equal(
-            new DeviceAuthorization("dc", "ABCD-EFGH", "https://huggingface.co/devices",
-                "https://huggingface.co/devices?code=ABCD-EFGH", 900, 5),
+            new DeviceAuthorization("dc", "HUGC-H8SM", "https://hf.co/oauth/device", null, 300, 5),
             authorization);
     }
 
@@ -107,6 +115,7 @@ public class HuggingFaceAccountTests
         Assert.Equal(new Uri("https://huggingface.co/oauth/token"), server.Posts[0]);
         Assert.Equal(HuggingFaceAccount.DeviceCodeGrant, server.Forms[0]["grant_type"]);
         Assert.Equal("dc", server.Forms[0]["device_code"]);
+        Assert.Equal(HuggingFaceAccount.ClientId, server.Forms[0]["client_id"]);
         Assert.Equal(
             new HuggingFaceCredential("hf_at", "hf_rt", server.Now.AddHours(1), "jane"),
             credential);
@@ -204,6 +213,7 @@ public class HuggingFaceAccountTests
 
         Assert.Equal(HuggingFaceAccount.RefreshTokenGrant, server.Forms[0]["grant_type"]);
         Assert.Equal("hf_rt", server.Forms[0]["refresh_token"]);
+        Assert.Equal(HuggingFaceAccount.ClientId, server.Forms[0]["client_id"]);
         Assert.Equal("hf_rt", credential.RefreshToken);
     }
 

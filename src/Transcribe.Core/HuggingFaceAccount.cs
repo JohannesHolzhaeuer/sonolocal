@@ -105,7 +105,10 @@ public sealed class HuggingFaceAccount(
     /// Waits for the user to enter the code: polls the token endpoint every
     /// <see cref="DeviceAuthorization.Interval"/> seconds (5 seconds more each
     /// time Hugging Face asks to slow down) until it issues the token, the
-    /// code expires or the user denies the sign-in.
+    /// code expires or the user denies the sign-in. The poll names the app
+    /// (<see cref="ClientId"/>): the Hub rejects a token request of this
+    /// public app without it (<c>invalid_request</c>), before the user even
+    /// gets to enter the code.
     /// </summary>
     public async Task<HuggingFaceCredential> WaitForSignInAsync(
         DeviceAuthorization authorization, CancellationToken cancellationToken = default)
@@ -123,6 +126,7 @@ public sealed class HuggingFaceAccount(
                     {
                         ["grant_type"] = DeviceCodeGrant,
                         ["device_code"] = authorization.DeviceCode,
+                        ["client_id"] = ClientId,
                     },
                     cancellationToken).ConfigureAwait(false);
             }
@@ -155,8 +159,9 @@ public sealed class HuggingFaceAccount(
 
     /// <summary>
     /// Renews a sign-in with its refresh token (the token is kept when
-    /// Hugging Face issues none). <see cref="HubException"/> when Hugging
-    /// Face rejects the refresh: the user has to sign in again.
+    /// Hugging Face issues none); like the sign-in's poll, the request names
+    /// the app (<see cref="ClientId"/>). <see cref="HubException"/> when
+    /// Hugging Face rejects the refresh: the user has to sign in again.
     /// </summary>
     public async Task<HuggingFaceCredential> RefreshAsync(string refreshToken, CancellationToken cancellationToken = default)
     {
@@ -165,6 +170,7 @@ public sealed class HuggingFaceAccount(
             {
                 ["grant_type"] = RefreshTokenGrant,
                 ["refresh_token"] = refreshToken,
+                ["client_id"] = ClientId,
             },
             cancellationToken).ConfigureAwait(false);
         var credential = await CredentialFrom(body, cancellationToken).ConfigureAwait(false);
