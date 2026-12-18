@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>Sonolocal.Core</RootNamespace>
+    <Description>Platform-neutral setup logic for Sonolocal: system detection, backend selection, tool provisioning, model recommendations and local audio processing.</Description>
+  </PropertyGroup>
+</Project>

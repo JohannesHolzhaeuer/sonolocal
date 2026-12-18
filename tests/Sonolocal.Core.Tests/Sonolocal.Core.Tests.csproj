@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Sonolocal.Core.Tests</RootNamespace>
+    <!-- Test method names use the Name_Scenario convention -->
+    <NoWarn>$(NoWarn);CA1707</NoWarn>
+    <!-- The test assembly must not share its output directory with the app:
+         coverlet scans the test output directory for the assemblies to
+         report on, so a Sonolocal.dll left in the shared dist/ (by a
+         solution build) would appear as a 0%-covered module and break the
+         100% line-coverage threshold. -->
+    <OutputPath>$(DistDir)tests\</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit.v3" Version="3.2.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Sonolocal.Core\Sonolocal.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- coverlet.msbuild: `dotnet test -p:CollectCoverage=true` -->
+    <CoverletOutputFormat>cobertura</CoverletOutputFormat>
+    <Include>Sonolocal.Core</Include>
+    <!-- report lands in the repo root (where CI uploads it from) -->
+    <CoverletOutput>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))\</CoverletOutput>
+    <!-- the Codecov patch gate demands 100% of new lines; enforce the same
+         floor locally so a red patch is caught before the push -->
+    <Threshold>100</Threshold>
+    <ThresholdType>line</ThresholdType>
+    <ThresholdStat>minimum</ThresholdStat>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="coverlet.msbuild" Version="6.0.4" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

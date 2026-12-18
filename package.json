@@ -1,5 +1,5 @@
 {
-  "name": "transcribe-tooling",
+  "name": "sonolocal-tooling",
   "version": "0.0.0",
   "private": true,
   "description": "Dev-only tooling: Conventional Commits linting (commitlint).",

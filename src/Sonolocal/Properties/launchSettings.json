@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Sonolocal (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Sonolocal (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

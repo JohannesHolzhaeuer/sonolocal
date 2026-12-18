@@ -1,4 +1,4 @@
-# MC/DC gate for Transcribe.Core.
+# MC/DC gate for Sonolocal.Core.
 #
 # No .NET coverage tool measures modified condition/decision coverage
 # directly (coverlet and Microsoft's collector report line, branch and
@@ -19,7 +19,7 @@
 # one is introduced, verify it by hand.
 #
 # Run right after the coverage test run, which (re)writes the report:
-#   dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
+#   dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -p:CollectCoverage=true
 #   pwsh scripts/Test-Mcdc.ps1
 
 param([string]$ReportPath = (Join-Path $PSScriptRoot '..\coverage.cobertura.xml'))

@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
+
+PackageIdentifier: JohannesHolzhaeuer.Sonolocal
+PackageVersion: {{VERSION}}
+MinimumOSVersion: 10.0.17763.0
+InstallerType: msix
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.DotNet.DesktopRuntime.11
+    MinimumVersion: 11.0.1
+  - PackageIdentifier: Microsoft.WindowsAppRuntime.2
+    MinimumVersion: 2.7.0
+ReleaseDate: {{RELEASE_DATE}}
+Installers:
+- Architecture: x64
+  InstallerUrl: {{INSTALLER_URL}}
+  InstallerSha256: {{INSTALLER_SHA256}}
+  SignatureSha256: {{SIGNATURE_SHA256}}
+  PackageFamilyName: {{PACKAGE_FAMILY_NAME}}
+ManifestType: installer
+ManifestVersion: 1.28.0

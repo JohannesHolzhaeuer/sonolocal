@@ -1,0 +1,251 @@
+<wb:WorkbenchPage
+    x:Class="Sonolocal.App.Workbench.ProcessingPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Sonolocal.App.Workbench">
+    <!-- The page shows the output of the current step only: the step's title
+         and the model estimate, then its live text (the transcript while it
+         is transcribed, attributed or corrected; the summary while it is
+         written) or, for a step without a text output (the import, the audio
+         improvement), the tool's lines. The status line carries the newest
+         milestone. The page is at least as tall as the page viewport (MainWindow
+         binds its MinHeight to it); the output pane takes the height the fixed
+         elements leave (OnLayoutSizeChanged sizes that row). When the window is
+         too small for the fixed elements plus the pane's minimum, the page grows
+         beyond the viewport and the window scrolls instead of clipping. -->
+    <Grid x:Name="LayoutRoot" RowSpacing="8" SizeChanged="OnLayoutSizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="OutputRow" Height="150" />
+        </Grid.RowDefinitions>
+        <!-- the heading row: the title and the recording(s) on the left, the
+             run's buttons on the right - they are the page's actions, so they
+             sit at the top; returning to the recordings is the microphone
+             button in the title bar (MainWindow) -->
+        <Grid Grid.Row="0" x:Name="HeadingPanel" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <SymbolIcon Symbol="Play" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="Processing" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" x:Name="RecordingText" FontSize="16" VerticalAlignment="Center" Opacity="0.8"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <StackPanel Grid.Column="1" x:Name="ActionButtons" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <!-- the details of the recording whose step ran last (its card is
+                     shown below once the run is done); enabled once the run ended -->
+                <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="View" />
+                        <TextBlock Text="Show details" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <!-- names the speakers of the attributed recordings (shows their
+                     lines so the user can tell who is who); the names are saved
+                     and the transcripts relabeled -->
+                <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="People" />
+                        <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <!-- the profile of the run's recordings decides what the leftover
+                     steps run with (language, attribution, spelling correction,
+                     enhancement, summary prompt); changing it here and then
+                     retrying applies the new settings to the steps that still run -->
+                <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Edit" />
+                        <TextBlock Text="Change profile ..." VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Refresh" />
+                        <TextBlock x:Name="StartAgainText" Text="Start again" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Cancel" />
+                        <TextBlock Text="Cancel" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+        <!-- A long status (a failure quoting the tool's output tail) must not
+             push the buttons out of the window: it is capped and scrolls. -->
+        <ScrollViewer
+            Grid.Row="1"
+            x:Name="StatusBox"
+            MaxHeight="72"
+            VerticalScrollBarVisibility="Auto"
+            HorizontalScrollBarVisibility="Disabled">
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontSize="14" />
+        </ScrollViewer>
+        <Border Grid.Row="2" x:Name="ProgressCard" Padding="12" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <StackPanel Spacing="8">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ProgressBar x:Name="ProgressBar" Height="4" IsIndeterminate="True" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" x:Name="ProgressText" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                </Grid>
+                <!-- the run's clock: the time elapsed and the estimate of the
+                     whole run and of what is left (from the steps still to do
+                     and their audio length; nothing when that is unknown) -->
+                <TextBlock x:Name="ClockText" FontSize="12" Opacity="0.7" TextWrapping="Wrap"
+                           AutomationProperties.Name="elapsed time" />
+                <TextBlock x:Name="ModelDownloadText" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+                <!-- the machine's usage while processing: the current value and
+                     the last two minutes of each (CPU, RAM, GPU, GPU memory) as
+                     a bar strip (one bar per sample, every two seconds; the
+                     newest bar at the right edge); a sample that could not be
+                     read is a gap -->
+                <Grid x:Name="ResourceBars" ColumnSpacing="8" Visibility="Collapsed"
+                      AutomationProperties.Name="resource usage">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="CpuLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="CpuBarsStrip" Height="20">
+                                <Path x:Name="CpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" />
+                            </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="RamLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="RamBarsStrip" Height="20"> <Path x:Name="RamBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="GpuLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="GpuBarsStrip" Height="20"> <Path x:Name="GpuBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                    <Border Grid.Column="3" Padding="8,6" CornerRadius="4"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="VramLabel" FontSize="12" TextWrapping="Wrap" />
+                            <Canvas x:Name="VramBarsStrip" Height="20"> <Path x:Name="VramBars" Fill="{ThemeResource AccentFillColorDefaultBrush}" /> </Canvas>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+                <!-- the temperature limit: the hottest sensor (CPU or GPU) may
+                     not exceed it - above it the tool pauses until it cooled
+                     down; the list offers 50 to 100 °C in steps of 5 °C and
+                     "no limit" -->
+                <Grid x:Name="ThermalRow" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Temperature limit" FontSize="12" VerticalAlignment="Center" />
+                    <ComboBox Grid.Column="1" x:Name="LimitBox" MinWidth="140" HorizontalContentAlignment="Stretch"
+                              SelectionChanged="OnLimitChanged" AutomationProperties.Name="maximum temperature" />
+                    <TextBlock Grid.Column="2" x:Name="ThermalText" FontSize="12" Opacity="0.7" TextWrapping="Wrap" VerticalAlignment="Center"
+                               AutomationProperties.Name="temperatures and cooling" />
+                </Grid>
+            </StackPanel>
+        </Border>
+        <Border Grid.Row="3" x:Name="OutputCard" Padding="12" CornerRadius="8"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                BorderThickness="1">
+            <Grid RowSpacing="8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <StackPanel Grid.Row="0" Spacing="2">
+                    <TextBlock x:Name="StepTitle" Text="Output" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock x:Name="StepDetail" FontSize="11" Opacity="0.7" TextWrapping="Wrap" />
+                    <!-- the spelling errors the correction found so far (the spelling
+                         correction step only): one line per error, the transcript's
+                         text and its correction -->
+                    <Border x:Name="ErrorsBox" CornerRadius="4" Padding="8,6" Margin="0,4,0,0"
+                            MaxHeight="150"
+                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            Visibility="Collapsed">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="ErrorsTitle" FontSize="11" FontWeight="SemiBold" />
+                                <TextBlock x:Name="ErrorsText" FontSize="11" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                           AutomationProperties.Name="spelling errors found so far" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </StackPanel>
+                <ScrollViewer
+                    Grid.Row="1"
+                    x:Name="OutputScroll"
+                    VerticalScrollBarVisibility="Auto"
+                    HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <!-- the finished (corrected) part of the transcript while
+                             the spelling correction runs: highlighted; the not yet
+                             corrected rest follows below -->
+                        <Border x:Name="FinishedBox" CornerRadius="4" Padding="8,4" Margin="0,0,0,4"
+                                Background="{ThemeResource FinishedBackgroundBrush}"
+                                Visibility="Collapsed">
+                            <TextBlock x:Name="FinishedText" FontFamily="Cascadia Mono" FontSize="12"
+                                       TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                                       AutomationProperties.Name="corrected part of the transcript" />
+                        </Border>
+                        <TextBlock
+                            x:Name="OutputText"
+                            FontFamily="Cascadia Mono"
+                            FontSize="12"
+                            TextWrapping="Wrap"
+                            IsTextSelectionEnabled="True"
+                            AutomationProperties.Name="live output of the current step" />
+                        <!-- the rendered card (summary.png) of the finished recording; shown once the run is done -->
+                        <Image
+                            x:Name="SummaryImage"
+                            Visibility="Collapsed"
+                            Margin="0,12,0,0"
+                            MaxWidth="720"
+                            HorizontalAlignment="Left"
+                            Stretch="Uniform"
+                            AutomationProperties.Name="summary card image" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</wb:WorkbenchPage>

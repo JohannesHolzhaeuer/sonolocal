@@ -1,17 +1,27 @@
 name: release-artifact
 
-# Builds and validates the framework-dependent WiX v7 MSI, creates a DRAFT,
-# uploads exactly that one asset and only then publishes the release. The MSI
-# is an alternative to manual unpackaged deployment; MSI signing can be added
-# separately without changing the artifact naming contract.
+# Builds and validates the Microsoft Store submission package (.msixupload) for
+# a release, uploads it as a workflow artifact for the Partner Center
+# submission and creates the GitHub release as a DRAFT.
 #
-# Built on windows-latest because the app and MSI target Windows only.
+# The only installable MSIX is the one the Store signs during certification,
+# so the release is NOT published from CI: after certification passes, download
+# the Store-signed MSIX from Partner Center (Submission > Packages), attach it
+# to the draft release and publish it. scripts/New-WingetManifest.ps1 does all
+# three and opens the winget pull request.
+#
+# The package identity is checked in (Package.appxmanifest); the package names
+# derive from the Sonolocal assembly name (Sonolocal_<version>.0_x64.msixupload).
+#
+# Built on windows-latest: the store container bundles the package with its
+# symbol package, and the symbol conversion needs mspdbcmf.exe from the Visual
+# Studio the runner ships with.
 
 on:
   workflow_call:
     inputs:
       tag_name:
-        description: Release tag to attach the release artifact to
+        description: Release tag to create the draft release for
         required: true
         type: string
       sha:
@@ -20,9 +30,9 @@ on:
         default: ""
         type: string
       publish:
-        description: Publish the draft release after uploading the artifact
+        description: Publish the draft release (only after the Store-signed MSIX was attached)
         required: false
-        default: true
+        default: false
         type: boolean
 
 # Manual runs go through release-artifact-manual.yml. The release PR lookup
@@ -33,7 +43,7 @@ permissions:
 
 jobs:
   build-and-upload:
-    name: Build + attach release MSI
+    name: Build Store package + draft release
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -46,23 +56,73 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Build and validate WiX v7 MSI
+      # Framework-dependent and unsigned: the MSIX declares the Windows App
+      # Runtime framework package as a dependency, which the Store serves, and
+      # the Store signs the package during certification.
+      - name: Build Store upload package (framework-dependent, unsigned)
+        run: >
+          dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64
+          -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
+          -p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false
+
+      # The Store requires exactly one upload package whose version matches the
+      # release and whose manifest carries the identity Partner Center assigned;
+      # catch drift here instead of at certification.
+      - name: Validate Store package
         shell: pwsh
         run: |
-          # The MSI path must be absolute: a bare filename would break older
-          # checkouts of build-msi.ps1 (Split-Path -Parent of a bare filename
-          # is empty, and New-Item rejects empty -Path elements; see the
-          # relative-path resolution added to build-msi.ps1). The caller pins
-          # both the workflow and the checkout, so resolve here.
           $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msi = Join-Path (Get-Location) "transcribe-$ver-windows-x64.msi"
-          & installer/msi/build-msi.ps1 -OutputPath $msi
-          if ($LASTEXITCODE -ne 0) { throw "The WiX build failed with exit code $LASTEXITCODE." }
-          if (-not (Test-Path $msi) -or (Get-Item $msi).Length -eq 0) {
-            throw "Expected a non-empty release MSI at $msi."
+          $upload = @(Get-ChildItem -Recurse dist/AppPackages -Filter *.msixupload)
+          if ($upload.Count -ne 1) {
+            throw "expected exactly one .msixupload, found $($upload.Count)"
           }
-          Write-Output "Release MSI OK: $msi ($([math]::Round((Get-Item $msi).Length / 1MB, 1)) MiB)"
-          & installer/msi/Test-UpgradeMetadata.ps1 -MsiPath $msi -RuntimeConfigPath (Join-Path $env:TEMP 'transcribe\msi\publish\Transcribe.App.runtimeconfig.json')
+          if ($upload[0].Name -ne "Sonolocal_${ver}.0_x64.msixupload") {
+            throw "unexpected upload package name: $($upload[0].Name) (expected Sonolocal_${ver}.0_x64.msixupload)"
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $container = [IO.Compression.ZipFile]::OpenRead($upload[0].FullName)
+          try {
+            # the app package (or bundle) of the container; the Store-signed
+            # package is the same package after certification
+            $entry = $container.Entries | Where-Object { ($_.Name -like '*.msix' -or $_.Name -like '*.msixbundle') -and $_.Name -notlike '*WindowsAppRuntime*' } | Select-Object -First 1
+            if ($null -eq $entry) { throw 'the upload container has no app package' }
+            $buffer = [IO.MemoryStream]::new()
+            $stream = $entry.Open()
+            try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
+            $buffer.Position = 0
+            $package = [IO.Compression.ZipArchive]::new($buffer, [IO.Compression.ZipArchiveMode]::Read)
+            try {
+              if ($entry.Name -like '*.msixbundle') {
+                $manifestEntry = $package.GetEntry('AppxMetadata/AppxBundleManifest.xml')
+                if ($null -eq $manifestEntry) { throw 'the bundle has no AppxBundleManifest.xml' }
+                $reader = [IO.StreamReader]::new($manifestEntry.Open())
+                try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                $identity = $manifest.Bundle.Identity
+              }
+              else {
+                $manifestEntry = $package.GetEntry('AppxManifest.xml')
+                if ($null -eq $manifestEntry) { throw 'the MSIX has no AppxManifest.xml' }
+                $reader = [IO.StreamReader]::new($manifestEntry.Open())
+                try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                $identity = $manifest.Package.Identity
+              }
+              if ($identity.Name -ne 'JohannesHolzhuer.Sonolocal') { throw "unexpected package identity name: $($identity.Name)" }
+              if ($identity.Publisher -ne 'CN=B79B145E-3F1C-4DB9-8004-4F127DA99547') { throw "unexpected package publisher: $($identity.Publisher)" }
+              if ($identity.Version -ne "${ver}.0") { throw "unexpected package version: $($identity.Version) (expected ${ver}.0)" }
+            }
+            finally { $package.Dispose() }
+          }
+          finally { $container.Dispose() }
+          Write-Output "Store upload package OK: $($upload[0].Name) ($([math]::Round($upload[0].Length / 1MB, 1)) MiB)"
+
+      # The submission package stays a workflow artifact (it is not
+      # installable): download it for the Partner Center upload.
+      - name: Upload the Store submission package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonolocal-store-${{ inputs.tag_name }}
+          path: dist/AppPackages/*.msixupload
+          if-no-files-found: error
 
       # Git Bash is retained for the release-management steps.
       - name: Ensure draft release exists
@@ -89,17 +149,8 @@ jobs:
             gh release create "$TAG_NAME" --draft --target "$target" --title "$TAG_NAME" --generate-notes
           fi
 
-      - name: Upload the MSI to the draft release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ inputs.tag_name }}
-        run: |
-          $ver = (Select-String -Path Directory.Build.props -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
-          $msi = Join-Path (Get-Location) "transcribe-$ver-windows-x64.msi"
-          if (-not (Test-Path $msi)) { throw "release asset '$msi' not found" }
-          gh release upload $env:TAG_NAME $msi --clobber
-
+      # Only for a manual re-run after the Store-signed MSIX was attached to
+      # the draft release (published releases are immutable).
       - name: Publish release
         if: ${{ inputs.publish }}
         shell: bash

@@ -16,18 +16,19 @@ Thanks for your interest in `transcribe`!
 
 | Path | Purpose |
 | --- | --- |
-| `src/Transcribe.Core/` | Platform-neutral setup logic (net11.0) — **all** testable code; imports without WinUI/GPU tooling. |
-| `src/Transcribe.App/` | WinUI 3 UI: setup wizard + main view (net11.0-windows, MSIX, x64). Not unit-tested (Codecov-ignored). |
-| `installer/msi/` | WiX v7 project and build script for the only release asset. |
-| `tests/Transcribe.Core.Tests/` | xunit v3 suite + coverlet.msbuild (100 % line-coverage floor). |
-| `Transcribe.slnx` | Solution; maps the App project to `x64`. |
+| `src/Sonolocal.Core/` | Platform-neutral setup logic (net11.0) — **all** testable code; imports without WinUI/GPU tooling. |
+| `src/Sonolocal/` | WinUI 3 UI: setup wizard + main view (net11.0-windows, MSIX, x64). Not unit-tested (Codecov-ignored). |
+| `scripts/` | `Test-Mcdc.ps1` (the MC/DC gate) and `New-WingetManifest.ps1` (finishes a release: attach the Store-signed MSIX, publish, open the winget PR). |
+| `winget/` | winget manifest template and README. |
+| `tests/Sonolocal.Core.Tests/` | xunit v3 suite + coverlet.msbuild (100 % line-coverage floor). |
+| `Sonolocal.slnx` | Solution; maps the App project to `x64`. |
 | `Directory.Build.props` | Shared build settings + the release version (release-please-managed). |
-| `dist/`, `src/Transcribe.App/AppPackages/` | Build output only — **gitignored, never committed**. |
+| `dist/`, `src/Sonolocal/AppPackages/` | Build output only — **gitignored, never committed**. |
 
 ## Workflow
 
 1. Create a feature branch off `main` (via GitHub UI or the GitHub MCP server).
-2. Keep testable logic in `Transcribe.Core`. Anything that can be
+2. Keep testable logic in `Sonolocal.Core`. Anything that can be
    unit-tested without the GPU/local tooling installed belongs there, behind
    the injectable I/O seams (`fetchJson`, `downloadFile`, `runner`).
 3. Add/update tests for any new logic (new lines must be 100 % line-covered —
@@ -36,8 +37,8 @@ Thanks for your interest in `transcribe`!
 4. Build and test before pushing:
 
    ```powershell
-   dotnet build Transcribe.slnx
-   dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
+   dotnet build Sonolocal.slnx
+   dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -p:CollectCoverage=true
    ```
 
 5. Open a pull request (via the GitHub MCP server), keeping it scoped to that
@@ -48,12 +49,12 @@ Thanks for your interest in `transcribe`!
 * **Local only.** Transcription and summarization run locally; no audio,
   transcript or prompt ever leaves the machine. Network access is limited to
   downloading tools and models.
-* **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
-  `%TEMP%\transcribe`.** The app must never drop build files into the working
+* **Runtime tools go to `%APPDATA%\sonolocal`; build scratch goes to
+  `%TEMP%\sonolocal`.** The app must never drop build files into the working
   directory or the repo.
 * **Dev-only tooling stays dev-only.** xunit/coverlet are referenced by the
-  test project only and never become dependencies of `Transcribe.Core` or
-  `Transcribe.App`.
+  test project only and never become dependencies of `Sonolocal.Core` or
+  `Sonolocal.App`.
 
 ## CI, branch protection & releases
 
@@ -68,11 +69,11 @@ committed.
      `MAJOR.MINOR.PATCH` version and the appxmanifest `Identity Version`
      matches it (three-part, as written by release-please, or four-part, as
      normalized by the build).
-  2. `dotnet build Transcribe.slnx` (Core + App as x64 + tests).
+  2. `dotnet build Sonolocal.slnx` (Core + App as x64 + tests).
   3. `dotnet test` with **coverlet** → `coverage.cobertura.xml` uploaded to
      **Codecov**.
   4. Framework-dependent `dotnet publish` MSIX + **artifact validation**
-     (exactly one app MSIX, named `Transcribe.App_<version>.0_x64.msix`,
+     (exactly one app MSIX, named `Sonolocal_<version>.0_x64.msix`,
      declaring `Microsoft.WindowsAppRuntime.2` and excluding unused AI/ML
      payloads), uploaded as an unsigned workflow artifact from PRs for
      inspection/testing on a machine with the prerequisites and certificate
@@ -91,23 +92,28 @@ committed.
   `Directory.Build.props` and the appxmanifest `Identity Version` via its
   `extra-files` xml entries. It does not create the GitHub release itself;
   `.github/workflows/release-please.yml` detects the new version and calls
-  `.github/workflows/release-artifact.yml`, which builds the **WiX v7
-  framework-dependent MSI** with explicit EULA acceptance on windows-latest,
-  creates a **draft** release, uploads only
-  `transcribe-<version>-windows-x64.msi` and then publishes it. The draft step
-  is required because this repository uses **immutable releases**: once
-  published, assets can no longer be added. MSI signing is a separate deployment
-  follow-up and is not required by this workflow. release-please optionally
+  `.github/workflows/release-artifact.yml`, which builds and validates the
+  **Store submission package** (`.msixupload`) on windows-latest, uploads it
+  as a workflow artifact and creates a **draft** release. It does not
+  publish: the only installable asset is the **Store-signed MSIX**, which only
+  exists after certification. Finishing a release is manual: submit the
+  artifact in Partner Center, wait for certification, then run
+  `scripts/New-WingetManifest.ps1`, which downloads the Store-signed MSIX,
+  attaches it to the draft release, publishes the release and opens the
+  winget pull request. The draft step is required because this repository
+  uses **immutable releases**: once published, assets can no longer be added.
+  No signing secrets are involved (the Store signs the package).
+  release-please optionally
   uses the `holzhaeuer-release` GitHub App
   (repository variable `HOLZHAEUER_RELEASE_APP_ID`, secret
   `HOLZHAEUER_RELEASE_PRIVATE_KEY`).
 * **Coverage is a merge gate.** `dotnet test` runs with coverlet.msbuild;
   the test project's `<Threshold>100</Threshold>` (line, minimum) makes the
-  run fail below 100 % line coverage of `Transcribe.Core`. CI also uploads
+  run fail below 100 % line coverage of `Sonolocal.Core`. CI also uploads
   `coverage.cobertura.xml` to Codecov, whose `codecov.yml` statuses enforce
   `target: auto` with a `0 %` threshold for both the **project** (no
   decrease vs. the base branch) and the **patch** (new/changed lines must be
-  covered); `src/Transcribe.App/**` (untestable UI) is ignored. Make the
+  covered); `src/Sonolocal/**` (untestable UI) is ignored. Make the
   `codecov/project` and `codecov/patch` checks **required** in the
   branch-protection rules, otherwise a PR can be merged without them. As this
   is a private repository, add a `CODECOV_TOKEN` repository secret (from the

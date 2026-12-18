@@ -4,35 +4,31 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## Project overview
 
-`transcribe` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK)**
+`Sonolocal` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK)**
 that imports local audio files, transcribes them with **Whisper** and summarizes
 them with **Llama/Qwen**. Everything runs locally on the machine; nothing leaves it.
 
 Distribution & self-provisioning design:
 
-* The only release asset is a **framework-dependent WiX v7 MSI** (x64), built
-  by `installer/msi/build-msi.ps1`. It installs the app per machine and needs
-  the .NET Desktop Runtime 11 and Windows App Runtime 2. MSI signing is a
-  separate deployment task.
-* The **Microsoft Store flavor** is a build-time identity swap, not a source
-  variant: the `store-release` workflow builds an unsigned `.msixupload` with
-  the package identity Partner Center assigns on app-name reservation
-  (repository variables `TRANSCRIBE_STORE_IDENTITY_NAME` /
-  `TRANSCRIBE_STORE_IDENTITY_PUBLISHER`; the job stays skipped until they are
-  set) and restores `Package.appxmanifest` afterwards. After Store
+* The app ships as an **MSIX package** (x64). The only release asset is the
+  **Store-signed MSIX** of the release: the `release-artifact` workflow builds
+  and validates the Store submission package (`.msixupload`), uploads it as a
+  workflow artifact and creates the GitHub release as a **draft**. After Store
   certification, the Store-signed MSIX downloaded from Partner Center is
-  attached to the release manually — it installs everywhere by default and
-  needs no separate code-signing certificate.
-* The appxmanifest still carries build/version and icon information for the
-  WinUI application and CI's packaging validation; no MSIX is attached to the
-  release (except the manually attached, Store-signed one above).
-  `Package.appxmanifest` has package and application descriptions.
+  attached to the draft release and the release is published —
+  `scripts/New-WingetManifest.ps1` does all three and opens the winget pull
+  request. The package is framework-dependent (it needs the .NET Desktop
+  Runtime 11 and declares the Windows App Runtime 2 framework package).
+* The package identity Partner Center assigned on the app-name reservation
+  (`JohannesHolzhuer.Sonolocal` / `CN=B79B145E-3F1C-4DB9-8004-4F127DA99547`)
+  is checked in: `Package.appxmanifest` has the package identity, version and
+  descriptions; there is no build-time identity swap.
 * On **first start** a **setup wizard** checks the tools, provisions missing
   Whisper/llama runtimes, selects the local models and chooses
   the local recordings directory.
-* Runtime tools go to **`%APPDATA%\transcribe`**; models default to its
+* Runtime tools go to **`%APPDATA%\sonolocal`**; models default to its
   `models` subdirectory, with an optional custom model directory saved in
-  `transcribe.json`. Files needed to **build** anything go to **`%TEMP%\transcribe`** only.
+  `sonolocal.json`. Files needed to **build** anything go to **`%TEMP%\sonolocal`** only.
 * At runtime it uses **system-specific binaries/builds**: NVIDIA (CUDA) or
   Vulkan when a compatible GPU is present, CPU otherwise.
 * It **recommends models per system** (the models run sequentially, so each
@@ -40,7 +36,7 @@ Distribution & self-provisioning design:
   with an 8 GiB headroom) and offers a variety of models with estimated
   execution time and RAM usage; the user can pick any model in the wizard's
   Models step. These environment-wide choices apply to every recording
-  (profiles do not select models) and persist in `transcribe.json`.
+  (profiles do not select models) and persist in `sonolocal.json`.
 
 **Current feature set:** local audio import via picker, drag/drop or input
 directory becomes FLAC in per-recording subdirectories. Local inference then
@@ -63,18 +59,19 @@ cancelled first). The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
 clock with the estimated time left and the spelling errors found so far; an
 optional temperature limit first steps the APU's power down at the limit and pauses the tool 5 °C above it. Qwen4 split downloads
-and quant selection, cancellation/idempotence and MSI-only release
+and quant selection, cancellation/idempotence and the MSIX (Store) release
 packaging are part of this tree.
 
 ## Repository layout
 
 ```
 .
-├── Transcribe.slnx                  # solution (slnx format; maps the App to x64)
+├── Sonolocal.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
-├── installer/msi/                       # release MSI (WiX v7 .wixproj + build-msi.ps1, see its README)
-├── src/Transcribe.Core/             # platform-neutral logic (net11.0) — ALL testable code
+├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate), New-WingetManifest.ps1 (finishes a release)
+├── winget/                           # winget manifest template + README (the winget-pkgs pull request)
+├── src/Sonolocal.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
 │   ├── BuildToolchain.cs            # self-provisioned portable gcc/ninja/cmake/Vulkan build toolchain
@@ -116,13 +113,13 @@ packaging are part of this tree.
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + AppState (transcribe.json, schema 19)
+│   ├── AppPaths.cs                  # well-known dirs + AppState (sonolocal.json, schema 19)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning); EnsureToolAsync sets up one tool
 │   ├── ModelTest.cs                 # "Test model": a short real run of a whisper model (silent WAV) or a llama model (one-line prompt)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
 │   ├── Executables.cs               # PATH lookup (excluded from coverage)
 │   └── AtomicWrite.cs               # atomic JSON state writes
-├── src/Transcribe.App/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
+├── src/Sonolocal/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
 │   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
 │   ├── App.xaml(.cs)                # app entry
@@ -138,65 +135,67 @@ packaging are part of this tree.
 │   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
 │   │                                #   dialog of one recording), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Transcribe.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
+├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 
 ## Golden rules
 
 1. **Keep testable logic plain.** Anything unit-testable belongs in
-   `Transcribe.Core` (net11.0, no WinUI/Windows-App-SDK imports; OS/network
-   I/O goes through injectable seams). The `Transcribe.App` UI layer is not
+   `Sonolocal.Core` (net11.0, no WinUI/Windows-App-SDK imports; OS/network
+   I/O goes through injectable seams). The `Sonolocal.App` UI layer is not
    unit-tested (it is excluded from Codecov via `codecov.yml`).
 2. **Local only.** Transcription and summarization run locally; no audio,
    transcript or prompt ever leaves the machine (the OpenAI-compatible API
    providers were removed). Network access is limited to downloading
    tools/models or cloning source repos.
-3. **Runtime tools go to `%APPDATA%\transcribe`; build scratch goes to
-   `%TEMP%\transcribe`.** Never drop build files into the working directory
+3. **Runtime tools go to `%APPDATA%\sonolocal`; build scratch goes to
+   `%TEMP%\sonolocal`.** Never drop build files into the working directory
    or the repo.
 4. **Do not hand-edit the version.** `Directory.Build.props`
    (`<Version>`) is the release-please source of truth (release-type
    `simple`, see the `extra-files` xml entries in
    `release-please-config.json`, which also updates the appxmanifest). The
    MSIX `Identity Version` is **normalized by the build** to `<Version>.0`
-   (the `SyncAppxVersion` inline task in `Transcribe.App.csproj`); the
+   (the `SyncAppxVersion` inline task in `Sonolocal.csproj`); the
    checked-in appxmanifest value is a placeholder. The CI "version files in
    sync" pre-flight enforces this.
 5. **`dist/` is the single build output directory.** All build/publish
    output of every project goes to `dist/` (flat, identical for Debug and
    Release, incl. the MSIX under `dist/AppPackages/`), and all intermediate
-   (obj) files go to `%TEMP%\transcribe-build` — both configured in
+   (obj) files go to `%TEMP%\sonolocal-build` — both configured in
    `Directory.Build.props`. The test project is the one exception and
    builds to `dist/tests/`: coverlet scans the test output directory for
    the assemblies to report on, so a shared directory would pull an
-   unrelated `Transcribe.App.dll` into the coverage report (0% module,
+   unrelated `Sonolocal.dll` into the coverage report (0% module,
    breaking the 100% line threshold). Gitignored, never committed.
 
 ## How to build
 
 ```bash
-dotnet build Transcribe.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
-# → dist/Transcribe.App.exe (same location for Debug and Release; normal builds
+dotnet build Sonolocal.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
+# → dist/Sonolocal.exe (same location for Debug and Release; normal builds
 # are self-contained in both .NET and the Windows App SDK, so no runtime
 # installation is needed; keep the generated DLLs beside the exe)
-pwsh installer/msi/build-msi.ps1
-# → dist/transcribe-<version>-windows-x64.msi (the only release asset)
+dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true -p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false
+# → dist/AppPackages/Sonolocal_<version>.0_x64.msixupload (the Store submission package; the
+#   release workflow builds it on windows-latest, because the symbol package needs mspdbcmf.exe
+#   from Visual Studio)
 ```
 
 ## How to test
 
 ```bash
-dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj
-dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
+dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj
+dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -p:CollectCoverage=true
 pwsh scripts/Test-Mcdc.ps1    # after the coverage run: the MC/DC gate
 ```
 
 The test project runs coverlet.msbuild with `<Threshold>100</Threshold>`
-(line, minimum): **below 100 % line coverage of `Transcribe.Core` the test
+(line, minimum): **below 100 % line coverage of `Sonolocal.Core` the test
 run fails** — the same floor Codecov's `patch` check enforces on PRs.
 Coverage is a merge gate: `codecov.yml` additionally requires no project
-decrease vs. the base branch, and ignores `src/Transcribe.App/**`.
+decrease vs. the base branch, and ignores `src/Sonolocal/**`.
 
 Test-suite conventions (keep them when adding tests):
 
@@ -206,7 +205,7 @@ Test-suite conventions (keep them when adding tests):
   flaky).
 * PATH manipulation (fake `git`/`cmake` binaries) must save and
   restore the original PATH in `try/finally` (or a `PathScope`).
-* Tests create scratch under `%TEMP%\transcribe-tests`; a real `tar.exe`
+* Tests create scratch under `%TEMP%\sonolocal-tests`; a real `tar.exe`
   exists on this machine and on `windows-latest` (used for `.tar.gz` cases).
 * `[ExcludeFromCodeCoverage]` is reserved for genuine OS/network seams
   (system queries, file I/O that cannot be faked). Keep the rest at 100 %.
@@ -237,7 +236,7 @@ Test-suite conventions (keep them when adding tests):
 - Every PR/push runs `ci.yml` (windows-latest): version pre-flight, solution
   build, `dotnet test` with coverlet → Codecov, and a framework-dependent
   `dotnet publish` MSIX with artifact-name, runtime-dependency, and payload
-  validation (the MSIX must be `Transcribe.App_<version>.0_x64.msix`). The
+  validation (the MSIX must be `Sonolocal_<version>.0_x64.msix`). The
   unsigned test MSIX is uploaded as a workflow artifact from PRs. `codeql.yml`
   (CodeQL, build-less C#) provides the code scanning results the `main`
   ruleset requires.
@@ -253,16 +252,22 @@ Test-suite conventions (keep them when adding tests):
   `Directory.Build.props` + `Package.appxmanifest` + `CHANGELOG.md`.
   Release-please does not create the GitHub release itself;
   `release-please.yml` detects the new version and `release-artifact.yml`
-  builds and validates the **WiX v7 framework-dependent MSI** with explicit
-  EULA acceptance. The workflow creates a **draft**, uploads only
-  `transcribe-<version>-windows-x64.msi` and then publishes it (published
-  releases are immutable). The separate CI packaging test artifact is not a
-  release asset and needs no signing secrets in this workflow.
+  builds and validates the **Store submission package** (`.msixupload`, built
+  on windows-latest because the symbol conversion needs Visual Studio's
+  `mspdbcmf.exe`). The workflow uploads it as a workflow artifact
+  (`sonolocal-store-<tag>`) and creates the GitHub release as a **draft**; it
+  never publishes (published releases are immutable, and the installable
+  asset only exists after certification). Finishing a release is manual:
+  submit the artifact in Partner Center, wait for certification, then run
+  `scripts/New-WingetManifest.ps1`, which downloads the Store-signed MSIX,
+  attaches it to the draft release, publishes the release and opens the
+  winget pull request. The separate CI packaging test artifact is not a
+  release asset; no signing secrets are involved anywhere (the Store signs).
 
 ## When adding a feature
 
-1. Put logic in `src/Transcribe.Core/` (plain, testable modules) and add
-   tests in `tests/Transcribe.Core.Tests/` (100 % line coverage of new
+1. Put logic in `src/Sonolocal.Core/` (plain, testable modules) and add
+   tests in `tests/Sonolocal.Core.Tests/` (100 % line coverage of new
    lines).
 2. Provisioned local tooling (whisper/llama) is invoked via subprocess/env at
    runtime, never as a NuGet dependency of Core.
@@ -274,23 +279,14 @@ Test-suite conventions (keep them when adding tests):
 * .NET 11 SDK; Windows App SDK 2.7.0 + `Microsoft.Windows.SDK.BuildTools
   10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only). NAudio 2.2.1
   provides per-sample audio playback in the speaker-naming dialog.
-* The release MSI installer (`installer/msi/`) uses WiX **v7** for both the SDK
-  and UI extension. `build-msi.ps1` passes `-p:AcceptEula=wix7` explicitly.
-  Review the OSMF sponsorship terms for revenue-generating organizations (see
-  `installer/msi/README.md`). `Test-UpgradeMetadata.ps1` verifies stable update
-  identity, predecessor replacement, downgrade detection and afterInstallExecute.
-  `APPLICATIONFOLDER` reuses the saved `InstallLocation` (for example
-  `D:\app\transcribe`) rather than resetting updates to Program Files.
-  `AllowSameVersionUpgrades="yes"` ensures a package with the same semantic
-  version replaces the installed product (verified by `VersionMaxInclusive`)
-  instead of registering a second product. `REINSTALLMODE=emus` also replaces
-  equal-version payload files so a rebuilt assembly cannot stay stale.
-  Always clean the App obj directory and publish output before a framework-dependent
-  publish: a stale self-contained `includedFrameworks` runtime config must never
-  replace the required `frameworks` section (the apphost then asks for an already
-  installed .NET runtime). `Test-UpgradeMetadata.ps1 -RuntimeConfigPath ...`
-  enforces this.
-  The release workflow uploads only this MSI; no ZIP or MSIX assets are attached.
+* The app ships as a **Microsoft Store MSIX** only (there is no MSI). The
+  package identity Partner Center assigned (`JohannesHolzhuer.Sonolocal`,
+  publisher `CN=B79B145E-3F1C-4DB9-8004-4F127DA99547`) is checked in.
+  Always clean the App obj directory and publish output before a
+  framework-dependent publish: a stale self-contained `includedFrameworks`
+  runtime config must never replace the required `frameworks` section (the
+  apphost then asks for an already installed .NET runtime). CI's packaging
+  validation enforces this.
 * The slnx maps the App project to `x64` (built-in C# projects otherwise map
   to AnyCPU, which the MSIX tooling rejects); Core and the tests build as
   Any CPU. Build the solution without `-p:Platform`.
@@ -308,7 +304,7 @@ Test-suite conventions (keep them when adding tests):
   opening a second window. Keep that dual path if you touch `App.xaml.cs`.
 * The unpackaged dev build runs anywhere: the csproj sets `RuntimeIdentifier`,
   `SelfContained`, and `WindowsAppSDKSelfContained`, so
-  `dist/Transcribe.App.exe` (plain `dotnet build`) bundles both the .NET and
+  `dist/Sonolocal.exe` (plain `dotnet build`) bundles both the .NET and
   Windows App runtimes and starts without installing either runtime. Keep the
   generated DLLs beside the exe and copy the full `dist/` folder for an
   unpackaged development run. Verifying the UI without a screenshot: query the UI Automation
@@ -321,15 +317,11 @@ Test-suite conventions (keep them when adding tests):
   WinUI, Runtime, and DWrite Windows App SDK components; the all-in-one
   package would add unused AI/ML, Search, and Widgets payloads. Offline
   publishes explicitly set both self-contained properties to `true`. The
-  Store flavor (`store-release.yml`) additionally passes
+  Store submission package is the same publish plus
   `-p:UapAppxPackageBuildMode=StoreUpload -p:AppxPackageSigningEnabled=false`
-  plus the identity properties. The `.msixupload` store container bundles the
-  package with its symbol package, so the symbol conversion (needs
-  `mspdbcmf.exe`, shipped with Visual Studio on `windows-latest`) must run -
-  a bare .NET SDK machine can build the sideload MSIX but not the container.
-  The unpacked StoreUpload layout is `dist/Upload/`; the container itself
-  lands in `dist/AppPackages/`. The package identity (Name/Publisher) is a
-  build-time flavor — passing `-p:TranscribeStoreIdentityName` /
-  `-p:TranscribeStoreIdentityPublisher` rewrites `Package.appxmanifest` in
-  place for that build, so restore the manifest when invoking the Store
-  flavor locally.
+  (the identity is checked in, so no identity properties exist). The
+  `.msixupload` store container bundles the package with its symbol package,
+  so the symbol conversion (needs `mspdbcmf.exe`, shipped with Visual Studio
+  on `windows-latest`) must run - a bare .NET SDK machine can build the
+  sideload MSIX but not the container. The unpacked StoreUpload layout is
+  `dist/Upload/`; the container itself lands in `dist/AppPackages/`.
