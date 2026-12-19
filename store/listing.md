@@ -148,3 +148,19 @@ Center account as "Published by".)
 | `images/store-logo-9x16-1440x2160.png` | Store logos - Poster art (9:16) | 1440 x 2160 px PNG, with the app name in the top two-thirds |
 | `images/store-logo-1x1-2160x2160.png` | Store logos - Box art (1:1) | 2160 x 2160 px PNG, with the app name in the top two-thirds |
 | `images/hero-1920x1080.png` | Windows 10/11 and Xbox image - Hero art (16:9) | 1920 x 1080 px PNG, no text |
+
+## Notes for certification (Submission options; optional, up to 2,000 characters)
+
+Plain text, no formatting - paste as is (about 1,460 characters).
+
+```
+Sonolocal transcribes and summarizes local audio files entirely on the user's own PC, using Whisper and Llama/Qwen models. The app is free and has no account, no in-app purchases, no ads and no telemetry.
+
+How to test:
+1. On first start, a setup wizard opens (Welcome, System, Tools, Models, Recordings, Speakers, Done). Internet access is needed here: the app downloads its open-source tools (whisper.cpp, llama.cpp and, on demand, ffmpeg, from their official GitHub releases) and the selected AI models (from huggingface.co) into %APPDATA%\sonolocal. Nothing is uploaded: audio, transcripts and summaries never leave the PC. No sign-in is required. (The optional Hugging Face sign-in in the settings is only for models under a gated license; none of the models below needs it.)
+2. For a quick test, pick the smallest models in the Models step: Whisper "tiny" (about 40 MB) and "Llama 3.2 1B" (about 1 GB). The other models are several GB each.
+3. Import any short audio file (WAV, FLAC, MP3, M4A, AAC, OGG, Opus or AIFF) with the file picker, by dragging it onto the window, or through an input folder, then start processing. Transcription and summarization run locally; on a machine without a supported GPU this takes a few minutes.
+4. The Settings button in the title bar shows the detected hardware, the installed tools and models, and the optional Hugging Face sign-in.
+
+The package declares the internetClient capability only for these downloads.
+```
