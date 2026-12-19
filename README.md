@@ -444,6 +444,13 @@ Commits and PR titles use Conventional Commits. Pull requests are squash-merged;
 never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for repository and release conventions.
 
+## License and privacy
+
+Sonolocal is open source under the [MIT license](LICENSE). The app works
+entirely on your own PC: it collects no data and sends none anywhere - the
+[privacy policy](PRIVACY.md) describes what stays on the machine and what the
+app downloads.
+
 ## Status
 
 Local file import, local Whisper/Llama/Qwen inference, Qwen4 quant selections,

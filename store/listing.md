@@ -97,9 +97,26 @@ PowerPoint. No cloud, no account; nothing leaves your machine.
 - Optional temperature limit that steps the processor's power down at the limit and pauses the work 5 C above it.
 - Plain files in a folder you choose: FLAC audio, transcript and summary next to each other - open, back up or move them freely.
 
-## Search keywords (up to 7 terms, up to 30 characters each)
+## Search keywords (up to 7 terms, up to 40 characters each, no more than 21 words in total)
 
 transcribe, whisper, meeting notes, local AI, speech to text, voice memo, summary
+
+(12 words in total.)
+
+## Copyright and trademark info (optional, up to 200 characters)
+
+© 2026 Johannes Holzhaeuer. Sonolocal is open source under the MIT license.
+
+## Additional license terms
+
+(Leave empty: the app is licensed to customers under the Microsoft Store's
+Standard Application License Terms. The MIT license covers the source code;
+it is linked from the repository and the copyright line above.)
+
+## Developed by (optional, up to 255 characters)
+
+(Leave empty; the listing shows the publisher display name of the Partner
+Center account as "Published by".)
 
 ## Additional system requirements (up to 11 rows each; the Windows version comes from the package)
 

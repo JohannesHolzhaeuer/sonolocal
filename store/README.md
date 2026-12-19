@@ -25,14 +25,19 @@ recording is in them.
    release (built and validated there; see `README.md` in the repository
    root). The package is unsigned: the Store signs it during certification.
 2. **Properties** (`Product > Properties`): the category (for example
-   *Productivity*), the privacy policy URL (the app processes recordings
-   locally and sends nothing anywhere; a short statement in the repository
-   is enough), the support contact info (the GitHub issues URL), the
-   age rating questionnaire (no content of any kind), and the additional
-   system requirements from `listing.md`.
+   *Productivity*); the privacy policy: answer *Yes* to "accesses, collects
+   or transmits personal information" (the app processes the user's
+   recordings) and enter the URL of `PRIVACY.md` in the repository
+   (`https://github.com/JohannesHolzhaeuer/sonolocal/blob/main/PRIVACY.md`);
+   the website (the repository URL) and the support contact info (the
+   GitHub issues URL); the age rating questionnaire (no content of any
+   kind); and the additional system requirements from `listing.md`.
 3. **Store listings** (`Product > Store listings > English (United States)`):
-   - Description, short description, product features, search keywords and
-     "What's new" (empty for the first release): copy from `listing.md`.
+   - Description, short description, product features and "What's new"
+     (empty for the first release): copy from `listing.md`.
+   - Additional information: the search keywords, the copyright and
+     trademark info and the (empty) additional license terms of
+     `listing.md`; "Developed by" stays empty.
    - Desktop screenshots: upload the files of `screenshots/` in the order of
      `listing.md` (the first one is the large picture of the listing) and
      enter the captions.
