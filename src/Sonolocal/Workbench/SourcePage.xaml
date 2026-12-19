@@ -117,8 +117,10 @@
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
                     <!-- the whole tile opens the details; the tile's own
-                         buttons keep their actions (see OnTileClick) -->
-                    <Button Height="248" Style="{StaticResource TileButtonStyle}"
+                         buttons keep their actions (see OnTileClick). The
+                         margin keeps 16 px (the app's spacing) between the
+                         cards, so each reads as a card of its own -->
+                    <Button Height="248" Margin="0,0,16,16" Style="{StaticResource TileButtonStyle}"
                             Click="OnTileClick" Tag="{Binding}"
                             AutomationProperties.Name="{Binding Entry.Title}"
                             ToolTipService.ToolTip="Show the summary card and the summary">
