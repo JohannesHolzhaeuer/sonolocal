@@ -51,7 +51,10 @@ opens from a library tile or at the end of a run. The recordings library
 (the start page) has a search box (words match the title, the file name and
 the full text of the summary and transcript; `#tag` words match the card's
 tags), tag buttons with the number of recordings per tag and a
-finished/open status filter; every tile names its tags. The microphone button in the
+finished/open status filter; a calendar button opens a monthly view with a dot
+on every day that has recordings, and a click on a day filters the tiles to that
+day (clicking it again clears the filter); every tile names its tags. The
+microphone button in the
 title bar opens the recordings library from every page (a running run is
 cancelled first). The processing page shows the machine's usage
 (CPU, GPU, RAM, VRAM, temperatures) with a two-minute history bar, a run
@@ -81,7 +84,8 @@ packaging are part of this tree.
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
 │   ├── Recordings.cs                # local audio input, per-recording layout and library listing
 │   ├── RecordingLibrary.cs          # the library entries of the start page (title, file name, status, paths, tags) + the full text of a recording
-│   ├── LibrarySearch.cs            # the library search: words over title/file name/full text, #tag words and tag buttons, tag counts, status filter
+│   ├── LibrarySearch.cs            # the library search: words over title/file name/full text, #tag words and tag buttons, tag counts, status filter, a chosen day
+│   ├── LibraryCalendar.cs          # the library's calendar: recordings per day, the six-week month grid, the weekday row
 │   ├── ResourceMonitor.cs           # the machine's usage while processing (RAM, CPU, GPU, temperatures) + ResourceHistory for the usage bars
 │   ├── TemperatureProbe.cs          # ProcessControl (the running tool process hook) + the temperature probes (ACPI thermal zones via PDH)
 │   ├── Nvml.cs / Adlx.cs / Adl.cs  # GPU temperatures through the NVIDIA (NVML) and AMD (ADLX, ADL) driver libraries
@@ -130,9 +134,9 @@ packaging are part of this tree.
 │   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
-│   │                                #   dialog of one recording), RecordingActions (folder/OneNote/PDF) and Processing
+│   │                                #   dialog of one recording), CalendarWidget (the monthly view of the library's calendar), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1350 tests)
+├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1478 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

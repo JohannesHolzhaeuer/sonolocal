@@ -82,6 +82,24 @@ public class LibrarySearchTests
     }
 
     [Fact]
+    public void Apply_KeepsTheRecordingsOfTheChosenDay()
+    {
+        // the entries' date is December 17, 2026; the later one is the next day
+        LibraryEntry[] entries =
+        [
+            Entry("a"),
+            Entry("b", complete: true) with { StartedAt = new DateTime(2026, 12, 18, 8, 30, 0) },
+            Entry("c"),
+        ];
+
+        Assert.Equal(["a", "c"], LibrarySearch.Apply(entries, "", day: new DateOnly(2026, 12, 17)).Select(e => e.Id));
+        Assert.Equal(["b"], LibrarySearch.Apply(entries, "", day: new DateOnly(2026, 12, 18)).Select(e => e.Id)); // the time of day does not matter
+        Assert.Empty(LibrarySearch.Apply(entries, "", day: new DateOnly(2026, 1, 1))); // a day without recordings
+        Assert.Equal(["a", "c"], LibrarySearch.Apply(entries, "", finished: false, day: new DateOnly(2026, 12, 17)).Select(e => e.Id)); // with the other filters
+        Assert.Empty(LibrarySearch.Apply(entries, "", finished: false, day: new DateOnly(2026, 12, 18)).Select(e => e.Id));
+    }
+
+    [Fact]
     public void TagCounts_CountsTheRecordingsPerTag_TheMostUsedFirst()
     {
         LibraryEntry[] entries =
