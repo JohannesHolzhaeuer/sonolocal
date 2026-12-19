@@ -446,8 +446,10 @@ never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 
 ## License and privacy
 
-Sonolocal is open source under the [MIT license](LICENSE). The app works
-entirely on your own PC: it collects no data and sends none anywhere - the
+Sonolocal is open source under the [MIT license](LICENSE); the app package
+carries the license and the [third-party notices](THIRD-PARTY-NOTICES.md) of
+the components it bundles. The app works entirely on your own PC: it
+collects no data and sends none anywhere - the
 [privacy policy](PRIVACY.md) describes what stays on the machine and what the
 app downloads.
 
