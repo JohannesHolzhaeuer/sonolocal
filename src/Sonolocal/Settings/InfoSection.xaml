@@ -12,6 +12,13 @@
         </Border>
         <Border Style="{StaticResource SettingsCardStyle}">
             <StackPanel Spacing="6">
+                <TextBlock Text="License" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock x:Name="LicenseText" Style="{StaticResource SettingsCardNoteStyle}" IsTextSelectionEnabled="True" />
+                <HyperlinkButton x:Name="SourceLink" Content="Source code and licenses" HorizontalAlignment="Left" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="6">
                 <TextBlock Text="Hardware" Style="{StaticResource SettingsCardTitleStyle}" />
                 <TextBlock x:Name="HardwareText" Style="{StaticResource SettingsCardNoteStyle}"
                            IsTextSelectionEnabled="True" FontFamily="Cascadia Mono, Consolas" />

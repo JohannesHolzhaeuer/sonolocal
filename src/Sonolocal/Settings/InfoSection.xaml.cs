@@ -39,6 +39,10 @@ public sealed partial class InfoSection : SettingsSection
             $"Data folder:      {context.BaseDir} (tools and settings)",
             $"Build scratch:    {Provisioner.DefaultBuildArea()} (downloads and builds; safe to delete)",
         });
+        LicenseText.Text = "MIT License (LICENSE, in the program folder)"
+            + Environment.NewLine
+            + "Third-party notices: THIRD-PARTY-NOTICES.md, in the program folder";
+        SourceLink.NavigateUri = new Uri("https://github.com/JohannesHolzhaeuer/sonolocal");
         HardwareText.Text = state.System.Describe()
             + Environment.NewLine
             + $"Backends:     whisper {state.WhisperBackend} / llama {state.LlamaBackend} / pyannote {Diarization.PickDevice(state.System)}";

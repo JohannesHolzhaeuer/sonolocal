@@ -74,6 +74,17 @@
     <Content Update="Assets\app.ico"
              CopyToOutputDirectory="PreserveNewest"
              CopyToPublishDirectory="PreserveNewest" />
+    <!-- The license and the third-party notices ship in the package: the
+         licenses of the bundled components require their notices to travel
+         with copies (see THIRD-PARTY-NOTICES.md in the repository root). -->
+    <Content Include="..\..\LICENSE"
+             Link="LICENSE"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD-PARTY-NOTICES.md"
+             Link="THIRD-PARTY-NOTICES.md"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- The MSIX Identity Version is kept in sync with the MSBuild version (the
