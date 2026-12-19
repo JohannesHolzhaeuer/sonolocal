@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.20.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.19.0...v0.20.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* rename the app to Sonolocal and ship it as a Store MSIX only ([#149](https://github.com/JohannesHolzhaeuer/sonolocal/issues/149))
+
+### Features
+
+* rename the app to Sonolocal and ship it as a Store MSIX only ([#149](https://github.com/JohannesHolzhaeuer/sonolocal/issues/149)) ([711f19b](https://github.com/JohannesHolzhaeuer/sonolocal/commit/711f19b694b245cbe29585cb055ec14907c1b31a))
+
 ## [0.19.0](https://github.com/JohannesHolzhaeuer/transcribe-local/compare/v0.18.0...v0.19.0) (2026-12-18)
 
 
