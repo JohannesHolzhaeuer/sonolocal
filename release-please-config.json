@@ -13,7 +13,7 @@
         },
         {
           "type": "xml",
-          "path": "src/Transcribe.App/Package.appxmanifest",
+          "path": "src/Sonolocal/Package.appxmanifest",
           "xpath": "//*[local-name()='Identity']/@Version"
         }
       ],

@@ -1,0 +1,39 @@
+<wz:WizardPage
+        x:Class="Sonolocal.App.Wizard.ToolsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wz="using:Sonolocal.App.Wizard">
+    <StackPanel Spacing="16">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+            <SymbolIcon Symbol="Setting" VerticalAlignment="Center" />
+            <TextBlock Text="Tools" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock TextWrapping="Wrap" Opacity="0.85">
+            whisper.cpp (transcription) and llama.cpp (summarization) are downloaded as
+            prebuilt binaries for your system; when upstream ships none for your
+            OS/architecture/backend, they are built from source instead.
+        </TextBlock>
+
+        <ItemsControl x:Name="StatusList">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Margin="0,2" FontFamily="Cascadia Mono" FontSize="13" Text="{Binding Describe}" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <ProgressBar x:Name="DownloadBar" IsIndeterminate="False" />
+        <TextBlock x:Name="ProgressText" FontSize="13" Opacity="0.75" TextWrapping="Wrap" />
+
+        <ScrollViewer Height="140" VerticalScrollBarVisibility="Auto">
+            <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
+        </ScrollViewer>
+
+        <Button x:Name="SetupButton" MinWidth="160" Click="OnSetup">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+                <SymbolIcon Symbol="Download" />
+                <TextBlock Text="Set up tools" VerticalAlignment="Center" />
+            </StackPanel>
+        </Button>
+    </StackPanel>
+</wz:WizardPage>

@@ -7,7 +7,7 @@ name: CI
 #
 # Build output layout (see Directory.Build.props): all build/publish output
 # goes to dist/ (the MSIX to dist/AppPackages/), intermediate files to
-# %TEMP%\transcribe-build.
+# %TEMP%\sonolocal-build.
 #
 # Runs on windows-latest because the MSIX packaging tooling (MakeAppx from
 # the Windows SDK BuildTools) is Windows-only.
@@ -28,7 +28,7 @@ permissions:
   # Required for the tokenless Codecov upload via GitHub OIDC. When a
   # CODECOV_TOKEN secret is configured it takes precedence over OIDC.
   id-token: write
-  # Deleting the previous transcribe-msix artifact so the (2 GB on the free
+  # Deleting the previous sonolocal-msix artifact so the (2 GB on the free
   # plan) artifact storage never fills up - every run uploads a ~12 MB MSIX.
   actions: write
 
@@ -52,7 +52,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~\.nuget\packages
-          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'Transcribe.slnx') }}
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Build.props', 'Sonolocal.slnx') }}
           restore-keys: nuget-${{ runner.os }}-
 
       # Version pre-flight: Directory.Build.props (the release-please source
@@ -67,19 +67,19 @@ jobs:
           if ($props -notmatch '^\d+\.\d+\.\d+$') {
             throw "Directory.Build.props version '$props' is not MAJOR.MINOR.PATCH"
           }
-          $manifest = (Select-String -Path src/Transcribe.App/Package.appxmanifest -Pattern '(?<=\sVersion=")(\d+\.\d+\.\d+(?:\.\d+)?)(?=")').Matches[0].Groups[1].Value
+          $manifest = (Select-String -Path src/Sonolocal/Package.appxmanifest -Pattern '(?<=\sVersion=")(\d+\.\d+\.\d+(?:\.\d+)?)(?=")').Matches[0].Groups[1].Value
           if ($manifest -ne $props -and $manifest -ne "$props.0") {
             throw "Package.appxmanifest Identity Version '$manifest' does not match Directory.Build.props version '$props' (expected '$props' or '$props.0')"
           }
           Write-Output "version check OK: props=$props manifest=$manifest"
 
       - name: Build (solution)
-        run: dotnet build Transcribe.slnx -c Release
+        run: dotnet build Sonolocal.slnx -c Release
 
       - name: Test (xunit v3 + coverlet)
-        run: dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -c Release -p:CollectCoverage=true
+        run: dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -c Release -p:CollectCoverage=true
 
-      # MC/DC gate: every decision line of Transcribe.Core must show 100 %
+      # MC/DC gate: every decision line of Sonolocal.Core must show 100 %
       # condition coverage in the cobertura report the test step just wrote.
       # See scripts/Test-Mcdc.ps1 for why this is MC/DC for short-circuit C#.
       - name: MC/DC gate (every decision fully covered)
@@ -99,7 +99,7 @@ jobs:
           use_oidc: ${{ secrets.CODECOV_TOKEN == '' }}
 
       - name: Build framework-dependent MSIX (release configuration)
-        run: dotnet publish src/Transcribe.App/Transcribe.App.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
+        run: dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-x64 -p:SelfContained=false -p:WindowsAppSDKSelfContained=false -p:PublishAppxPackage=true
 
       # VALIDATE the artifact: exactly one app MSIX (dependency MSIXes do not
       # count), its name carries the release version, and it declares the
@@ -113,8 +113,8 @@ jobs:
           if ($msix.Count -ne 1) {
             throw "expected exactly one app MSIX, found $($msix.Count)"
           }
-          if ($msix[0].Name -ne "Transcribe.App_${ver}.0_x64.msix") {
-            throw "unexpected MSIX name: $($msix[0].Name) (expected Transcribe.App_${ver}.0_x64.msix)"
+          if ($msix[0].Name -ne "Sonolocal_${ver}.0_x64.msix") {
+            throw "unexpected MSIX name: $($msix[0].Name) (expected Sonolocal_${ver}.0_x64.msix)"
           }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [IO.Compression.ZipFile]::OpenRead($msix[0].FullName)
@@ -144,7 +144,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $ids = gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "transcribe-msix") | .id]'
+          $ids = gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.name == "sonolocal-msix") | .id]'
           foreach ($id in @($ids | ConvertFrom-Json)) {
             gh api "repos/${env:GITHUB_REPOSITORY}/actions/artifacts/$id" -X DELETE
           }
@@ -157,6 +157,6 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: transcribe-msix
+          name: sonolocal-msix
           path: dist/AppPackages/*/*.msix
           if-no-files-found: error

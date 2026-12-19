@@ -1,0 +1,31 @@
+<sec:SettingsSection
+    x:Class="Sonolocal.App.Settings.HuggingFaceSection"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sec="using:Sonolocal.App.Settings">
+    <StackPanel Spacing="12">
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Hugging Face account" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="Sign in with your Hugging Face account to search for models and download gated ones you have access to. The sign-in uses the device code flow (nothing but Hugging Face's own pages open), the token stays on this machine and renews itself; it can be revoked at huggingface.co/settings/tokens." />
+                <sec:HuggingFaceSignInControl x:Name="SignIn" />
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Hugging Face token (manual)" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="Instead of the sign-in, a personal access token with read access can be pasted here (create one at huggingface.co/settings/tokens). Speaker attribution downloads pyannote's models with it. The token is stored in sonolocal.json on this machine and goes to huggingface.co only; saving one replaces a sign-in." />
+                <TextBlock x:Name="StatusText" Style="{StaticResource SettingsCardNoteStyle}" />
+                <PasswordBox x:Name="TokenBox" MaxLength="256" PlaceholderText="hf_..."
+                             AutomationProperties.Name="Hugging Face token" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SaveButton" Click="OnSave" Style="{StaticResource AccentButtonStyle}" Content="Save token" />
+                    <Button x:Name="RemoveButton" Click="OnRemove" Content="Remove token" />
+                </StackPanel>
+                <InfoBar x:Name="Message" IsOpen="False" IsClosable="False" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</sec:SettingsSection>

@@ -4,7 +4,7 @@ obj/
 *.user
 
 # All build output (build, publish, and the MSIX under dist/AppPackages);
-# intermediate (obj) files go to %TEMP%\transcribe-build (outside the repo)
+# intermediate (obj) files go to %TEMP%\sonolocal-build (outside the repo)
 dist/
 
 # Self-contained publish output (`dotnet publish ... -o publish`; also the

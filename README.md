@@ -1,53 +1,45 @@
-# transcribe
+# Sonolocal
 
-`transcribe` is a Windows desktop app built with WinUI 3. It imports **audio
+`Sonolocal` is a Windows desktop app built with WinUI 3. It imports **audio
 files from this machine**, transcribes them with **Whisper** and summarizes the
 result with **Llama or Qwen**. Everything runs locally on this machine; nothing
 leaves it.
 
-## Installation and release asset
+## Installation
 
-Releases contain exactly one asset:
-
-```text
-transcribe-<version>-windows-x64.msi
-```
-
-The MSI installs the app per machine to Program Files and creates Start Menu
-and desktop shortcuts. It is framework-dependent: the **.NET Desktop Runtime
-11** and **Windows App Runtime 2** must be installed on the target machine. MSI
-code signing is a separate deployment step.
-
-To build the same artifact locally, run:
+Sonolocal is available in the **Microsoft Store**:
+[apps.microsoft.com/detail/9NDH3W46PZLR](https://apps.microsoft.com/detail/9NDH3W46PZLR).
+The Store installs it per user and keeps it up to date; no code-signing
+certificate has to be trusted by hand, because the Store signs the package
+during certification. With winget, install it from the Store source:
 
 ```powershell
-pwsh installer/msi/build-msi.ps1
-# → dist\transcribe-<version>-windows-x64.msi
+winget install 9NDH3W46PZLR --source msstore
 ```
 
-The installer uses **WiX Toolset 7.0.0**. Its build passes
-`-p:AcceptEula=wix7`, accepting the required WiX EULA explicitly. Review the
-WiX Open Source Maintenance Fee terms for revenue-generating organizations;
-details are in [`installer/msi/README.md`](installer/msi/README.md).
+The package is framework-dependent: it declares the **Windows App Runtime 2**
+framework package as a dependency, which Windows resolves on install; the
+**.NET Desktop Runtime 11** must be installed on the machine.
 
-### Microsoft Store and MSIX
+GitHub releases carry the release notes only — there is no separate installer
+or MSIX download.
 
-The Microsoft Store flavor builds its submission package from the same source
-tree. The `store-release` workflow publishes an unsigned `.msixupload` with
-the package identity Partner Center assigns on app-name reservation — set the
-repository variables `TRANSCRIBE_STORE_IDENTITY_NAME` and
-`TRANSCRIBE_STORE_IDENTITY_PUBLISHER` after reserving the name; the job stays
-skipped until then. The Store signs the package during certification, so no
-code-signing certificate is involved. After certification passes, download
-the Store-signed MSIX from Partner Center (Submission > Packages) and attach
-it to the GitHub release: that package installs everywhere by default, since
-it chains to the Microsoft root, and is the recommended MSIX distribution.
-The identity is a build-time flavor, not a source-tree change: MSI installs
-and development builds keep their own identity.
+### Building the Store submission package
 
-Runtime tools are provisioned to `%APPDATA%\transcribe`; model downloads default
+The `release-artifact` workflow builds the Store submission package for a
+release: an unsigned `.msixupload` (the framework-dependent package with its
+symbol package) that the release workflow validates and uploads as a workflow
+artifact (`sonolocal-store-<tag>`). The package identity Partner Center
+assigned on the app-name reservation is checked in (`Package.appxmanifest`);
+there is no build-time identity swap. To publish a version, download the
+artifact and upload it in Partner Center (Submission > Packages). The Store
+listing itself (the texts, the screenshots and the images of the Store
+listings page) is filled in by hand; its source is the `store/` folder (see
+`store/README.md`).
+
+Runtime tools are provisioned to `%APPDATA%\sonolocal`; model downloads default
 to its `models` subdirectory and can be moved to a custom directory. Build
-scratch goes only to `%TEMP%\transcribe` or `%TEMP%\transcribe-build`.
+scratch goes only to `%TEMP%\sonolocal` or `%TEMP%\sonolocal-build`.
 
 ## Setup wizard
 
@@ -142,7 +134,7 @@ The gear button in the title bar opens the settings, laid out like the Windows
 Settings app: the sections in a list on the left, each with its icon, and the
 selected section's content on the right.
 
-* **Info**: the transcribe version and its folders, the detected hardware with
+* **Info**: the Sonolocal version and its folders, the detected hardware with
   the compute backends picked for it, and every installed component (whisper.cpp,
   llama.cpp, ffmpeg, the speaker attribution) with the selected models. **Run the
   setup wizard again** restarts the first-start setup.
@@ -163,7 +155,7 @@ selected section's content on the right.
 * **Huggingface**: the Hugging Face account sign-in and the access token.
   **Sign in with Hugging Face** runs the device code flow: the code to enter
   at huggingface.co/devices is shown, the page opens in the browser and the
-  app waits for the sign-in; the token stays in transcribe.json, renews
+  app waits for the sign-in; the token stays in sonolocal.json, renews
   itself shortly before it expires and can be revoked at
   huggingface.co/settings/tokens. Signed-in model searches also see private
   and gated repositories, and gated models download once their terms were
@@ -403,7 +395,7 @@ switch at the end of the row).
 Audio enhancement applies a high-pass filter and loudness normalization and
 writes an enhanced 16 kHz / 16-bit FLAC next to the original. VAD uses the small
 Silero model with whisper.cpp's default thresholds; a profile only switches it
-on or off (custom values in `transcribe.json` are kept). Spelling correction
+on or off (custom values in `sonolocal.json` are kept). Spelling correction
 keeps wording, language, punctuation and speaker labels intact; the uncorrected
 text is preserved as `transcript.raw.txt`.
 
@@ -435,28 +427,36 @@ profile before the leftover steps run.
 
 ## Development
 
-Logic that can be unit-tested lives in `src/Transcribe.Core`. The WinUI layer
-is in `src/Transcribe.App`. The xUnit v3 tests enforce 100% minimum line
+Logic that can be unit-tested lives in `src/Sonolocal.Core`. The WinUI layer
+is in `src/Sonolocal`. The xUnit v3 tests enforce 100% minimum line
 coverage of Core, and partially covered new lines must have every branch
 covered for the Codecov patch gate.
 
 ```powershell
-dotnet build Transcribe.slnx
-& .\dist\Transcribe.App.exe
+dotnet build Sonolocal.slnx
+& .\dist\Sonolocal.exe
 
-dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj
-dotnet test tests/Transcribe.Core.Tests/Transcribe.Core.Tests.csproj -p:CollectCoverage=true
-
-pwsh installer/msi/build-msi.ps1
+dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj
+dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -p:CollectCoverage=true
 ```
 
 Commits and PR titles use Conventional Commits. Pull requests are squash-merged;
 never push directly to `main`. See [`AGENTS.md`](AGENTS.md) and
 [`CONTRIBUTING.md`](CONTRIBUTING.md) for repository and release conventions.
 
+## License and privacy
+
+Sonolocal is open source under the [MIT license](LICENSE); the app package
+carries the license and the [third-party notices](THIRD-PARTY-NOTICES.md) of
+the components it bundles. The app works entirely on your own PC: it
+collects no data and sends none anywhere - the
+[privacy policy](PRIVACY.md) describes what stays on the machine and what the
+app downloads.
+
 ## Status
 
 Local file import, local Whisper/Llama/Qwen inference, Qwen4 quant selections,
-profiles, speaker attribution and the WiX v7
-MSI are implemented in the current development tree. CI builds and tests the
-solution; the release workflow uploads only the validated MSI asset.
+profiles, speaker attribution and the Microsoft Store MSIX are implemented in
+the current development tree. CI builds and tests the solution; the release
+workflow builds and validates the Store submission package and publishes the
+release notes with a link to the Store.

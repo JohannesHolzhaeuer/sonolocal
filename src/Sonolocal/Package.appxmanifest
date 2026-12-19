@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" IgnorableNamespaces="uap">
+
+  <!-- Identity Name and Publisher are the package identity Partner Center
+       assigned on the app-name reservation (Product identity). The Version is
+       a placeholder normalized by the build (SyncAppxVersion). -->
+  <Identity Name="JohannesHolzhuer.Sonolocal" Publisher="CN=B79B145E-3F1C-4DB9-8004-4F127DA99547" Version="0.19.0.0" ProcessorArchitecture="x64"/>
+
+  <Properties>
+    <DisplayName>Sonolocal</DisplayName>
+    <PublisherDisplayName>Johannes Holzhäuer</PublisherDisplayName>
+    <Description>Import local audio, transcribe it with Whisper and summarize it with Llama/Qwen. Everything runs locally on this machine; nothing leaves it.</Description>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="Sonolocal.exe" EntryPoint="Sonolocal.App.App">
+      <uap:VisualElements DisplayName="Sonolocal" Description="Import audio files from this machine, transcribe them with Whisper and summarize them with Llama/Qwen. Everything runs locally on this PC; nothing leaves it." BackgroundColor="#0F6B6B" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" AppListEntry="default">
+        <uap:DefaultTile ShortName="Sonolocal" Wide310x150Logo="Assets\Wide310x150Logo.png" Square310x310Logo="Assets\Square310x310Logo.png" Square71x71Logo="Assets\Square71x71Logo.png"/>
+        <uap:LockScreen Notification="badge" BadgeLogo="Assets\BadgeLogo.png"/>
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#0F6B6B"/>
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient"/>
+  </Capabilities>
+</Package>

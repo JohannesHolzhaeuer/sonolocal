@@ -1,0 +1,17 @@
+<!--
+  The solution builds with its default Debug/Release + Any CPU configuration.
+  The App project is a packaged WinUI 3 (MSIX) app and must build for x64, so
+  it overrides the built-in C# "AnyCPU" platform mapping. Core and the tests
+  are platform-neutral and stay Any CPU.
+-->
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Sonolocal/Sonolocal.csproj">
+      <Platform Project="x64" />
+    </Project>
+    <Project Path="src/Sonolocal.Core/Sonolocal.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj" />
+  </Folder>
+</Solution>

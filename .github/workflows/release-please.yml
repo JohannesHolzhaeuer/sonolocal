@@ -12,13 +12,14 @@ name: release-please
 #   * release-please does NOT create the GitHub release itself. The
 #     "Detect version to publish" step notices when a release PR has just
 #     bumped the version and calls release-artifact.yml. That workflow
-#     creates a DRAFT release, builds and uploads the WiX v7 MSI,
-#     and only then publishes it. This ordering is required
-#     because published releases are immutable and reject later asset uploads. It also means release-please
-#     never sees its own release, so release-artifact.yml has to swap the
-#     merged release PR's "autorelease: pending" label for "autorelease:
-#     tagged" itself: release-please refuses to open the next release PR
-#     while a merged one is pending.
+#     builds and validates the Store submission package (.msixupload),
+#     uploads it as a workflow artifact and creates the GitHub release with
+#     a link to the Store (the app is installed from the Store; the release
+#     carries no asset). It also means release-please never sees its own
+#     release, so release-artifact.yml has to swap the merged release PR's
+#     "autorelease: pending" label for "autorelease: tagged" itself:
+#     release-please refuses to open the next release PR while a merged one
+#     is pending.
 #
 # The reusable workflow is called in the same run because a separate
 # `release: published` trigger would NOT fire when release-please uses the
@@ -107,15 +108,14 @@ jobs:
           fi
 
   release-artifact:
-    name: Build + attach release MSI
+    name: Build Store package + release
     needs: release-please
     if: needs.release-please.outputs.create_release == 'true'
     uses: ./.github/workflows/release-artifact.yml
     with:
       tag_name: ${{ needs.release-please.outputs.tag_name }}
       sha: ${{ needs.release-please.outputs.sha }}
-      publish: true
-    # The current release asset is the WiX v7 MSI; no MSIX signing secrets.
+    # The Store signs the package during certification; no signing secrets.
     permissions:
       contents: write
       # Must cover what release-artifact.yml asks for, including its label

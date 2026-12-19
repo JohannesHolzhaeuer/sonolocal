@@ -9,16 +9,16 @@
 #     (`target: auto`, `threshold: 0%`).
 #   * patch:   every pull request must cover its own new/changed lines.
 #
-# The untestable UI layer (XAML + code-behind in Transcribe.App) is excluded
-# from the report entirely: all logic lives in Transcribe.Core, which the
+# The untestable UI layer (XAML + code-behind in Sonolocal.App) is excluded
+# from the report entirely: all logic lives in Sonolocal.Core, which the
 # test csproj covers at a local floor of 100% line coverage
-# (`<Threshold>line:100</Threshold>` in tests/Transcribe.Core.Tests).
+# (`<Threshold>line:100</Threshold>` in tests/Sonolocal.Core.Tests).
 coverage:
   precision: 2
   round: down
   range: "80...100"
   ignore:
-    - "src/Transcribe.App/**"
+    - "src/Sonolocal/**"
   status:
     project:
       default:

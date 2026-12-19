@@ -1,0 +1,119 @@
+<wb:WorkbenchPage
+    x:Class="Sonolocal.App.Workbench.DetailPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Sonolocal.App.Workbench">
+    <!-- A recording's details: the title, the actions right under it, then the
+         rendered summary card and the readable summary side by side. The page
+         scrolls in the window's page host when the card or the summary are
+         taller than the viewport. The buttons carry icons only; the tooltips
+         and the UI Automation names say what they do. -->
+    <Grid RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0" ColumnSpacing="16">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                <SymbolIcon Symbol="View" VerticalAlignment="Center" />
+                <TextBlock x:Name="HeadingText" FontSize="24" FontWeight="SemiBold" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <!-- the recording's date (the audio file's until the user picks one); saved per recording -->
+            <DatePicker x:Name="DatePick" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                        DateChanged="OnDateChanged"
+                        ToolTipService.ToolTip="The recording's date (the audio file's date until you pick one)"
+                        AutomationProperties.Name="recording date" />
+        </Grid>
+        <StackPanel Grid.Row="1" Spacing="6">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Click="OnBack"
+                        ToolTipService.ToolTip="Back to the recordings"
+                        AutomationProperties.Name="Back to the recordings">
+                    <SymbolIcon Symbol="Back" />
+                </Button>
+                <Button Click="OnResume"
+                        ToolTipService.ToolTip="Resume processing: run the steps that are still missing (finished steps are kept)"
+                        AutomationProperties.Name="Resume processing">
+                    <SymbolIcon Symbol="Play" />
+                </Button>
+                <Button Click="OnShareOneNote"
+                        ToolTipService.ToolTip="Copy the summary for OneNote (a summary card as its picture, a plain summary as text); switch to OneNote and paste it there with Ctrl+V"
+                        AutomationProperties.Name="Export to OneNote">
+                    <SymbolIcon Symbol="Share" />
+                </Button>
+                <Button Click="OnOpenPdf"
+                        ToolTipService.ToolTip="Open the summary card as PDF (summary.pdf)"
+                        AutomationProperties.Name="Open PDF">
+                    <SymbolIcon Symbol="OpenFile" />
+                </Button>
+                <Button Click="OnOpenDirectory"
+                        ToolTipService.ToolTip="Open the recording folder in Explorer"
+                        AutomationProperties.Name="Open folder">
+                    <FontIcon Glyph="&#xE838;" FontFamily="Segoe Fluent Icons" FontSize="16" />
+                </Button>
+                <Button Click="OnChangeProfile"
+                        ToolTipService.ToolTip="Change the profile of this recording: its settings apply to the steps that still run (finished steps are kept)"
+                        AutomationProperties.Name="Change profile">
+                    <SymbolIcon Symbol="Edit" />
+                </Button>
+                <Button Click="OnReset"
+                        ToolTipService.ToolTip="Reset: move the generated files (transcript, speaker attribution, summary, card) to the Recycle Bin so the next run starts at the first step; the audio stays"
+                        AutomationProperties.Name="Reset">
+                    <SymbolIcon Symbol="Refresh" />
+                </Button>
+                <Button Click="OnDelete"
+                        ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
+                        AutomationProperties.Name="Delete">
+                    <SymbolIcon Symbol="Delete" />
+                </Button>
+                <!-- the profile saved for the recording decides the settings
+                     of the steps that still run -->
+                <TextBlock x:Name="ProfileText" FontSize="12" Opacity="0.75" VerticalAlignment="Center"
+                           Margin="12,0,0,0" TextTrimming="CharacterEllipsis" />
+                <Button Click="OnDelete"
+                        ToolTipService.ToolTip="Move the recording with all its files to the Recycle Bin"
+                        AutomationProperties.Name="Delete">
+                    <SymbolIcon Symbol="Delete" />
+                </Button>
+                <TextBlock x:Name="StatusText" FontSize="12" Opacity="0.75" VerticalAlignment="Center"
+                           Margin="12,0,0,0" TextWrapping="Wrap" />
+            </StackPanel>
+            <!-- how the card gets to OneNote (the copy itself shows no message) -->
+            <TextBlock x:Name="OneNoteHint" FontSize="12" Opacity="0.7" TextWrapping="Wrap" Visibility="Collapsed"
+                       Text="To copy the card to OneNote: click the export button (the share icon), switch to OneNote and press Ctrl+V to paste it."
+                       AutomationProperties.Name="hint: how to copy the card to OneNote" />
+        </StackPanel>
+        <Grid Grid.Row="2" ColumnSpacing="24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <!-- the rendered summary card (summary.png); an audio glyph until
+                 there is one -->
+            <Border Width="420" CornerRadius="8" Padding="8" VerticalAlignment="Top"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <Grid>
+                    <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="48" Opacity="0.5" Height="200"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Image x:Name="CardImage" Stretch="Uniform" MaxWidth="404"
+                           AutomationProperties.Name="summary card image" />
+                </Grid>
+            </Border>
+            <Border Grid.Column="1" Padding="16" CornerRadius="8"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <TextBlock x:Name="SummaryText" FontSize="13" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           AutomationProperties.Name="summary" />
+            </Border>
+        </Grid>
+    </Grid>
+</wb:WorkbenchPage>

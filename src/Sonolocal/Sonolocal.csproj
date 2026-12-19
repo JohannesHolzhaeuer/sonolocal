@@ -1,0 +1,142 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net11.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>Sonolocal.App</RootNamespace>
+    <!-- The executable is Sonolocal.exe (the project is Sonolocal, the
+         namespace Sonolocal.App): the appxmanifest's Executable and the
+         package names the workflows validate derive from it. -->
+    <AssemblyName>Sonolocal</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- The icon is NOT used by the unpackaged build unless embedded here; it is
+         what the EXE, taskbar and window title bar show when the app runs from
+         the release zip (the unpackaged distribution). The MSIX build uses the
+         PNG assets referenced by Package.appxmanifest instead. -->
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <!-- A normal Build Solution produces an unpackaged app that includes both
+         the .NET and Windows App SDK runtimes. Explicit publish properties
+         still select the framework-dependent MSIX or offline release forms. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>MSIX</WindowsPackageType>
+    <!-- the MSIX packaging output goes to the shared dist/ directory
+         (defined in Directory.Build.props), not the project directory -->
+    <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
+    <!-- One architecture, one package: never bundle. Besides keeping the
+         package name Sonolocal_<version>.0_x64.msix, this is what makes the
+         StoreUpload build compute its container output at all (with
+         AppxBundle unset the packaging targets leave ProduceAppxBundle empty
+         and skip the .msixupload). -->
+    <AppxBundle>Never</AppxBundle>
+    <!-- Development builds stay self-contained in the Windows App SDK so
+         dist/Sonolocal.exe starts on machines WITHOUT a registered
+         Windows App Runtime framework package (e.g. managed dev boxes where
+         the runtime MSIX cannot be installed). Release MSIX publishes override
+         this to false together with SelfContained=false; the offline release
+         zips explicitly keep both self-contained settings enabled. -->
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+  </PropertyGroup>
+
+  <!-- Optional code-signing for local sideload tests: pass
+       -p:SonolocalCertFile=<pfx> (-p:SonolocalCertPassword=<pw>) to produce a
+       signed MSIX. The certificate subject must match the appxmanifest
+       Publisher (the Store's publisher ID). Release packages are never
+       signed here: the Store signs them during certification. -->
+  <PropertyGroup Condition="'$(SonolocalCertFile)' != ''">
+    <PackageCertificateKeyFile>$(SonolocalCertFile)</PackageCertificateKeyFile>
+    <PackageCertificatePassword>$(SonolocalCertPassword)</PackageCertificatePassword>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reference only the components used by this app. The all-in-one
+         Microsoft.WindowsAppSDK package also brings Windows AI/ML, Search and
+         Widgets, including large ONNX/DirectML assets that this app never uses. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <!-- Renders the summary card image offline (the WebView2 runtime ships with Windows 11
+         and is installed on Windows 10 through Edge updates). -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sonolocal.Core\Sonolocal.Core.csproj" />
+    <!-- AppWindow.SetIcon reads this file at runtime. ApplicationIcon embeds a
+         separate Win32 resource, so the file must also be in publish output. -->
+    <Content Update="Assets\app.ico"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <!-- The license and the third-party notices ship in the package: the
+         licenses of the bundled components require their notices to travel
+         with copies (see THIRD-PARTY-NOTICES.md in the repository root). -->
+    <Content Include="..\..\LICENSE"
+             Link="LICENSE"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\THIRD-PARTY-NOTICES.md"
+             Link="THIRD-PARTY-NOTICES.md"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The MSIX Identity Version is kept in sync with the MSBuild version (the
+       release-please-managed <Version> in Directory.Build.props, always three
+       parts); the appx schema requires four, hence the ".0" build suffix.
+       The Identity Name and Publisher are the package identity Partner Center
+       assigned on the app-name reservation; they are checked in, as the
+       package identity is a property of the app rather than a build flavor.
+       The source Package.appxmanifest version value is a placeholder
+       overwritten by the build, so it is never hand-edited. -->
+  <UsingTask TaskName="SyncAppxVersion"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <Task>
+      <Code Type="Class" Language="cs"><![CDATA[
+        using System;
+        using System.IO;
+        using System.Text.RegularExpressions;
+
+        public class SyncAppxVersion : Microsoft.Build.Utilities.Task
+        {
+            [Microsoft.Build.Framework.Required]
+            public string ManifestFile { get; set; }
+
+            [Microsoft.Build.Framework.Required]
+            public string DesiredVersion { get; set; }
+
+            public override bool Execute()
+            {
+                // only the Identity attribute has whitespace before "Version=".
+                // The checked-in placeholder and release-please both write the
+                // version here; the appx schema requires four parts, so accept
+                // three- or four-part input and normalize to DesiredVersion.
+                var content = File.ReadAllText(ManifestFile);
+                var updated = Regex.Replace(content, @"(?<=\sVersion="")\d+\.\d+\.\d+(\.\d+)?", DesiredVersion);
+                if (!string.Equals(content, updated, StringComparison.Ordinal))
+                {
+                    File.WriteAllText(ManifestFile, updated);
+                }
+
+                return true;
+            }
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <!-- before every MSIX target that reads the manifest (package name and
+       recipe derive from it), not just the manifest generation itself -->
+  <Target Name="SyncAppxManifestVersion"
+          BeforeTargets="_ValidatePresenceOfAppxManifestItems;_GenerateAppxPackageRecipeFile;_ComputeAppxPackageOutput;_GenerateCurrentProjectAppxManifest">
+    <SyncAppxVersion
+      ManifestFile="$(MSBuildProjectDirectory)\Package.appxmanifest"
+      DesiredVersion="$(Version).0" />
+  </Target>
+</Project>
