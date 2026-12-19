@@ -47,6 +47,11 @@ recording is in them.
      (`images/app-icon-300x300.png`); the 16:9 hero art
      (`images/hero-1920x1080.png`, no text).
 4. **Pricing and availability**: the markets and the price (free).
+5. **Submission options** (`Submission > Submission options`): paste the
+   notes for certification from `listing.md` - they tell the testers that
+   the app needs the internet on first start to download its tools and
+   models, which models make a quick test, and that no account is needed.
+   Then **Submit for certification** (allow up to three business days).
 
 ## Regenerating the images
 
