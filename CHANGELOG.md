@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.20.0...v0.20.1) (2026-12-19)
+
+
+### Documentation
+
+* add the Store certification notes ([#151](https://github.com/JohannesHolzhaeuer/sonolocal/issues/151)) ([1b5e0be](https://github.com/JohannesHolzhaeuer/sonolocal/commit/1b5e0be31167cc59c26aa6b17b377161e5d96766))
+
 ## [0.20.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.19.0...v0.20.0) (2026-12-19)
 
 
