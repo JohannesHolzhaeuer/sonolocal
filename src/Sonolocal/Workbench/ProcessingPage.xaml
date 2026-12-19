@@ -43,7 +43,7 @@
             <StackPanel Grid.Column="1" x:Name="ActionButtons" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                 <!-- the details of the recording whose step ran last (its card is
                      shown below once the run is done); enabled once the run ended -->
-                <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False">
+                <Button x:Name="DetailsButton" Click="OnDetails" IsEnabled="False" AutomationProperties.Name="Show details">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="View" />
                         <TextBlock Text="Show details" VerticalAlignment="Center" />
@@ -52,7 +52,7 @@
                 <!-- names the speakers of the attributed recordings (shows their
                      lines so the user can tell who is who); the names are saved
                      and the transcripts relabeled -->
-                <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False">
+                <Button x:Name="NameSpeakersButton" Click="OnNameSpeakers" IsEnabled="False" AutomationProperties.Name="Name speakers">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="People" />
                         <TextBlock Text="Name speakers ..." VerticalAlignment="Center" />
@@ -62,19 +62,20 @@
                      steps run with (language, attribution, spelling correction,
                      enhancement, summary prompt); changing it here and then
                      retrying applies the new settings to the steps that still run -->
-                <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False">
+                <Button x:Name="ProfileButton" Click="OnChangeProfile" IsEnabled="False" AutomationProperties.Name="Change profile">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Edit" />
                         <TextBlock Text="Change profile ..." VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False">
+                <!-- the text changes (Start again, Retry): its UI Automation name follows in SetStartAgainText -->
+                <Button x:Name="StartAgainButton" Click="OnStartAgain" IsEnabled="False" AutomationProperties.Name="Start again">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Refresh" />
                         <TextBlock x:Name="StartAgainText" Text="Start again" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False">
+                <Button x:Name="CancelButton" Click="OnCancel" IsEnabled="False" AutomationProperties.Name="Cancel">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Cancel" />
                         <TextBlock Text="Cancel" VerticalAlignment="Center" />
