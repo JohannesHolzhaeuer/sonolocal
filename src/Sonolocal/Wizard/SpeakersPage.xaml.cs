@@ -5,8 +5,9 @@ using Sonolocal.Core;
 namespace Sonolocal.App.Wizard;
 
 /// <summary>
-/// The optional speaker-attribution step: the toggle and the Hugging Face
-/// token, plus the on-demand setup of the pyannote pipeline.
+/// The optional speaker-attribution step: the toggle, the Hugging Face sign-in
+/// (or a pasted token) for the gated models, and the on-demand setup of the
+/// pyannote pipeline.
 /// </summary>
 public sealed partial class SpeakersPage : WizardPage
 {
@@ -21,6 +22,11 @@ public sealed partial class SpeakersPage : WizardPage
     public SpeakersPage()
     {
         InitializeComponent();
+        // a sign-in, a sign-out or a renewal saves sonolocal.json itself; the
+        // context and the token box follow it
+        SignIn.SettingsChanged += OnSettingsChanged;
+        SignIn.SignedOutNote = "Not signed in to Hugging Face. The speaker attribution needs a token "
+            + "(this sign-in, or a pasted one below) to download its gated models.";
     }
 
     public override string Title => "Speakers";
@@ -38,6 +44,7 @@ public sealed partial class SpeakersPage : WizardPage
 
         EnableSwitch.IsOn = context.SpeakerAttribution;
         TokenBox.Text = context.HfToken ?? "";
+        SignIn.Load(context.BaseDir, saved);
         UpdateTokenVisibility();
         _loaded = true;
         await UpdateStatusAsync();
@@ -70,12 +77,34 @@ public sealed partial class SpeakersPage : WizardPage
         context.HfToken = token.Length == 0 ? null : token;
         var settings = AppState.Load(context.BaseDir)
             ?? new AppSettings(context.RecordingsDir, "ble", null, null, null);
+        // a token typed or pasted here replaces a sign-in: like in the
+        // settings, it has no refresh token, so it is never renewed
+        var replacesSignIn = context.HfToken != settings.HfToken;
         AppState.Save(settings with
         {
             SpeakerAttribution = context.SpeakerAttribution,
             HfToken = context.HfToken,
+            HfRefreshToken = replacesSignIn ? null : settings.HfRefreshToken,
+            HfExpiresAt = replacesSignIn ? null : settings.HfExpiresAt,
+            HfUser = replacesSignIn ? null : settings.HfUser,
         }, context.BaseDir);
         RaiseStateChanged();
+    }
+
+    /// <summary>
+    /// The sign-in control saved the settings (signed in, signed out or
+    /// renewed): the context and the token box follow the saved token. The
+    /// box's change saves nothing new (the text equals the saved token).
+    /// </summary>
+    private void OnSettingsChanged(object? sender, AppSettings settings)
+    {
+        if (_context is not { } context)
+        {
+            return;
+        }
+
+        context.HfToken = settings.HfToken;
+        TokenBox.Text = settings.HfToken ?? "";
     }
 
     private async Task UpdateStatusAsync()

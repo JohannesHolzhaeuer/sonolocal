@@ -15,7 +15,20 @@
         </TextBlock>
         <StackPanel Spacing="8">
             <TextBlock Text="Recordings directory" />
-            <TextBox x:Name="DirBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnDirChanged" />
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="DirBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnDirChanged"
+                         VerticalContentAlignment="Center" AutomationProperties.Name="Recordings directory" />
+                <Button Grid.Column="1" Click="OnChooseDir" AutomationProperties.Name="Browse recordings directory">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <SymbolIcon Symbol="Folder" />
+                        <TextBlock Text="Browse ..." VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+            </Grid>
         </StackPanel>
     </StackPanel>
 </wz:WizardPage>
