@@ -51,9 +51,11 @@ opens from a library tile or at the end of a run. The recordings library
 (the start page) has a search box (words match the title, the file name and
 the full text of the summary and transcript; `#tag` words match the card's
 tags), tag buttons with the number of recordings per tag and a
-finished/open status filter; a calendar button opens a monthly view with a dot
-on every day that has recordings, and a click on a day filters the tiles to that
-day (clicking it again clears the filter); every tile names its tags. The
+finished/open status filter; a calendar button opens the monthly view as a
+popup (a flyout over the tiles) with a dot on every day that has recordings,
+and a click on a day filters the tiles to that day ("Show all days" in the
+popup, a click on the chosen day or the clear button next to the calendar
+button shows every recording again); every tile names its tags. The
 microphone button in the
 title bar opens the recordings library from every page (a running run is
 cancelled first). The processing page shows the machine's usage
@@ -134,7 +136,7 @@ packaging are part of this tree.
 │   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
-│   │                                #   dialog of one recording), CalendarWidget (the monthly view of the library's calendar), RecordingActions (folder/OneNote/PDF) and Processing
+│   │                                #   dialog of one recording), CalendarWidget (the monthly view of the library's calendar, shown as a popup), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
 ├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1478 tests)
 └── .github/                         # workflows, dependabot, commitlint

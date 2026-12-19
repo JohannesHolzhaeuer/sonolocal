@@ -16,9 +16,10 @@ namespace Sonolocal.App.Workbench;
 /// dot under its number, today's number is bold inside an accent ring and
 /// the chosen day (the library's day filter) has the filled accent circle.
 /// A click on a day chooses it and raises <see cref="DaySelected"/>; a click
-/// on the chosen day clears the choice; a day of the months before or after
-/// moves the view to its month. The host shows the view when the user opens
-/// the calendar and applies <see cref="SelectedDay"/> as the day filter.
+/// on the chosen day or on "Show all days" clears the choice; a day of the
+/// months before or after moves the view to its month. The host shows the
+/// view in a flyout (a popup anchored to its calendar button) and applies
+/// <see cref="SelectedDay"/> as the day filter.
 /// </summary>
 public sealed partial class CalendarWidget : UserControl
 {
@@ -175,11 +176,23 @@ public sealed partial class CalendarWidget : UserControl
         DaySelected?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// "Show all days": clears the chosen day (the library shows every day
+    /// again); the button is disabled without a chosen day.
+    /// </summary>
+    private void OnShowAll(object sender, RoutedEventArgs e)
+    {
+        _selectedDay = null;
+        Rebuild();
+        DaySelected?.Invoke(this, EventArgs.Empty);
+    }
+
     /// <summary>The month's name, the weekday names and the six weeks of the month shown.</summary>
     private void Rebuild()
     {
         var format = CultureInfo.CurrentCulture.DateTimeFormat;
         MonthTitle.Text = _month.ToString("Y", CultureInfo.CurrentCulture);
+        ShowAllButton.IsEnabled = _selectedDay is not null;
         WeekdayList.ItemsSource = LibraryCalendar.Weekdays(format.FirstDayOfWeek, format.AbbreviatedDayNames);
         var today = Today();
         DayList.ItemsSource = LibraryCalendar.MonthGrid(_month, format.FirstDayOfWeek)

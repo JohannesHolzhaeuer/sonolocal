@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Sonolocal.Core;
@@ -15,9 +16,9 @@ namespace Sonolocal.App.Workbench;
 /// icon-only buttons for the details view, the folder, the profile and
 /// resuming the processing. Finished recordings are light green, the others
 /// grey. A click anywhere on a tile opens its details. The search box, the
-/// tag buttons, the status box and the calendar widget (a chosen day) narrow
-/// the tiles shown to the matching recordings (see <see cref="LibrarySearch"/>);
-/// every tile names its tags.
+/// tag buttons, the status box and the calendar (a popup with the monthly
+/// view; a chosen day) narrow the tiles shown to the matching recordings
+/// (see <see cref="LibrarySearch"/>); every tile names its tags.
 /// </summary>
 public sealed partial class SourcePage : WorkbenchPage
 {
@@ -194,7 +195,7 @@ public sealed partial class SourcePage : WorkbenchPage
 
         var filtering = SearchBox.Text.Trim().Length > 0 || pressed.Count > 0 || StatusFilter.SelectedIndex > 0 || _selectedDay is not null;
         var dayText = _selectedDay is { } day
-            ? $" of {DayText(day)} (click the day in the calendar again to show every day)"
+            ? $" of {DayText(day)} - Show all days in the calendar shows every recording again"
             : "";
         ResultsText.Text = shown.Count == 0
             ? "No recording matches the search."
@@ -209,21 +210,56 @@ public sealed partial class SourcePage : WorkbenchPage
 
     private void OnTagToggled(object sender, RoutedEventArgs e) => ApplyFilter();
 
-    /// <summary>Opens and closes the monthly view (the calendar button is pressed while it is open).</summary>
-    private void OnCalendarToggled(object sender, RoutedEventArgs e) =>
-        Calendar.Visibility = CalendarToggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    /// <summary>Opens the monthly view as a popup (the calendar button is pressed while it is open) or closes it.</summary>
+    private void OnCalendarToggled(object sender, RoutedEventArgs e)
+    {
+        if (CalendarToggle.IsChecked == true)
+        {
+            CalendarFlyout.ShowAt(CalendarToggle);
+        }
+        else if (_calendarFlyoutOpen)
+        {
+            CalendarFlyout.Hide();
+        }
+    }
+
+    /// <summary>Whether the monthly view's popup is open (between its Opened and Closed events).</summary>
+    private bool _calendarFlyoutOpen;
+
+    private void OnCalendarFlyoutOpened(object? sender, object e) => _calendarFlyoutOpen = true;
+
+    /// <summary>
+    /// The popup closed (a click outside it, Escape, or the calendar button):
+    /// the calendar button is no longer pressed.
+    /// </summary>
+    private void OnCalendarFlyoutClosed(object? sender, object e)
+    {
+        _calendarFlyoutOpen = false;
+        CalendarToggle.IsChecked = false;
+    }
+
+    /// <summary>Clears the chosen day (the clear button): every recording is shown again.</summary>
+    private void OnCalendarClear(object sender, RoutedEventArgs e)
+    {
+        Calendar.SelectedDay = null;
+        ApplyDay(Calendar.SelectedDay);
+    }
 
     /// <summary>
     /// The user chose or cleared a day in the monthly view: the tiles follow,
     /// and the calendar button names the day (its text and its UI Automation
-    /// name).
+    /// name); the clear button is shown while a day is chosen.
     /// </summary>
-    private void OnCalendarDaySelected(object? sender, EventArgs e)
+    private void OnCalendarDaySelected(object? sender, EventArgs e) => ApplyDay(Calendar.SelectedDay);
+
+    /// <summary>Applies the chosen day as the tiles' day filter and shows it on the calendar button and the clear button.</summary>
+    private void ApplyDay(DateOnly? day)
     {
-        _selectedDay = Calendar.SelectedDay;
-        var text = _selectedDay is { } day ? DayText(day) : "Calendar";
+        _selectedDay = day;
+        var text = day is { } chosen ? DayText(chosen) : "Calendar";
         CalendarToggleText.Text = text;
-        AutomationProperties.SetName(CalendarToggle, text == "Calendar" ? text : $"Calendar: {text}");
+        AutomationProperties.SetName(CalendarToggle, day is null ? "Calendar" : $"Calendar: {text}");
+        CalendarClear.Visibility = day is null ? Visibility.Collapsed : Visibility.Visible;
         ApplyFilter();
     }
 
