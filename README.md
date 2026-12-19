@@ -32,7 +32,10 @@ symbol package) that the release workflow validates and uploads as a workflow
 artifact (`sonolocal-store-<tag>`). The package identity Partner Center
 assigned on the app-name reservation is checked in (`Package.appxmanifest`);
 there is no build-time identity swap. To publish a version, download the
-artifact and upload it in Partner Center (Submission > Packages).
+artifact and upload it in Partner Center (Submission > Packages). The Store
+listing itself (the texts, the screenshots and the images of the Store
+listings page) is filled in by hand; its source is the `store/` folder (see
+`store/README.md`).
 
 Runtime tools are provisioned to `%APPDATA%\sonolocal`; model downloads default
 to its `models` subdirectory and can be moved to a custom directory. Build
