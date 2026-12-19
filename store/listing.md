@@ -127,5 +127,7 @@ transcribe, whisper, meeting notes, local AI, speech to text, voice memo, summar
 
 | File | Partner Center field | Spec |
 |---|---|---|
-| `images/app-icon-300x300.png` | Store listing - App tile icon | 300 x 300 px PNG |
-| `images/hero-1920x1080.png` | Store listing - Hero art (optional) | 1920 x 1080 px PNG, no text |
+| `images/app-icon-300x300.png` | Store logos - App tile icon (1:1, 300 x 300) | 300 x 300 px PNG |
+| `images/store-logo-9x16-1440x2160.png` | Store logos - Poster art (9:16) | 1440 x 2160 px PNG, with the app name in the top two-thirds |
+| `images/store-logo-1x1-2160x2160.png` | Store logos - Box art (1:1) | 2160 x 2160 px PNG, with the app name in the top two-thirds |
+| `images/hero-1920x1080.png` | Windows 10/11 and Xbox image - Hero art (16:9) | 1920 x 1080 px PNG, no text |
