@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = "Not now",
                 DefaultButton = ContentDialogButton.Primary,
             };
-            if (await dialog.ShowAsync() != ContentDialogResult.Primary || processing.IsRunning)
+            if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary || processing.IsRunning)
             {
                 return;
             }
@@ -537,7 +537,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return false;
         }
@@ -571,7 +571,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        return await failure.ShowAsync() == ContentDialogResult.Primary;
+        return await Dialogs.ShowAsync(failure) == ContentDialogResult.Primary;
     }
 
     /// <summary>

@@ -1078,7 +1078,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        var result = await dialog.ShowAsync();
+        var result = await Dialogs.ShowAsync(dialog);
         if (result == ContentDialogResult.Primary)
         {
             foreach (var (item, box) in boxes)
@@ -1167,9 +1167,22 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             XamlRoot = global::Sonolocal.App.App.CurrentXamlRoot ?? XamlRoot,
         };
         dialog.NamesSaved += (_, names) => SaveSpeakerNames(names, context);
-        using var registration = cancellationToken.Register(
+
+        // The token drops a dialog that is still waiting for an open dialog to
+        // close and hides one that is open: the hide is registered when the
+        // dialog opens, so a dialog that never opened is not hidden.
+        CancellationTokenRegistration closeOnCancel = default;
+        dialog.Opened += (_, _) => closeOnCancel = cancellationToken.Register(
             () => DispatcherQueue.TryEnqueue(dialog.Hide));
-        await dialog.ShowAsync();
+        try
+        {
+            await Dialogs.ShowAsync(dialog, cancellationToken);
+        }
+        finally
+        {
+            await closeOnCancel.DisposeAsync();
+        }
+
         cancellationToken.ThrowIfCancellationRequested();
     }
 

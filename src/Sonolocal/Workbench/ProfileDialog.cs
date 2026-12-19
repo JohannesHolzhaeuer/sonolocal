@@ -70,7 +70,7 @@ public static class ProfileDialog
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
-        var result = await dialog.ShowAsync();
+        var result = await Dialogs.ShowAsync(dialog);
         if (result == ContentDialogResult.Primary)
         {
             FileList.SaveProfile(context, id, (box.SelectedItem as WorkbenchItem.ProfileChoice)?.Name);

@@ -231,7 +231,7 @@ public sealed partial class DetailPage : WorkbenchPage
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return;
         }
@@ -278,7 +278,7 @@ public sealed partial class DetailPage : WorkbenchPage
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+        if (await Dialogs.ShowAsync(dialog) != ContentDialogResult.Primary)
         {
             return;
         }
