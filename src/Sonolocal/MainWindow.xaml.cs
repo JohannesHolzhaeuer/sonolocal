@@ -107,7 +107,7 @@ public sealed partial class MainWindow : Window
             new SystemPage(),
             new ToolsPage(),
             new ModelsPage(this),
-            new RecordingsPage(),
+            new RecordingsPage(this),
             new SpeakersPage(),
             new DonePage(),
         ];

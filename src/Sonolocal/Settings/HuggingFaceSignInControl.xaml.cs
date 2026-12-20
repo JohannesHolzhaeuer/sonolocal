@@ -25,6 +25,12 @@ public sealed partial class HuggingFaceSignInControl : UserControl
     /// <summary>Raised after the control saved the settings (signed in, signed out or renewed).</summary>
     public event EventHandler<AppSettings>? SettingsChanged;
 
+    /// <summary>
+    /// The note shown while not signed in; <see langword="null"/> = the default note about
+    /// the model search. The wizard's speaker page explains the gated pyannote models instead.
+    /// </summary>
+    public string? SignedOutNote { get; set; }
+
     public HuggingFaceSignInControl()
     {
         InitializeComponent();
@@ -79,7 +85,7 @@ public sealed partial class HuggingFaceSignInControl : UserControl
             ? $"Signed in{(settings!.HfUser is { } user ? $" as {user}" : "")}: token {HuggingFaceSection.Masked(token!)}. "
                 + "Signed-in searches also see your private and gated repositories, and gated models download once you accepted their terms on Hugging Face."
                 + (settings.HfExpiresAt is { } expiry ? $" The sign-in renews itself around {expiry.ToLocalTime():g}." : "")
-            : "Not signed in to Hugging Face: the model search finds public models only, at a lower rate limit.";
+            : SignedOutNote ?? "Not signed in to Hugging Face: the model search finds public models only, at a lower rate limit.";
         SignInButton.Visibility = signedIn ? Visibility.Collapsed : Visibility.Visible;
         SignOutButton.Visibility = signedIn ? Visibility.Visible : Visibility.Collapsed;
     }

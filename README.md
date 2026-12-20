@@ -94,8 +94,9 @@ The first start opens a setup wizard:
    lists every model with its estimated RAM and speed. **Find a model on Hugging
    Face** searches the Hugging Face Hub for GGUF models and downloads one into the
    models directory. The language the summary is written in is chosen here.
-4. **Recordings** chooses the recordings directory.
-5. **Speakers** optionally sets up the speaker attribution.
+4. **Recordings** chooses the recordings directory (typed or picked with a folder dialog).
+5. **Speakers** optionally sets up the speaker attribution: sign in to Hugging
+   Face (or paste a token) for its gated models, then set up the pyannote pipeline.
 
 Later starts check for tool updates in the background and offer them in a dialog
 (the gear button's dot keeps the offer). The models can live in a custom directory

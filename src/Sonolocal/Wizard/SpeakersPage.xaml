@@ -2,7 +2,8 @@
     x:Class="Sonolocal.App.Wizard.SpeakersPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    xmlns:wz="using:Sonolocal.App.Wizard">
+    xmlns:wz="using:Sonolocal.App.Wizard"
+    xmlns:sec="using:Sonolocal.App.Settings">
     <StackPanel Spacing="16">
         <StackPanel Orientation="Horizontal" Spacing="10">
             <SymbolIcon Symbol="People" VerticalAlignment="Center" />
@@ -27,8 +28,13 @@
         </Grid>
 
         <StackPanel x:Name="TokenPanel" Spacing="8" Visibility="Collapsed">
-            <TextBlock Text="Hugging Face token" />
-            <TextBox x:Name="TokenBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnTokenChanged" />
+            <!-- the Hugging Face sign-in (the OAuth device-code flow) saves the
+                 token into sonolocal.json; the token box below takes a pasted
+                 token instead -->
+            <sec:HuggingFaceSignInControl x:Name="SignIn" />
+            <TextBlock Text="Hugging Face token (instead of the sign-in)" />
+            <TextBox x:Name="TokenBox" FontFamily="Cascadia Mono" FontSize="13" TextChanged="OnTokenChanged"
+                     AutomationProperties.Name="Hugging Face token" />
             <TextBlock FontSize="12" Opacity="0.7" TextWrapping="Wrap">
                 A free token from huggingface.co/settings/tokens. It is only used to download
                 the gated models from Hugging Face and is stored in sonolocal.json. The model terms
