@@ -146,7 +146,7 @@ packaging are part of this tree.
 │   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
 │   │                                #   dialog of one recording), CalendarWidget (the monthly view of the library's calendar, shown as a popup), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1660 tests)
+├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1665 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

@@ -15,18 +15,35 @@ public class ModelsTests
     [Fact]
     public void Estimate_WhisperUnderOneMinuteShowsSeconds()
     {
-        var model = new ModelInfo("whisper", "tiny", "ggerganov/whisper.cpp", "ggml-tiny.bin", 0.039f, 0.5f, 0.05f, 0.01f);
+        // the factor is minutes per 10 minutes of audio: half a minute, a tenth
+        var model = new ModelInfo("whisper", "tiny", "ggerganov/whisper.cpp", "ggml-tiny.bin", 0.039f, 0.5f, 0.5f, 0.1f);
         Assert.Equal("CPU: 10-min audio ≈ 30 s", model.Estimate("cpu"));
         Assert.Equal("GPU: 10-min audio ≈ 6 s", model.Estimate("vulkan"));
         Assert.Equal("GPU: 10-min audio ≈ 6 s", model.Estimate("sycl")); // the Intel GPU runtime
     }
 
     [Fact]
-    public void Estimate_WhisperOverOneMinuteShowsMinutes()
+    public void Estimate_WhisperRoundsToMinutesOrSeconds()
     {
+        // 1.4 min per 10 minutes of audio rounds to a minute, 0.12 min are 7 s
         var model = new ModelInfo("whisper", "medium", "ggerganov/whisper.cpp", "ggml-medium.bin", 0.769f, 5f, 1.4f, 0.12f);
-        Assert.Equal("CPU: 10-min audio ≈ 14 min", model.Estimate("cpu"));
-        Assert.Equal("GPU: 10-min audio ≈ 1 min", model.Estimate("cuda"));
+        Assert.Equal("CPU: 10-min audio ≈ 1 min", model.Estimate("cpu"));
+        Assert.Equal("GPU: 10-min audio ≈ 7 s", model.Estimate("cuda"));
+    }
+
+    [Theory]
+    [InlineData("whisper", "ggml-large-v3.bin", "cpu", "CPU: 10-min audio ≈ 4 min")]
+    [InlineData("whisper", "ggml-large-v3.bin", "vulkan", "GPU: 10-min audio ≈ 15 s")]
+    [InlineData("transcribe", "cohere-transcribe-2.0-Q8_0.gguf", "cpu", "CPU: 10-min audio ≈ 2 min")]
+    [InlineData("transcribe", "cohere-transcribe-2.0-nano-Q8_0.gguf", "cuda", "GPU: 10-min audio ≈ 34 s")]
+    public void Estimate_ShowsTheRunClocksFigureForTenMinutesOfAudio(string family, string file, string backend, string expected)
+    {
+        // the catalog card and the run clock must not disagree: the card's time
+        // for 10 minutes of audio is the run clock's estimate for those
+        var model = Models.Resolve(family, file);
+        var card = expected[expected.IndexOf("≈ ", StringComparison.Ordinal)..];
+        Assert.Equal(expected, model.Estimate(backend));
+        Assert.Equal(card, Models.EstimateRun(model, 10, backend));
     }
 
     [Fact]
