@@ -34,6 +34,7 @@ public sealed partial class ProfilesSection : SettingsSection
         _hub = hub;
         LanguageBox.ItemsSource = Models.Languages;
         RecordingTypeBox.ItemsSource = WhisperPrompt.Types;
+        TranscriberBox.ItemsSource = Transcribe2.Engines;
     }
 
     public override string Title => "Profiles";
@@ -84,6 +85,8 @@ public sealed partial class ProfilesSection : SettingsSection
         NameBox.Text = profile.Name;
         LanguageBox.SelectedItem = Models.Languages.FirstOrDefault(l => l.Code == profile.Language)
             ?? Models.Languages[0];
+        TranscriberBox.SelectedItem = Transcribe2.Engines.FirstOrDefault(e => e.Value == profile.Transcriber)
+            ?? Transcribe2.Engines[0];
         RecordingTypeBox.SelectedItem = WhisperPrompt.Types.FirstOrDefault(t => t.Value == profile.RecordingType)
             ?? WhisperPrompt.Types[0];
         DictionaryBox.Text = profile.Dictionary ?? "";
@@ -237,7 +240,9 @@ public sealed partial class ProfilesSection : SettingsSection
             _selected.VadOverlap,
             summaryPrompt,
             // an empty box is "let pyannote guess" (no count), not 0
-            double.IsNaN(SpeakerCountBox.Value) ? null : (int)SpeakerCountBox.Value);
+            double.IsNaN(SpeakerCountBox.Value) ? null : (int)SpeakerCountBox.Value,
+            // the speech recognition engine (whisper unless Transcribe 2 is picked)
+            Transcriber: (TranscriberBox.SelectedItem as TranscribeEngine)?.Value ?? Transcribe2.WhisperEngine);
 
         var index = _profiles.IndexOf(_selected);
         var renamedFrom = _selected.Name; // the recordings reference their profile by name

@@ -7,8 +7,8 @@ namespace Sonolocal.App.Settings;
 
 /// <summary>
 /// The settings (the header's gear button): the sections in a list on the
-/// left - info, directories, whisper, llama, Hugging Face, pyannote,
-/// temperature and profiles - and the selected section's content on the
+/// left - info, directories, whisper, llama, Transcribe 2, Hugging Face,
+/// pyannote, temperature and profiles - and the selected section's content on the
 /// right, like the Windows Settings app. A page in the main window (not a
 /// modal dialog): the page the user came from stays alive underneath (a
 /// workbench's file rows, a run in progress); "Back" in the nav bar returns
@@ -45,6 +45,7 @@ public sealed partial class SettingsPage : UserControl
             new DirectoriesSection(this, window),
             new WhisperSection(this),
             new LlamaSection(this),
+            new Transcribe2Section(this),
             new HuggingFaceSection(this),
             new PyannoteSection(this),
             new TemperatureSection(this),
@@ -148,7 +149,7 @@ public sealed partial class SettingsPage : UserControl
     {
         var whisper = (WhisperSection)_sections[2];
         var llama = (LlamaSection)_sections[3];
-        var pyannote = (PyannoteSection)_sections[5];
+        var pyannote = (PyannoteSection)_sections[6];
         if (_context is { } context)
         {
             // the sections' facts (the installed versions, the Qwen4 build
@@ -187,7 +188,7 @@ public sealed partial class SettingsPage : UserControl
     }
 
     /// <summary>Opens the profiles (the file lists' "Profiles" buttons).</summary>
-    public void ShowProfiles() => Show(_sections[7]);
+    public void ShowProfiles() => Show(_sections[8]);
 
     /// <summary>Raises <see cref="ProfilesSaved"/> (the profiles section saved).</summary>
     internal void OnProfilesSaved(ProfilesSection.SavedProfiles saved) => ProfilesSaved?.Invoke(this, saved);

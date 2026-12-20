@@ -1,0 +1,48 @@
+<sec:SettingsSection
+    x:Class="Sonolocal.App.Settings.Transcribe2Section"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:sec="using:Sonolocal.App.Settings">
+    <!-- The optional speech recognition engine: the status of what it
+          needs (llama.cpp's server in a build that speaks Transcribe 2,
+          the model), the model the profiles that select Transcribe 2
+          transcribe with (saved in sonolocal.json), and the actions on
+          them: download the selected model and test it (loading it into
+          the server) -->
+    <StackPanel Spacing="12">
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                       Text="Cohere Transcribe 2 is the optional speech recognition engine a profile can select instead of whisper (the Profiles section). It runs through llama.cpp's server on this machine and speaks 14 languages (Arabic, Chinese, German, Greek, English, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Portuguese, Vietnamese); whisper handles every other language. The model is selected here for every profile that uses the engine." />
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Status" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock x:Name="ToolText" Style="{StaticResource SettingsCardNoteStyle}" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="UpdateText" Style="{StaticResource SettingsCardNoteStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SetupButton" Click="OnSetup" Content="Update llama.cpp" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource SettingsCardStyle}">
+            <StackPanel Spacing="8">
+                <TextBlock Text="Model" Style="{StaticResource SettingsCardTitleStyle}" />
+                <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                           Text="The Transcribe 2 model the profiles that select the engine transcribe with. The 2B model is the most accurate; the Nano model is the fastest. It only has to fit the RAM by itself, like every model." />
+                <ComboBox x:Name="ModelBox" HorizontalAlignment="Stretch" SelectionChanged="OnModelChanged"
+                           AutomationProperties.Name="Transcribe 2 model" />
+                <TextBlock x:Name="ModelText" Style="{StaticResource SettingsCardNoteStyle}" IsTextSelectionEnabled="True" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="DownloadButton" Click="OnDownload" Content="Download model" />
+                    <Button x:Name="TestButton" Click="OnTest" Content="Test model" />
+                </StackPanel>
+                <ProgressBar x:Name="BusyBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" />
+                <TextBlock x:Name="ResultText" Style="{StaticResource SettingsCardNoteStyle}" TextWrapping="Wrap" />
+                <ScrollViewer x:Name="LogScroll" MaxHeight="200" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <TextBlock x:Name="LogText" FontFamily="Cascadia Mono, Consolas" FontSize="12"
+                               TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</sec:SettingsSection>

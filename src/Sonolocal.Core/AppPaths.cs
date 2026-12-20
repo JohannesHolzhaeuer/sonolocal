@@ -43,7 +43,9 @@ public static class AppPaths
 /// the custom model cache root (<see langword="null"/> = <c>&lt;base&gt;/models</c>);
 /// <see cref="SummaryLanguage"/> is the language the summary card is written
 /// in (a code of <see cref="Models.Languages"/>; <see langword="null"/> = the
-/// operating system's language).
+/// operating system's language); <see cref="TranscribeModel"/> is the
+/// Transcribe 2 model file the profiles that use Transcribe 2 transcribe
+/// with (<see langword="null"/> = the catalog's default).
 /// </summary>
 public sealed record AppSettings(
     string RecordingsDir,
@@ -63,7 +65,8 @@ public sealed record AppSettings(
     int? MaxTemperature = null,
     string? HfRefreshToken = null,
     DateTimeOffset? HfExpiresAt = null,
-    string? HfUser = null)
+    string? HfUser = null,
+    string? TranscribeModel = null)
 {
     /// <summary>The per-recording settings (keyed by the recording id); empty when none saved.</summary>
     public IReadOnlyDictionary<string, FileSettings> Files { get; init; } =
@@ -122,7 +125,8 @@ public sealed record FileSettings
 /// offers after the diarization; <see langword="null"/> = none), the explicit
 /// audio enhancement choice (on by default), the optional spelling correction
 /// of the transcript, the summarization instructions, and the Voice Activity
-/// Detection settings (on by default with the whisper.cpp Silero values).
+/// Detection settings (on by default with the whisper.cpp Silero values),
+/// and the speech recognition engine (whisper, or the optional Transcribe 2).
 /// Models are deliberately not part of a profile: environment setup owns the
 /// whisper and llama selections for every recording. A recording whose <see
 /// cref="FileSettings.Profile"/> matches <see cref="Name"/> is processed
@@ -164,7 +168,16 @@ public sealed record Profile(
     /// default) lets pyannote guess. A count keeps the clustering from
     /// merging acoustically similar voices into one speaker.
     /// </summary>
-    int? SpeakerCount = null)
+    int? SpeakerCount = null,
+    /// <summary>
+    /// The speech recognition engine the profile's recordings are
+    /// transcribed with: <see cref="Transcribe2.WhisperEngine"/> (whisper,
+    /// the default) or <see cref="Transcribe2.Engine"/> (Cohere Transcribe 2
+    /// through llama.cpp's server, the optional component). The model
+    /// itself is not a profile setting: the environment's whisper or
+    /// Transcribe 2 selection applies (<see cref="Models.TranscribeModels"/>).
+    /// </summary>
+    string Transcriber = Transcribe2.WhisperEngine)
 {
     /// <summary>
     /// The profile's Voice Activity Detection settings (whisper's Silero
@@ -181,6 +194,9 @@ public sealed record Profile(
     /// </summary>
     public string? Prompt => WhisperPrompt.Build(RecordingType, Dictionary);
 
+    /// <summary>Whether the profile transcribes with Transcribe 2 instead of whisper (<see cref="Transcriber"/>).</summary>
+    public bool UsesTranscribe2 => Transcriber == Transcribe2.Engine;
+
     /// <summary>A short, human summary of the profile's content (for the profile list).</summary>
     public string Summary
     {
@@ -189,6 +205,11 @@ public sealed record Profile(
             var parts = new List<string>();
             parts.Add(Models.Languages.FirstOrDefault(l => l.Code == Language)?.Name ?? Language);
             parts.Add(WhisperPrompt.Types.FirstOrDefault(t => t.Value == RecordingType)?.Name ?? RecordingType);
+            if (UsesTranscribe2)
+            {
+                parts.Add("Transcribe 2");
+            }
+
             if (Speakers is { Count: > 0 })
             {
                 parts.Add($"{Speakers.Count} speaker name{(Speakers.Count == 1 ? "" : "s")}");
@@ -241,7 +262,7 @@ public sealed record Profile(
         {
             return new ResolvedProfile(
                 null, runPrompt, runAttribution, runEnhance,
-                false, "auto", new VadSettings());
+                false, "auto", new VadSettings(), Transcribe2.WhisperEngine);
         }
 
         return new ResolvedProfile(
@@ -251,7 +272,8 @@ public sealed record Profile(
             profile.AudioEnhance,
             profile.SpellingCorrection,
             profile.Language,
-            profile.Vad);
+            profile.Vad,
+            profile.Transcriber);
     }
 
     /// <summary>
@@ -272,7 +294,9 @@ public sealed record Profile(
 /// <see cref="InitialPrompt"/> of <see langword="null"/> means no prompt, the
 /// empty string is an explicit "no hint" on a profile (whisper runs without
 /// <c>--prompt</c> either way). <see cref="Vad"/> of <see langword="null"/> =
-/// VAD off.
+/// VAD off. <see cref="Transcriber"/> names the speech recognition engine
+/// (<see cref="Transcribe2.WhisperEngine"/> or <see cref="Transcribe2.Engine"/>);
+/// the prompt and the VAD settings only apply to whisper.
 /// </summary>
 public sealed record ResolvedProfile(
     Profile? Profile,
@@ -281,7 +305,12 @@ public sealed record ResolvedProfile(
     bool AudioEnhance,
     bool SpellingCorrection,
     string Language,
-    VadSettings? Vad);
+    VadSettings? Vad,
+    string Transcriber = Transcribe2.WhisperEngine)
+{
+    /// <summary>Whether the recording is transcribed with Transcribe 2 instead of whisper.</summary>
+    public bool UsesTranscribe2 => Transcriber == Transcribe2.Engine;
+}
 
 /// <summary>
 /// Persistent application state (<c>sonolocal.json</c>) in the base directory. Remembers
@@ -313,7 +342,7 @@ public sealed record ResolvedProfile(
 public static class AppState
 {
     public const string FileName = "sonolocal.json";
-    public const int SchemaVersion = 20;
+    public const int SchemaVersion = 21;
     private const int LegacySchemaVersion1 = 1;
     private const int LegacySchemaVersion2 = 2;
     private const int LegacySchemaVersion3 = 3;
@@ -333,6 +362,7 @@ public static class AppState
     private const int LegacySchemaVersion17 = 17;
     private const int LegacySchemaVersion18 = 18;
     private const int LegacySchemaVersion19 = 19;
+    private const int LegacySchemaVersion20 = 20;
 
     /// <summary>
     /// The technical legacy backend values an older settings file may carry;
@@ -366,7 +396,7 @@ public static class AppState
                         or LegacySchemaVersion10 or LegacySchemaVersion11 or LegacySchemaVersion12
                         or LegacySchemaVersion13 or LegacySchemaVersion14 or LegacySchemaVersion15
                     or LegacySchemaVersion16 or LegacySchemaVersion17 or LegacySchemaVersion18
-                    or LegacySchemaVersion19)))
+                    or LegacySchemaVersion19 or LegacySchemaVersion20)))
             {
                 return null;
             }
@@ -434,7 +464,8 @@ public static class AppState
                 GetIntOrNull(root, "max_temperature") is { } max && max is > 0 and <= 150 ? max : null,
                 GetString(root, "hf_refresh_token"),
                 GetDateTimeOffsetOrNull(root, "hf_expires_at"),
-                GetString(root, "hf_user"))
+                GetString(root, "hf_user"),
+                GetString(root, "transcribe_model"))
             {
                 Files = files,
                 Profiles = profiles,
@@ -617,7 +648,9 @@ public static class AppState
                 GetString(entry, "summary_prompt") ?? "",
                 entry.TryGetProperty("speaker_count", out var speakerCount) && speakerCount.ValueKind == JsonValueKind.Number
                     ? speakerCount.GetInt32()
-                    : null));
+                    : null,
+                // the transcriber: an unknown value is whisper (the default)
+                Transcribe2.EngineOf(GetString(entry, "transcriber"))));
         }
 
         return profiles;
@@ -658,6 +691,12 @@ public static class AppState
         if (profile.SpeakerCount is { } speakerCount)
         {
             entry["speaker_count"] = speakerCount;
+        }
+
+        // the optional Transcribe 2 engine: whisper (the default) is omitted
+        if (profile.Transcriber != Transcribe2.WhisperEngine)
+        {
+            entry["transcriber"] = profile.Transcriber;
         }
 
         // VAD: the on/off is always written (like speaker attribution); the
@@ -755,6 +794,7 @@ public static class AppState
             ["hf_refresh_token"] = settings.HfRefreshToken,
             ["hf_expires_at"] = settings.HfExpiresAt?.ToString("O", CultureInfo.InvariantCulture),
             ["hf_user"] = settings.HfUser,
+            ["transcribe_model"] = settings.TranscribeModel,
             ["hub_models"] = settings.HubModels.Select(HubModelsFile.Write).ToList(),
             ["profiles"] = settings.Profiles.Select(WriteProfile).ToList(),
             ["files"] = settings.Files.ToDictionary(

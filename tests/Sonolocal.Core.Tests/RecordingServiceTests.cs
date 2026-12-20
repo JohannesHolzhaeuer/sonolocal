@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Text;
 using Sonolocal.Core;
 
 namespace Sonolocal.Core.Tests;
@@ -34,6 +35,31 @@ public class RecordingServiceTests : IDisposable
 
         /// <summary>When set, ffmpeg exits with code 1 and this output.</summary>
         public string? FfmpegError { get; set; }
+
+        /// <summary>When set, the audio decode for Transcribe 2 fails with this output.</summary>
+        public string? DecodeError { get; set; }
+
+        /// <summary>The raw 16 kHz mono PCM the faked decode writes: half a second of silence, 2.1 s of tone, half a second of silence, 2.1 s of tone, half a second of silence.</summary>
+        public byte[] Pcm { get; set; } = TestPcm(16, 70, 16, 70, 16);
+
+        /// <summary>Builds raw 16 kHz mono 16-bit PCM of runs of 30 ms frames (loud frames at ±4000, quiet frames silent).</summary>
+        public static byte[] TestPcm(params int[] frameCounts)
+        {
+            var bytes = new List<byte>();
+            for (var part = 0; part < frameCounts.Length; part++)
+            {
+                for (var frame = 0; frame < frameCounts[part]; frame++)
+                {
+                    var sample = (short)(part % 2 == 1 ? (frame % 2 == 0 ? 4000 : -4000) : 0);
+                    for (var i = 0; i < Transcribe2.FrameSamples; i++)
+                    {
+                        bytes.AddRange(BitConverter.GetBytes(sample));
+                    }
+                }
+            }
+
+            return [.. bytes];
+        }
 
         /// <summary>When set, the pyannote driver exits with code 1 and this output.</summary>
         public string? PyannoteError { get; set; }
@@ -91,6 +117,18 @@ public class RecordingServiceTests : IDisposable
                     return (1, FfmpegError);
                 }
 
+                // the Transcribe 2 decode (raw 16 kHz PCM): the configured audio
+                if (command.Contains("s16le"))
+                {
+                    if (DecodeError is not null)
+                    {
+                        return (1, DecodeError);
+                    }
+
+                    File.WriteAllBytes(command[^1], Pcm);
+                    return (0, "");
+                }
+
                 File.WriteAllText(command[^1], "flac");
                 return (0, "");
             }
@@ -139,7 +177,8 @@ public class RecordingServiceTests : IDisposable
             ProcessRunner.ChunkStreamingRunner? chunkStreaming = null,
             Func<ToolSpec, ToolStatus>? checkTool = null,
             CardImageRenderer? cardImageRenderer = null,
-            Action<ProcessingStepUpdate>? stepStarted = null)
+            Action<ProcessingStepUpdate>? stepStarted = null,
+            Transcribe2Seams? transcribe2 = null)
         {
             _base = new TempDir();
             _recordings = new TempDir();
@@ -156,7 +195,7 @@ public class RecordingServiceTests : IDisposable
             LlamaModel = Models.LlamaModels[0].File;
             Service = CreateService(
                 findTool, progress, streaming, logLine, lineStreaming, liveOutput, chunkStreaming, checkTool,
-                cardImageRenderer, stepStarted);
+                cardImageRenderer, stepStarted, transcribe2);
         }
 
         private RecordingService CreateService(
@@ -165,7 +204,7 @@ public class RecordingServiceTests : IDisposable
             Action<string>? logLine, ProcessRunner.StreamingRunner? lineStreaming,
             Action<LiveOutputUpdate>? liveOutput, ProcessRunner.ChunkStreamingRunner? chunkStreaming,
             Func<ToolSpec, ToolStatus>? checkTool, CardImageRenderer? cardImageRenderer,
-            Action<ProcessingStepUpdate>? stepStarted) =>
+            Action<ProcessingStepUpdate>? stepStarted, Transcribe2Seams? transcribe2) =>
             new(
                 BaseDir,
                 RecordingsDir,
@@ -200,6 +239,7 @@ public class RecordingServiceTests : IDisposable
                     LineStreaming = lineStreaming,
                     ChunkStreaming = chunkStreaming,
                     CheckTool = checkTool,
+                    Transcribe2 = transcribe2,
                 });
 
         public RecordingService Service { get; set; }
@@ -217,8 +257,19 @@ public class RecordingServiceTests : IDisposable
         public ModelInfo Whisper => Models.Resolve("whisper", WhisperModel);
         public ModelInfo Llama => Models.Resolve("llama", LlamaModel);
 
+        /// <summary>The Transcribe 2 model of the catalog (the run's, for the profiles that select the engine).</summary>
+        public static ModelInfo Transcribe => Models.TranscribeModels[0];
+
         /// <summary>When set, the pyannote pipeline is reported as already installed.</summary>
         public bool PyannoteInstalled { get; set; }
+
+        /// <summary>Puts the llama.cpp server (<c>llama-server.exe</c>) next to the faked llama-cli's install directory.</summary>
+        public void InstallLlamaServer()
+        {
+            var server = Path.Combine(BaseDir, "tools", Tools.Llama.Name, "llama-server.exe");
+            Directory.CreateDirectory(Path.GetDirectoryName(server)!);
+            File.WriteAllText(server, "llama-server");
+        }
 
         /// <summary>When set, the pyannote self-provisioning fails (the tool stays missing).</summary>
         public bool PyannoteEnsureFails { get; set; }
@@ -3077,4 +3128,241 @@ public class RecordingServiceTests : IDisposable
             EnsureModel = (model, _) => Task.FromResult(model.File),
             FindTool = spec => spec.Name,
         });
+
+    // -- Transcribe 2 (the optional speech recognition engine a profile selects) ----------
+
+    /// <summary>A fake llama-server and its transcription endpoint: answers every chunk with the next text.</summary>
+    private sealed class FakeTranscribe2(params string[] texts)
+    {
+        public List<string[]> Commands { get; } = [];
+
+        public List<byte[]> Bodies { get; } = [];
+
+        public bool Disposed { get; private set; }
+
+        public Action<string>? Log { get; private set; }
+
+        public Transcribe2Seams Seams(Action? onRequest = null) => new()
+        {
+            Start = (command, log) =>
+            {
+                Commands.Add(command);
+                Log = log;
+                log("llama-server loading the model ...");
+                return new Handle(this);
+            },
+            Http = (url, body, contentType, cancellationToken) =>
+            {
+                if (url.AbsolutePath == "/health")
+                {
+                    return Task.FromResult((200, "{\"status\":\"ok\"}"));
+                }
+
+                onRequest?.Invoke();
+                cancellationToken.ThrowIfCancellationRequested(); // like the real client, a cancelled request fails
+                Bodies.Add(body!);
+                var text = texts[Math.Min(Bodies.Count - 1, texts.Length - 1)];
+                return Task.FromResult((200, System.Text.Json.JsonSerializer.Serialize(new { text, usage = new { output_tokens = 3 } })));
+            },
+        };
+
+        private sealed class Handle(FakeTranscribe2 owner) : IDisposable
+        {
+            public void Dispose() => owner.Disposed = true;
+        }
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2ProfileTranscribesThroughTheServerInsteadOfWhisper()
+    {
+        var fake = new FakeTranscribe2("Guten Tag.", "Wie geht es?");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Language: "de", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None);
+
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Equal("Guten Tag.\nWie geht es?\n", File.ReadAllText(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.Equal(
+            "start\tend\tspeaker\ttext\n0.480\t2.580\t\tGuten Tag.\n3.060\t5.160\t\tWie geht es?\n",
+            File.ReadAllText(TsvPath(s.RecordingsDir, "1730000000")));
+        // the catalog's default model (no run model was given), its server stopped at the end
+        var server = fake.Commands.Single();
+        Assert.Equal(Path.Combine(s.BaseDir, "tools", "llama", "llama-server.exe"), server[0]);
+        Assert.Equal(["-m", Setup.Transcribe.File, "--mmproj", Setup.Transcribe.AdditionalFiles[0]], server[1..5]);
+        Assert.Equal("--host", server[5]);
+        Assert.Equal("127.0.0.1", server[6]);
+        Assert.Equal(["-t", Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture)], server[^2..]);
+        Assert.True(fake.Disposed);
+        Assert.Equal(2, fake.Bodies.Count);
+        Assert.Contains("name=\"language\"\r\n\r\nde\r\n", Encoding.UTF8.GetString(fake.Bodies[0]));
+        Assert.Contains("transcribing 1730000000.wav with Transcribe 2 (Transcribe 2) ...", s.Milestones);
+    }
+
+    [Fact]
+    public async Task TranscribeAsync_Transcribe2LogsTheServerSLinesWithTheToolPrefix()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        var logLines = new List<string>();
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"),
+            logLine: logLines.Add, transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await s.Service.TranscribeAsync("1730000000", Setup.Transcribe, cancellationToken: CancellationToken.None);
+
+        Assert.Equal(["[transcribe2] llama-server loading the model ..."], logLines);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2ItemUsesTheRunsTranscribeModel()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "v1.2.0"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        var nano = Models.TranscribeModels[1];
+
+        await s.Service.ProcessItemsAsync(
+            [
+                new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine),
+                new RecordingService.WorkItem("1730000000", "local"),
+            ],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None, transcribe: nano);
+
+        Assert.Equal(["-m", nano.File, "--mmproj", nano.AdditionalFiles[0]], fake.Commands.Single()[1..5]);
+        Assert.Single(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "ffmpeg");
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2WithAnUnsupportedLanguageFailsWithTheWhisperHint()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Language: "cs", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None));
+
+        Assert.Equal("select the whisper transcriber for this profile (it handles every language)", exc.Hint);
+        Assert.Empty(fake.Commands);
+        Assert.False(File.Exists(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2NeedsTheLlamaServer()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"), transcribe2: fake.Seams());
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None));
+
+        Assert.StartsWith($"the llama-server of llama.cpp {LlamaRuntime.MinimumTranscribe2Build} or v1.2.0+ is required for Transcribe 2 (installed: b13539)", exc.Message);
+        Assert.Equal("update llama.cpp in the settings (the Llama or the Transcribe 2 section)", exc.Hint);
+        Assert.Empty(fake.Commands);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2NeedsANewerLlamaCpp()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b12969"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None));
+
+        Assert.EndsWith("(installed: b12969)", exc.Message, StringComparison.Ordinal);
+        Assert.Empty(fake.Commands);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2WithAnUnknownLlamaCppVersionFails()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(null, transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None));
+
+        Assert.EndsWith("(installed: unknown)", exc.Message, StringComparison.Ordinal);
+        Assert.Empty(fake.Commands);
+    }
+
+    [Fact]
+    public async Task AttributeSpeakersAsync_RerunsTranscribe2WhenTheTsvIsMissing()
+    {
+        var fake = new FakeTranscribe2("Hallo", "Welt");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        s.PyannoteInstalled = true;
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+        WriteRecordingFile(Recordings.TranscriptPath(s.RecordingsDir, "1730000000"), "OLD TRANSCRIPT");
+
+        var transcript = await s.Service.AttributeSpeakersAsync(
+            "1730000000", Setup.Transcribe, null, "hf_1", cancellationToken: CancellationToken.None);
+
+        Assert.Equal(AttributedTranscript, File.ReadAllText(transcript));
+        Assert.Single(fake.Commands);
+        Assert.DoesNotContain(s.ModelRunner.Commands, c => Path.GetFileNameWithoutExtension(c[0]) == "whisper");
+        Assert.Contains("1730000000: the transcript predates the timing output - re-transcribing ...", s.Milestones);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_Transcribe2DecodeFailureFails()
+    {
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"), transcribe2: fake.Seams());
+        s.InstallLlamaServer();
+        s.ModelRunner.DecodeError = "broken audio";
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        var exc = await Assert.ThrowsAsync<ProcessingException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: CancellationToken.None));
+
+        Assert.Equal("could not decode the audio for Transcribe 2 (exit code 1): broken audio", exc.Message);
+        Assert.Empty(fake.Commands);
+    }
+
+    [Fact]
+    public async Task ProcessItemsAsync_CancelledTranscribe2LeavesNoTranscript()
+    {
+        using var cts = new CancellationTokenSource();
+        var fake = new FakeTranscribe2("Hallo");
+        using var s = new Setup(
+            null, checkTool: _ => new ToolStatus(Tools.Llama, true, Version: "b13539"),
+            transcribe2: fake.Seams(onRequest: cts.Cancel));
+        s.InstallLlamaServer();
+        WriteRecordingFile(Recordings.AudioPath(s.RecordingsDir, "1730000000"), "wav");
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => s.Service.ProcessItemsAsync(
+            [new RecordingService.WorkItem("1730000000", "local", Transcriber: Transcribe2.Engine)],
+            s.Whisper, s.Llama, cancellationToken: cts.Token));
+
+        Assert.True(fake.Disposed);
+        Assert.False(File.Exists(Recordings.TranscriptPath(s.RecordingsDir, "1730000000")));
+        Assert.False(File.Exists(TsvPath(s.RecordingsDir, "1730000000")));
+    }
 }

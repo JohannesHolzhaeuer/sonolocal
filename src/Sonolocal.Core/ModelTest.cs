@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
 namespace Sonolocal.Core;
@@ -166,6 +167,33 @@ public static class ModelTest
         var stopwatch = Stopwatch.StartNew();
         var (returnCode, output) = runner(command, null, TimeoutMs);
         return Result(tool, returnCode, output, stopwatch.Elapsed, onLogLine);
+    }
+
+    /// <summary>
+    /// Loads the Transcribe 2 model (<paramref name="decoder"/> with its
+    /// audio encoder <paramref name="encoder"/>) into llama.cpp's server
+    /// (<paramref name="llamaServer"/>) and stops it again - the model is
+    /// verified where the transcription runs it (<see
+    /// cref="Transcribe2.StartServerAsync"/>). The silent test audio has no
+    /// speech to transcribe, so loading the model is the test; a server
+    /// that fails fails the test.
+    /// </summary>
+    /// <param name="onLogLine">Receives the server's lines while it loads (optional).</param>
+    [ExcludeFromCodeCoverage] // real process and network I/O (the orchestration is tested with injected seams)
+    public static async Task<ModelTestResult> TestTranscribe2(
+        string llamaServer,
+        string decoder,
+        string encoder,
+        int threads,
+        Action<string>? onLogLine = null,
+        CancellationToken cancellationToken = default)
+    {
+        var stopwatch = Stopwatch.StartNew();
+        using var server = await Transcribe2.StartServerAsync(
+            llamaServer, decoder, encoder, Transcribe2.FreePort(), threads,
+            Transcribe2.DefaultStarter, Transcribe2.DefaultHttp, Task.Delay, Transcribe2.ServerReadyTimeoutMs,
+            _ => { }, onLogLine, cancellationToken).ConfigureAwait(false);
+        return new ModelTestResult(true, stopwatch.Elapsed.TotalSeconds, "");
     }
 
     private static ModelTestResult Result(string tool, int returnCode, string output, TimeSpan elapsed, Action<string>? onLogLine)

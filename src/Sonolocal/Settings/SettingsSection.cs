@@ -5,7 +5,8 @@ namespace Sonolocal.App.Settings;
 
 /// <summary>
 /// One section of the settings page (info, directories, whisper, llama,
-/// Hugging Face, pyannote, temperature, profiles): a user control the page
+/// Transcribe 2, Hugging Face, pyannote, temperature, profiles): a user
+/// control the page
 /// shows in its content pane. <see cref="LoadAsync"/> runs whenever the
 /// section becomes visible, so every visit shows the current status.
 /// </summary>

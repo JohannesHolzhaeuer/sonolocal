@@ -5,7 +5,8 @@ Guidance for AI coding agents (and humans) working in this repository.
 ## Project overview
 
 `Sonolocal` is a **Windows desktop app (WinUI 3, .NET 11, Windows App SDK)**
-that imports local audio files, transcribes them with **Whisper** and summarizes
+that imports local audio files, transcribes them with **Whisper** (or, per
+profile, **Cohere Transcribe 2** through llama.cpp) and summarizes
 them with **Llama/Qwen**. Everything runs locally on the machine; nothing leaves it.
 
 Distribution & self-provisioning design:
@@ -41,7 +42,7 @@ Distribution & self-provisioning design:
 
 **Current feature set:** local audio import via picker, drag/drop or input
 directory becomes FLAC in per-recording subdirectories. Local inference then
-transcribes it and summarizes it as a
+transcribes it (Whisper, or Transcribe 2 for a profile that selects it) and summarizes it as a
 structured **summary card** (title, tinted sections, badges, key figures,
 tasks, tags; `summary.md` is rendered from `summary.json`), with optional
 speaker attribution/naming, spelling correction and all outputs next to the
@@ -106,6 +107,7 @@ packaging are part of this tree.
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
+│   ├── Transcribe2.cs               # the optional Cohere Transcribe 2 engine (a profile's choice): energy-VAD chunks, the llama-server lifecycle on the loopback interface, /v1/audio/transcriptions requests, loop/cap guards
 │   ├── TranscriptionProgress.cs     # per-recording library status + next-step labels
 │   ├── TranscriptCorrector.cs       # llama spelling correction
 │   ├── Vad.cs                       # whisper VAD settings
@@ -122,7 +124,7 @@ packaging are part of this tree.
 │   ├── SpeakerNaming.cs             # the naming dialog's dropdown options (profile pool ∪ the file's saved names)
 │   ├── ProcessingException.cs       # processing failure + user-facing hint
 │   ├── State.cs                     # EnvironmentState (environment.json, atomic writes)
-│   ├── AppPaths.cs                  # well-known dirs + AppState (sonolocal.json, schema 19)
+│   ├── AppPaths.cs                  # well-known dirs + AppState (sonolocal.json, schema 21)
 │   ├── SetupService.cs              # orchestrates wizard steps (detection → provisioning); EnsureToolAsync sets up one tool
 │   ├── ModelTest.cs                 # "Test model": a short real run of a whisper model (silent WAV) or a llama model (one-line prompt)
 │   ├── ProcessRunner.cs             # shared subprocess seam (timeout, both streams, env merge) + CommandRunner/StreamingRunner delegates
@@ -139,12 +141,12 @@ packaging are part of this tree.
 │   ├── Settings/                    # the settings page (SettingsPage: a section list on the left like the
 │   │                                #   Windows Settings app) + SettingsSection base, SettingsState (the shared
 │   │                                #   machine/tool/settings snapshot) and the sections Info, Directories,
-│   │                                #   Whisper, Llama, HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
+│   │                                #   Whisper, Llama, Transcribe2 (the Transcribe 2 model + llama.cpp version check), HuggingFace, Pyannote, Temperature, Profiles; DownloadDisplay (the sections' download bar + speed line)
 │   ├── Workbench/                   # WorkbenchPage base + context + FileList helpers;
 │   │                                #   Source (library tiles), Detail, ProfileDialog (the "Change profile"
 │   │                                #   dialog of one recording), CalendarWidget (the monthly view of the library's calendar, shown as a popup), RecordingActions (folder/OneNote/PDF) and Processing
 │   └── Wizard/                      # WizardPage base + Welcome/System/Tools/Models/Recordings/Speakers/Done pages
-├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1478 tests)
+├── tests/Sonolocal.Core.Tests/     # xunit v3 + coverlet.msbuild (1660 tests)
 └── .github/                         # workflows, dependabot, commitlint
 ```
 

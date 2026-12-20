@@ -100,7 +100,7 @@ public class AppStateTests
         Assert.True(profile.SpellingCorrection);
         Assert.Equal("Summarize the medical findings and treatment plan.", profile.SummaryPrompt);
         Assert.Equal("local", settings.Source);
-        Assert.Equal(20, AppState.SchemaVersion);
+        Assert.Equal(21, AppState.SchemaVersion);
         Assert.Equal("hf_rt", settings.HfRefreshToken);
         Assert.Equal(DateTimeOffset.Parse("2026-12-16T13:00:00Z", CultureInfo.InvariantCulture), settings.HfExpiresAt);
         Assert.Equal("jane", settings.HfUser);
@@ -1332,7 +1332,7 @@ public class AppStateTests
             """);
 
         var settings = AppState.Load(dir.Path)!;
-        Assert.Equal(20, AppState.SchemaVersion);
+        Assert.Equal(21, AppState.SchemaVersion);
 
         Assert.Equal(3, settings.HubModels.Count);
         var m = settings.HubModels[0];

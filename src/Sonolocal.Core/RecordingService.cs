@@ -153,6 +153,7 @@ public sealed class RecordingService
     public Action<ProcessingStepUpdate>? StepStarted { get; }
 
     private readonly ProcessRunner.StreamingRunner _streaming;
+    private readonly Transcribe2Seams? _transcribe2;
 
     // Only the callers that created their log line callback (a non-null
     // LogLine) ever invoke this, so the invocation itself cannot miss.
@@ -209,6 +210,9 @@ public sealed class RecordingService
         public ProcessRunner.StreamingRunner? LineStreaming { get; init; }
         public ProcessRunner.ChunkStreamingRunner? ChunkStreaming { get; init; }
         public Func<ToolSpec, ToolStatus>? CheckTool { get; init; }
+
+        /// <summary>The seams of the Transcribe 2 engine (<see cref="Transcribe2"/>): its server, HTTP and waits.</summary>
+        public Transcribe2Seams? Transcribe2 { get; init; }
     }
 
     public RecordingService(
@@ -234,6 +238,7 @@ public sealed class RecordingService
         CardImageRenderer = cardImageRenderer;
         StepStarted = stepStarted;
         _streaming = seams?.WhisperStreaming ?? ProcessRunner.DefaultStreamingRunner("whisper");
+        _transcribe2 = seams?.Transcribe2;
         _lineStreaming = seams?.LineStreaming;
         _chunkStreaming = seams?.ChunkStreaming ?? ProcessRunner.DefaultChunkStreamingRunner("llama");
         _checkTool = seams?.CheckTool ?? (spec => new Provisioner(BaseDir).Check(spec));
@@ -260,9 +265,13 @@ public sealed class RecordingService
     public IReadOnlyList<Recordings.LocalRecording> ListLocal() => Recordings.ListLocal(RecordingsDir);
 
     /// <summary>
-    /// Transcribes one local recording with whisper; returns the transcript
-    /// path. With <paramref name="preferEnhanced"/>, the enhanced copy (the
-    /// preprocessing output) is transcribed when it exists.
+    /// Transcribes one local recording; returns the transcript path. A model
+    /// of family <c>transcribe</c> (<see cref="Models.TranscribeModels"/>, the
+    /// profile's Transcribe 2 choice) runs through llama-server and uses
+    /// neither the whisper prompt nor VAD; any other model is a whisper model
+    /// (whisper-cli with the prompt and the VAD settings). With <paramref
+    /// name="preferEnhanced"/>, the enhanced copy (the preprocessing output)
+    /// is transcribed when it exists.
     /// </summary>
     public async Task<string> TranscribeAsync(
         string id, ModelInfo model, string? initialPrompt = null, string language = "auto",
@@ -283,29 +292,12 @@ public sealed class RecordingService
             return transcript;
         }
 
-        Progress?.Invoke(null); // indeterminate while the model loads, then whisper reports its percentage
-        var whisper = _findTool(Tools.Whisper);
-        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
-        string? vadModel = null;
-        if (vad is not null)
-        {
-            // the small Silero model (~864 KB), downloaded once like the other models
-            vadModel = await _ensureModel(Models.VadModel, cancellationToken).ConfigureAwait(false);
-        }
-
+        Progress?.Invoke(null); // indeterminate while the model loads, then the transcriber reports its percentage
         var baseName = Path.ChangeExtension(transcript, null);
-        Action<int>? onProgress = Progress is { } progress
-            ? percent => progress((double)percent)
-            : null;
         try
         {
-            var localTranscript = await Task.Run(
-                () => Transcriber.Transcribe(whisper, modelPath, audio, baseName, _runner, Milestone, Threads,
-                    initialPrompt: initialPrompt, onProgress: onProgress,
-                    onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
-                    streaming: _streaming, language: language, vad: vad, vadModel: vadModel,
-                    onOutput: LiveOutputFor(id, LiveOutputKind.Transcript), cancellationToken: cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            var localTranscript = await RunTranscriberAsync(
+                id, model, initialPrompt, language, vad, audio, baseName, cancellationToken).ConfigureAwait(false);
             PublishLiveFile(id, LiveOutputKind.Transcript, localTranscript);
             return localTranscript;
         }
@@ -317,6 +309,88 @@ public sealed class RecordingService
             Provisioner.TryDelete(baseName + ".tsv");
             throw;
         }
+    }
+
+    /// <summary>
+    /// Runs the recording's speech recognition engine on <paramref
+    /// name="audio"/> and writes the transcript files under <paramref
+    /// name="transcriptBase"/>: Transcribe 2 for a model of family <c>transcribe</c>
+    /// (<see cref="Transcribe2Async"/>, the prompt and the VAD settings do not
+    /// apply), whisper for any other model. Returns the transcript path.
+    /// </summary>
+    private async Task<string> RunTranscriberAsync(
+        string id, ModelInfo model, string? initialPrompt, string language, VadSettings? vad,
+        string audio, string transcriptBase, CancellationToken cancellationToken)
+    {
+        Action<int>? onProgress = Progress is { } progress
+            ? percent => progress((double)percent)
+            : null;
+        Action<string>? onOutput = LiveOutputFor(id, LiveOutputKind.Transcript);
+        if (model.Family == Transcribe2.Family)
+        {
+            return await Transcribe2Async(model, audio, transcriptBase, language, onProgress, onOutput, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var whisper = _findTool(Tools.Whisper);
+        var modelPath = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+        string? vadModel = null;
+        if (vad is not null)
+        {
+            // the small Silero model (~864 KB), downloaded once like the other models
+            vadModel = await _ensureModel(Models.VadModel, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await Task.Run(
+            () => Transcriber.Transcribe(whisper, modelPath, audio, transcriptBase, _runner, Milestone, Threads,
+                initialPrompt: initialPrompt, onProgress: onProgress,
+                onLogLine: LogLine is not null ? line => LogTool("whisper", line) : null,
+                streaming: _streaming, language: language, vad: vad, vadModel: vadModel,
+                onOutput: onOutput, cancellationToken: cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Transcribes <paramref name="audio"/> with Transcribe 2 (<paramref
+    /// name="model"/>, the optional speech recognition engine): makes sure
+    /// ffmpeg (the audio decode) and the llama.cpp server are at hand, the
+    /// model's decoder and encoder are downloaded, and runs the engine. The
+    /// server needs a llama.cpp build that speaks Transcribe 2 (<see
+    /// cref="LlamaRuntime.SupportsTranscribe2"/>).
+    /// </summary>
+    private async Task<string> Transcribe2Async(
+        ModelInfo model, string audio, string transcriptBase, string language,
+        Action<int>? onProgress, Action<string>? onOutput, CancellationToken cancellationToken)
+    {
+        var ffmpeg = await EnsureFfmpegAsync().ConfigureAwait(false);
+        var llamaServer = FindLlamaServer();
+        var decoder = await _ensureModel(model, cancellationToken).ConfigureAwait(false);
+        var encoder = Path.Combine(Path.GetDirectoryName(decoder)!, model.AdditionalFiles[0]);
+        return await Transcribe2.Transcribe(
+            ffmpeg, llamaServer, model.Name, decoder, encoder, audio, transcriptBase,
+            Path.Combine(Provisioner.DefaultBuildArea(), "transcribe"), _runner, Milestone, Threads,
+            seams: _transcribe2, language: language, onProgress: onProgress,
+            onLogLine: LogLine is not null ? line => LogTool("transcribe2", line) : null,
+            onOutput: onOutput, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The installed llama.cpp's server (<c>llama-server</c>), which
+    /// Transcribe 2 runs through. It ships with every llama.cpp build, but
+    /// speaks Transcribe 2 only since <see cref="LlamaRuntime.MinimumTranscribe2Build"/>.
+    /// </summary>
+    private string FindLlamaServer()
+    {
+        var version = _checkTool(Tools.Llama).Version;
+        var server = Transcribe2.LlamaServerPath(Path.Combine(BaseDir, "tools", Tools.Llama.Name));
+        if (server is null || !LlamaRuntime.SupportsTranscribe2(version))
+        {
+            throw new ProcessingException(
+                $"the llama-server of llama.cpp {LlamaRuntime.MinimumTranscribe2Build} or v1.2.0+ is required for Transcribe 2 (installed: {version ?? "unknown"})",
+                "update llama.cpp in the settings (the Llama or the Transcribe 2 section)");
+        }
+
+        return server;
     }
 
     /// <summary>
@@ -704,28 +778,15 @@ public sealed class RecordingService
         }
 
         var baseName = Path.ChangeExtension(transcript, null);
-        string? vadModel = null;
-        if (vad is not null)
-        {
-            vadModel = await _ensureModel(Models.VadModel, cancellationToken).ConfigureAwait(false);
-        }
-
         var tsv = baseName + ".tsv";
         if (!File.Exists(tsv) || Diarization.ParseTsv(File.ReadAllText(tsv)).Count == 0)
         {
             // transcripts from before the per-line timing lack the times:
-            // re-run whisper (regenerates the txt and the derived tsv)
+            // re-run the recording's transcriber (regenerates the txt and
+            // the tsv; the previous transcript is restored on failure)
             Milestone($"{id}: the transcript predates the timing output - re-transcribing ...");
-            var whisperBin = _findTool(Tools.Whisper);
-            var modelPath = await _ensureModel(whisper, cancellationToken).ConfigureAwait(false);
-            Action<string>? onLogLine = LogLine is not null ? line => LogTool("whisper", line) : null;
-            await Task.Run(
-                () => Transcriber.Transcribe(
-                    whisperBin, modelPath, audio, baseName, _runner, Milestone, Threads,
-                    initialPrompt: initialPrompt, onLogLine: onLogLine, streaming: _streaming,
-                    language: language, vad: vad, vadModel: vadModel,
-                    onOutput: LiveOutputFor(id, LiveOutputKind.Transcript), cancellationToken: cancellationToken),
-                cancellationToken).ConfigureAwait(false);
+            await RunTranscriberAsync(
+                id, whisper, initialPrompt, language, vad, audio, baseName, cancellationToken).ConfigureAwait(false);
         }
 
         var rttm = Diarization.RtFileFor(RecordingsDir, id);
@@ -945,7 +1006,15 @@ public sealed class RecordingService
         string? InitialPrompt = null, bool? AttributeSpeakers = null,
         int? SpeakerCount = null,
         bool AudioEnhance = false, SpellingSettings? Spelling = null,
-        string? SummaryPrompt = null, string? SummaryLanguage = null);
+        string? SummaryPrompt = null, string? SummaryLanguage = null,
+        /// <summary>
+        /// The speech recognition engine of this recording (<see
+        /// cref="Transcribe2.Engine"/> = Transcribe 2 with the run's Transcribe
+        /// 2 model; <see langword="null"/> or <see cref="Transcribe2.WhisperEngine"/>
+        /// = whisper). The profile of the recording decides (<see
+        /// cref="ResolvedProfile.Transcriber"/>).
+        /// </summary>
+        string? Transcriber = null);
 
     /// <summary>
     /// The optional spelling correction of one recording's transcript: the
@@ -975,17 +1044,21 @@ public sealed class RecordingService
     /// failure stops the run and the remaining items can be selected again.
     /// <paramref name="nameSpeakers"/> is awaited after attribution and before
     /// correction/summarization, so the UI can save names and relabel the
-    /// transcript before the next model reads it. It is not called when
+    /// transcript before the next model reads. It is not called when
     /// attribution is disabled, nor when every speaker of the recording
     /// already has a saved name (a resumed run keeps the names instead of
     /// asking again - see <see cref="SpeakersNeedNames"/>). Returns the number
-    /// of recordings processed.
+    /// of recordings processed. <paramref name="transcribe"/> is the
+    /// environment's Transcribe 2 model for the items whose profile selects
+    /// the Transcribe 2 engine (<see langword="null"/> = the catalog's
+    /// default); whisper transcribes every other item.
     /// </summary>
     public async Task<int> ProcessItemsAsync(
         IReadOnlyList<WorkItem> items, ModelInfo whisper, ModelInfo llama,
         string? initialPrompt = null, bool attributeSpeakers = false, string? hfToken = null,
         SystemInfo? system = null, string backend = "cpu",
-        Func<string, CancellationToken, Task>? nameSpeakers = null, CancellationToken cancellationToken = default)
+        Func<string, CancellationToken, Task>? nameSpeakers = null,
+        ModelInfo? transcribe = null, CancellationToken cancellationToken = default)
     {
         if (items.Count == 0)
         {
@@ -1016,8 +1089,12 @@ public sealed class RecordingService
                 id = Path.GetFileNameWithoutExtension(audio);
             }
 
-            // optional caller-supplied item overrides; null = run-wide
-            var itemWhisper = item.WhisperModel ?? whisper;
+            // optional caller-supplied item overrides; null = run-wide. A
+            // recording whose profile selects Transcribe 2 uses the run's
+            // Transcribe 2 model instead of whisper.
+            var itemModel = item.Transcriber == Transcribe2.Engine
+                ? transcribe ?? Models.TranscribeModels[0]
+                : item.WhisperModel ?? whisper;
             var itemPrompt = item.InitialPrompt ?? initialPrompt;
             if (item.AudioEnhance)
             {
@@ -1027,14 +1104,14 @@ public sealed class RecordingService
 
             PublishStep(id, ProcessingStep.Transcribe);
             await TranscribeAsync(
-                id, itemWhisper, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance,
+                id, itemModel, itemPrompt, item.Language, item.Vad, preferEnhanced: item.AudioEnhance,
                 cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
             if (item.AttributeSpeakers ?? attributeSpeakers)
             {
                 PublishStep(id, ProcessingStep.Attribute);
                 await AttributeSpeakersAsync(
-                    id, itemWhisper, itemPrompt, hfToken, item.Language, item.Vad,
+                    id, itemModel, itemPrompt, hfToken, item.Language, item.Vad,
                     preferEnhanced: item.AudioEnhance, pyannoteDevice: Diarization.PickDevice(system),
                     cancellationToken: cancellationToken, numSpeakers: item.SpeakerCount)
                     .ConfigureAwait(false);
