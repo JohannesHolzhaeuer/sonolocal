@@ -71,7 +71,9 @@
              text (summary and transcript); a #word matches its tags by the
              start; the tag buttons (each tag with the number of recordings
              carrying it) and the status box narrow the result further -->
-        <Grid ColumnSpacing="12">
+        <!-- the row ends 16 px (the tile's margin) short of the right edge, where
+             the cards' visible edge ends (see OnLibrarySizeChanged) -->
+        <Grid ColumnSpacing="12" Margin="0,0,16,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -104,13 +106,15 @@
             </ItemsControl>
         </ScrollViewer>
         <TextBlock x:Name="ResultsText" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
-        <!-- the tiles wrap into rows of fixed-width columns (like a book
-             shelf); the items are the cards -->
-        <ItemsControl x:Name="LibraryList"
+        <!-- the tiles fill the width: as many columns as fit with at least
+             MinTileWidth each, every column as wide as the width allows (see
+             OnLibrarySizeChanged); the items are the cards -->
+        <ItemsControl x:Name="LibraryList" SizeChanged="OnLibrarySizeChanged"
                      HorizontalContentAlignment="Stretch"
                      VerticalContentAlignment="Stretch">
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
+                    <!-- ItemWidth follows the width (OnLibrarySizeChanged); this is its value until the first layout -->
                     <ItemsWrapGrid Orientation="Horizontal" ItemWidth="600" />
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
