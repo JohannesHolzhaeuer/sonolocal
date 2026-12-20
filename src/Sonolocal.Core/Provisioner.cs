@@ -462,12 +462,13 @@ public sealed class Provisioner
                 _runner([..configure], toolchain.Environment, BuildToolchain.ConfigureTimeoutMs));
 
             Milestone($"building {spec.Name} (this can take a while) ...");
-            // Only the tool's own binary target: llama.cpp's default build adds
-            // the server, the quantizer and tests the app never runs, and would
-            // not finish within the build timeout on a slow machine.
+            // Only the targets the app runs (the tool's binary and, for
+            // llama.cpp, its server): the default build adds the quantizer and
+            // tests the app never runs, and would not finish within the build
+            // timeout on a slow machine.
             RunOrThrow(
                 "build failed",
-                _runner([toolchain.Cmake, "--build", build, "--target", spec.BinaryNames[0], "-j"], toolchain.Environment, BuildToolchain.BuildTimeoutMs));
+                _runner([toolchain.Cmake, "--build", build, "--target", .. spec.BuildTargets, "-j"], toolchain.Environment, BuildToolchain.BuildTimeoutMs));
 
             var binary = FindBinary(build, spec.BinaryNames);
             if (binary is null)

@@ -839,7 +839,7 @@ public class ProvisionerTests
                 return (0, "ok");
             }
 
-            // cmake --build <build> --target <binary> -j
+            // cmake --build <build> --target <targets> -j
             var bin = Path.Combine(command[2], "bin");
             Directory.CreateDirectory(Path.Combine(bin, "lib"));
             if (ProduceBinary)
@@ -847,6 +847,10 @@ public class ProvisionerTests
                 File.WriteAllText(Path.Combine(bin, "main.exe"), "binary");
                 File.WriteAllText(Path.Combine(bin, "main.pdb"), "symbols");
                 File.WriteAllText(Path.Combine(bin, "lib", "ggml.dll"), "dll");
+                if (command.Contains("llama-server"))
+                {
+                    File.WriteAllText(Path.Combine(bin, "llama-server.exe"), "server");
+                }
             }
             else
             {
@@ -955,6 +959,35 @@ public class ProvisionerTests
         Assert.Contains("configuring llama (cuda)", string.Join("\n", milestones));
         Assert.Contains("building llama (this can take a while)", string.Join("\n", milestones));
         Assert.Contains("llama b510 built from source.", string.Join("\n", milestones));
+    }
+
+    [Fact]
+    public async Task EnsureAsync_BuildsTheLlamaServerFromSourceNextToTheCli()
+    {
+        using var dir = new TempDir();
+        using var area = new TempDir("area");
+        var toolchain = FakeToolchain(area.Path);
+        var calls = new CMakeCalls();
+
+        var provisioner = new Provisioner(
+            dir.Path,
+            buildArea: new TempDir("build").Path,
+            fetchJson: FakeFetch(NoAssetReleaseJson()),
+            downloadFile: FakeTarballDownload("llama.cpp", "b510"),
+            runner: (cmd, env, _) => calls.Run(cmd, env),
+            milestone: _ => { },
+            toolchain: _ => Task.FromResult(toolchain));
+
+        var status = await provisioner.EnsureAsync(Tools.Llama, "cpu", "windows", "x86_64");
+
+        Assert.True(status.Ok);
+        // the build compiles the server Transcribe 2 runs through as well
+        var build = calls.Items[1].Command;
+        Assert.Equal(["--target", "llama-cli", "llama-server", "-j"], build[3..]);
+        // and it ships in the tool directory, where the Transcribe 2 engine looks for it
+        var server = Transcribe2.LlamaServerPath(Path.Combine(dir.Path, "tools", "llama"));
+        Assert.Equal(Path.Combine(dir.Path, "tools", "llama", "llama-server.exe"), server);
+        Assert.True(File.Exists(server));
     }
 
     [Theory]
