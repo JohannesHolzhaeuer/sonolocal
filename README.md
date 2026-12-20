@@ -54,10 +54,13 @@ The library is the start page. Every recording is a tile with its summary card, 
 title, date, profile, tags and status (its next step, or finished). The search box
 finds words in the title, the file name, the summary and the transcript (`#tag`
 finds tags); tag buttons filter by tag and a status filter shows finished or open
-recordings. A tile opens the details view with the card, the readable summary and
-the transcript, and buttons to change the profile, to resume processing from a
-chosen step, to reset the generated files or to delete the recording to the
-Recycle Bin.
+recordings. The calendar button opens the monthly view as a popup (a dot on every
+day that has recordings); a click on a day shows only that day's recordings, and
+"Show all days" in the popup, a click on the chosen day or the clear button next
+to the calendar button shows every recording again. A tile opens the details view
+with the card, the readable summary and the transcript, and buttons to change the
+profile, to resume processing from a chosen step, to reset the generated files or
+to delete the recording to the Recycle Bin.
 
 ### Profiles
 

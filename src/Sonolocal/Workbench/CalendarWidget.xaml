@@ -1,0 +1,120 @@
+<UserControl
+    x:Class="Sonolocal.App.Workbench.CalendarWidget"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:wb="using:Sonolocal.App.Workbench">
+    <!-- The monthly view of the library's calendar: the month's name between
+         the buttons for the month before and after, the weekday names and
+         the six weeks of the month grid (see LibraryCalendar.MonthGrid), and
+         below it a jump to the current month and the reset of the chosen day.
+         A day with recordings carries a small dot under its number; today's
+         number is bold inside an accent ring, the chosen day (the library's
+         day filter) has the filled accent circle. The view draws no chrome
+         of its own: the host shows it in a flyout (a popup anchored to its
+         calendar button), which provides the background, the border and the
+         shadow. The colors are layers inside the day cell chosen by data
+         binding alone: the lookup of a XAML resource from code does not work
+         here, the compiler normalizes resource keys. -->
+    <StackPanel Spacing="4">
+        <Grid ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Click="OnPreviousMonth"
+                    ToolTipService.ToolTip="Show the month before"
+                    AutomationProperties.Name="Previous month">
+                <FontIcon Glyph="&#xE76B;" FontFamily="Segoe Fluent Icons" FontSize="12" />
+            </Button>
+            <TextBlock x:Name="MonthTitle" Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                       FontWeight="SemiBold" />
+            <Button Click="OnNextMonth" Grid.Column="2"
+                    ToolTipService.ToolTip="Show the month after"
+                    AutomationProperties.Name="Next month">
+                <FontIcon Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons" FontSize="12" />
+            </Button>
+        </Grid>
+        <!-- the weekday names and the days share the grid's cell width,
+             so the names stand over their columns -->
+        <ItemsControl x:Name="WeekdayList">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="44" MaximumRowsOrColumns="7" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" FontSize="12" Opacity="0.7" HorizontalAlignment="Center" />
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl x:Name="DayList" AutomationProperties.Name="Days of the month">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" ItemWidth="44" ItemHeight="40" MaximumRowsOrColumns="7" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <!-- the whole day is the button (a plain circle; hover
+                         and press keep WinUI's subtle button feedback);
+                         its Tag is the cell -->
+                    <Button Click="OnDayClick" Tag="{Binding}"
+                            Style="{StaticResource SubtleButtonStyle}"
+                            Width="36" Height="36" Padding="0" CornerRadius="18"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Opacity="{Binding ContentOpacity}"
+                            ToolTipService.ToolTip="{Binding Description}"
+                            AutomationProperties.Name="{Binding Description}">
+                        <Grid>
+                            <!-- today: the accent ring -->
+                            <Ellipse Width="36" Height="36" StrokeThickness="1"
+                                     Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                                     Visibility="{Binding TodayRingVisibility}" />
+                            <!-- the chosen day: the filled accent circle -->
+                            <Ellipse Width="36" Height="36" Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                                     Visibility="{Binding SelectedVisibility}" />
+                            <!-- the number over the dot's place (kept free
+                                 without a dot, so the numbers of a row line
+                                 up); the number is drawn twice: light on
+                                 the accent circle, in the text color
+                                 otherwise -->
+                            <Grid VerticalAlignment="Center">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="16" />
+                                    <RowDefinition Height="6" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="{Binding Number}" FontSize="12" FontWeight="{Binding NumberWeight}"
+                                           Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding SelectedVisibility}" />
+                                <TextBlock Grid.Row="0" Text="{Binding Number}" FontSize="12" FontWeight="{Binding NumberWeight}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding NotSelectedVisibility}" />
+                                <!-- the dot: the day has recordings -->
+                                <Ellipse Grid.Row="1" Width="5" Height="5" Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                                         Visibility="{Binding DotVisibility}" />
+                                <Ellipse Grid.Row="1" Width="5" Height="5" Fill="{ThemeResource TextOnAccentFillColorPrimaryBrush}"
+                                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                                         Visibility="{Binding SelectedDotVisibility}" />
+                            </Grid>
+                        </Grid>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <!-- the footer: the jump to the current month and the reset of the
+             chosen day (every day is shown again; disabled without a chosen
+             day) -->
+        <Grid ColumnSpacing="4">
+            <Button Click="OnToday" Content="Today" HorizontalAlignment="Left"
+                    ToolTipService.ToolTip="Show the current month"
+                    AutomationProperties.Name="Current month" />
+            <Button x:Name="ShowAllButton" Click="OnShowAll" Content="Show all days" HorizontalAlignment="Right"
+                    ToolTipService.ToolTip="Show the recordings of every day again"
+                    AutomationProperties.Name="Show all days" />
+        </Grid>
+    </StackPanel>
+</UserControl>

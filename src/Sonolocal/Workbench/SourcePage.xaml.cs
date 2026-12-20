@@ -1,6 +1,8 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Sonolocal.Core;
@@ -14,8 +16,9 @@ namespace Sonolocal.App.Workbench;
 /// icon-only buttons for the details view, the folder, the profile and
 /// resuming the processing. Finished recordings are light green, the others
 /// grey. A click anywhere on a tile opens its details. The search box, the
-/// tag buttons and the status box narrow the tiles shown to the matching
-/// recordings (see <see cref="LibrarySearch"/>); every tile names its tags.
+/// tag buttons, the status box and the calendar (a popup with the monthly
+/// view; a chosen day) narrow the tiles shown to the matching recordings
+/// (see <see cref="LibrarySearch"/>); every tile names its tags.
 /// </summary>
 public sealed partial class SourcePage : WorkbenchPage
 {
@@ -71,6 +74,12 @@ public sealed partial class SourcePage : WorkbenchPage
 
     /// <summary>The tags of the library with the pressed state of their buttons.</summary>
     private List<TagOption> _tagOptions = [];
+
+    /// <summary>The recordings per day (see <see cref="LibraryCalendar.DayCounts"/>): the calendar's dots.</summary>
+    private IReadOnlyDictionary<DateOnly, int> _dayCounts = new Dictionary<DateOnly, int>();
+
+    /// <summary>The day the tiles are filtered to (<see langword="null"/>: every day); chosen in the calendar widget.</summary>
+    private DateOnly? _selectedDay;
 
     public event EventHandler<string>? ImportRequested;
     public event EventHandler<RecordingService.WorkItem>? ResumeRequested;
@@ -135,6 +144,10 @@ public sealed partial class SourcePage : WorkbenchPage
                 .ToList();
             _allRows = rows;
             _fullTexts = texts;
+            // a day with recordings gets its dot in the calendar (the chosen
+            // day stays chosen)
+            _dayCounts = LibraryCalendar.DayCounts(entries);
+            Calendar.SetDays(_dayCounts);
             TagList.ItemsSource = _tagOptions;
             ApplyFilter();
         }
@@ -145,6 +158,8 @@ public sealed partial class SourcePage : WorkbenchPage
             _allRows = [];
             _fullTexts = [];
             _tagOptions = [];
+            _dayCounts = new Dictionary<DateOnly, int>();
+            Calendar.SetDays(_dayCounts);
             TagList.ItemsSource = null;
             LibraryList.ItemsSource = null;
             ResultsText.Text = "";
@@ -154,8 +169,9 @@ public sealed partial class SourcePage : WorkbenchPage
 
     /// <summary>
     /// Shows the recordings matching the search (see <see cref="LibrarySearch.Apply"/>):
-    /// the words of the search box, the pressed tag buttons and the status
-    /// box, and names the number of recordings shown.
+    /// the words of the search box, the pressed tag buttons, the status box
+    /// and the calendar's chosen day, and names the number of recordings
+    /// shown.
     /// </summary>
     private void ApplyFilter()
     {
@@ -172,21 +188,80 @@ public sealed partial class SourcePage : WorkbenchPage
             SearchBox.Text,
             pressed,
             entry => _fullTexts[entry.Id],
-            StatusFilter.SelectedIndex switch { 1 => true, 2 => false, _ => null });
+            StatusFilter.SelectedIndex switch { 1 => true, 2 => false, _ => null },
+            _selectedDay);
         var shownIds = shown.Select(entry => entry.Id).ToHashSet();
         LibraryList.ItemsSource = _allRows.Where(row => shownIds.Contains(row.Entry.Id)).ToList();
 
-        var filtering = SearchBox.Text.Trim().Length > 0 || pressed.Count > 0 || StatusFilter.SelectedIndex > 0;
+        var filtering = SearchBox.Text.Trim().Length > 0 || pressed.Count > 0 || StatusFilter.SelectedIndex > 0 || _selectedDay is not null;
+        var dayText = _selectedDay is { } day
+            ? $" of {DayText(day)} - Show all days in the calendar shows every recording again"
+            : "";
         ResultsText.Text = shown.Count == 0
             ? "No recording matches the search."
-            : filtering ? $"{shown.Count} of {_allRows.Count} recordings" : "";
+            : filtering ? $"{shown.Count} of {_allRows.Count} recordings{dayText}" : "";
     }
+
+    private static string DayText(DateOnly day) => day.ToString("d", CultureInfo.CurrentCulture);
 
     private void OnSearchChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
     private void OnStatusChanged(object sender, SelectionChangedEventArgs e) => ApplyFilter();
 
     private void OnTagToggled(object sender, RoutedEventArgs e) => ApplyFilter();
+
+    /// <summary>Opens the monthly view as a popup (the calendar button is pressed while it is open) or closes it.</summary>
+    private void OnCalendarToggled(object sender, RoutedEventArgs e)
+    {
+        if (CalendarToggle.IsChecked == true)
+        {
+            CalendarFlyout.ShowAt(CalendarToggle);
+        }
+        else if (_calendarFlyoutOpen)
+        {
+            CalendarFlyout.Hide();
+        }
+    }
+
+    /// <summary>Whether the monthly view's popup is open (between its Opened and Closed events).</summary>
+    private bool _calendarFlyoutOpen;
+
+    private void OnCalendarFlyoutOpened(object? sender, object e) => _calendarFlyoutOpen = true;
+
+    /// <summary>
+    /// The popup closed (a click outside it, Escape, or the calendar button):
+    /// the calendar button is no longer pressed.
+    /// </summary>
+    private void OnCalendarFlyoutClosed(object? sender, object e)
+    {
+        _calendarFlyoutOpen = false;
+        CalendarToggle.IsChecked = false;
+    }
+
+    /// <summary>Clears the chosen day (the clear button): every recording is shown again.</summary>
+    private void OnCalendarClear(object sender, RoutedEventArgs e)
+    {
+        Calendar.SelectedDay = null;
+        ApplyDay(Calendar.SelectedDay);
+    }
+
+    /// <summary>
+    /// The user chose or cleared a day in the monthly view: the tiles follow,
+    /// and the calendar button names the day (its text and its UI Automation
+    /// name); the clear button is shown while a day is chosen.
+    /// </summary>
+    private void OnCalendarDaySelected(object? sender, EventArgs e) => ApplyDay(Calendar.SelectedDay);
+
+    /// <summary>Applies the chosen day as the tiles' day filter and shows it on the calendar button and the clear button.</summary>
+    private void ApplyDay(DateOnly? day)
+    {
+        _selectedDay = day;
+        var text = day is { } chosen ? DayText(chosen) : "Calendar";
+        CalendarToggleText.Text = text;
+        AutomationProperties.SetName(CalendarToggle, day is null ? "Calendar" : $"Calendar: {text}");
+        CalendarClear.Visibility = day is null ? Visibility.Collapsed : Visibility.Visible;
+        ApplyFilter();
+    }
 
     /// <summary>The smallest width of a tile (the tiles fill the width in as many columns of at least this width as fit).</summary>
     private const double MinTileWidth = 600;
