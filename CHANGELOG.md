@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.0...v0.21.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* show the whisper and Transcribe 2 time estimates on one scale ([#162](https://github.com/JohannesHolzhaeuer/sonolocal/issues/162)) ([e684f04](https://github.com/JohannesHolzhaeuer/sonolocal/commit/e684f047ba3e54919525b8447b0d452ea3214b52))
+
 ## [0.21.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.20.0...v0.21.0) (2026-12-20)
 
 

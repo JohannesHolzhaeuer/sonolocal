@@ -4,7 +4,7 @@
   <!-- Identity Name and Publisher are the package identity Partner Center
        assigned on the app-name reservation (Product identity). The Version is
        a placeholder normalized by the build (SyncAppxVersion). -->
-  <Identity Name="JohannesHolzhuer.Sonolocal" Publisher="CN=B79B145E-3F1C-4DB9-8004-4F127DA99547" Version="0.21.0" ProcessorArchitecture="x64"/>
+  <Identity Name="JohannesHolzhuer.Sonolocal" Publisher="CN=B79B145E-3F1C-4DB9-8004-4F127DA99547" Version="0.21.1" ProcessorArchitecture="x64"/>
 
   <Properties>
     <DisplayName>Sonolocal</DisplayName>
