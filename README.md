@@ -34,8 +34,11 @@ GitHub releases carry the release notes only; there is no separate installer
 1. **Import**: pick audio files (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF), drop
    them onto the window, or point the app at an input folder. Every recording gets
    its own folder in the recordings directory, with the audio as FLAC.
-2. **Transcribe**: Whisper writes the transcript. The language of a recording comes
-   from its profile; without one, Whisper detects it.
+2. **Transcribe**: the profile's speech recognition engine writes the
+   transcript — Whisper (the default; it handles every language) or **Cohere
+   Transcribe 2** through llama.cpp's server (see [Transcribe 2](#transcribe-2)).
+   The language of a recording comes from its profile; without one, the model
+   detects it.
 3. **Attribute speakers** (optional): pyannote tells the speakers apart; you name
    them while listening to each speaker's lines.
 4. **Correct spelling** (optional): the language model corrects the spelling of the
@@ -66,12 +69,30 @@ to delete the recording to the Recycle Bin.
 
 ### Profiles
 
-A profile bundles the settings of a recording: the language, a transcription hint
-(for names and technical terms), audio enhancement (a high-pass filter and loudness
+A profile bundles the settings of a recording: the language, the speech
+recognition engine (Whisper or Transcribe 2), a transcription hint (for names
+and technical terms), audio enhancement (a high-pass filter and loudness
 normalization), voice activity detection, speaker attribution (with an optional
 number of speakers), spelling correction and additional summarization
 instructions. Profiles are managed in the settings; each recording keeps the
 profile it was given.
+
+### Transcribe 2
+
+[Cohere Transcribe 2](https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF)
+is an optional speech recognition engine a profile selects instead of Whisper
+(recordings without a profile use Whisper). It runs through llama.cpp's server
+(`llama-server`, shipped with llama.cpp) on the loopback interface; nothing
+leaves the machine. It speaks 14 languages (Arabic, Chinese, Dutch, English,
+French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish,
+Vietnamese); a profile in any other language stays with Whisper. It takes about
+35 s of audio per request, so a recording is cut at pauses into chunks (an
+energy VAD); every chunk is one request and its answer one line of the
+transcript, timed by the chunk for the speaker attribution. It has no
+vocabulary or prompt: the transcription hint of a profile applies to Whisper
+only. It needs llama.cpp `b13539` or `v1.2.0` or newer; the settings offer the
+update. The model (Transcribe 2 or Transcribe 2 Nano) is chosen for the whole
+environment in the settings, like the other models.
 
 ### While processing
 
@@ -119,6 +140,9 @@ go to `%TEMP%\sonolocal`.
 | large-v3 | 10 GiB | Qwen3 32B | 23 GiB |
 | | | Qwen4 35B-A3B (`IQ2_XXS` to `Q4_K_XL`) | 13 to 25 GiB |
 
+The optional Transcribe 2 engine has two models: Transcribe 2 (3.5 GiB RAM,
+~2.1 GB download) and Transcribe 2 Nano (1 GiB RAM, ~450 MB download).
+
 The RAM values are estimates of the working set (the weights plus the context),
 not measurements. The recommendation is the largest model that fits; any model can
 be picked.
@@ -130,7 +154,7 @@ be picked.
 └── meeting/
     ├── meeting.flac               the imported audio
     ├── meeting.enhanced.flac      with audio enhancement
-    ├── transcript.tsv             Whisper's segments with their times
+    ├── transcript.tsv             the transcript's lines with their times
     ├── transcript.raw.txt         the transcript before the spelling correction
     ├── transcript.txt             the transcript (corrected, speakers named)
     ├── speakers.rttm              the speaker attribution

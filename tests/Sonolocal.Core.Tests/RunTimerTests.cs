@@ -514,7 +514,7 @@ public class RunTimerTests
         lib.Text("1730000002", "summary.md"); // finished: nothing to do
 
         var estimates = ProcessingEstimate.ForRun(
-            [("1730000000", null, false, false, false), ("1730000001", null, false, false, false), ("1730000002", null, false, false, false)],
+            [("1730000000", null, false, false, false, null), ("1730000001", null, false, false, false, null), ("1730000002", null, false, false, false, null)],
             lib.RecordingsDir, Whisper, Llama, "cpu", "cpu");
 
         Assert.Equal(

@@ -412,9 +412,44 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             context.HubModels = settings?.HubModels ?? [];
             var whisper = Models.Resolve("whisper", context.WhisperModel ?? "ggml-base.bin", context.HubModels);
             var llama = Models.Resolve("llama", context.LlamaModel ?? "Llama-3.2-1B-Instruct-Q4_K_M.gguf", context.HubModels);
+            // the optional Transcribe 2 engine: its model is an environment
+            // setting like the others, the profile of a recording selects it
+            var transcribe = Models.Resolve(
+                Transcribe2.Family, settings?.TranscribeModel ?? Models.TranscribeModels[0].File, context.HubModels);
+
+            // the service logs the run's milestones (first line: "processing N recording(s) ...")
+            // the recording's profile (language, VAD, whisper hint, transcriber,
+            // speaker attribution) overrides the run-wide values; models always
+            // come from environment setup. Without a profile the language is
+            // detected and the VAD-on defaults apply (see Profile.Resolve)
+            var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
+            var items = context.Items.Select(i =>
+            {
+                var resolved = Profile.Resolve(
+                    i.Settings, context.Profiles, runPrompt,
+                    context.SpeakerAttribution, context.AudioEnhance);
+                return i.Item with
+                {
+                    Language = resolved.Language,
+                    Vad = resolved.Vad,
+                    InitialPrompt = resolved.InitialPrompt,
+                    SummaryPrompt = resolved.Profile?.SummaryPrompt,
+                    SummaryLanguage = context.SummaryLanguage,
+                    SpeakerCount = resolved.Profile?.SpeakerCount,
+                    AttributeSpeakers = resolved.AttributeSpeakers,
+                    AudioEnhance = resolved.AudioEnhance,
+                    Transcriber = resolved.Transcriber,
+                    // spelling correction uses the environment's llama
+                    // selection, just like the run's summarization default
+                    Spelling = resolved.SpellingCorrection
+                        ? new RecordingService.SpellingSettings(
+                            llama, resolved.Profile?.Dictionary ?? context.Dictionary)
+                        : null,
+                };
+            }).ToList();
             _estimates = new Dictionary<ProcessingStep, string>
             {
-                [ProcessingStep.Transcribe] = "whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context),
+                [ProcessingStep.Transcribe] = TranscribeEstimate(context.Items, items, whisper, transcribe, context),
                 [ProcessingStep.Summarize] = "llama " + llama.Name + " — " + Estimate(llama, context.LlamaBackend, context),
             };
             RecordingText.Text = string.Join(", ", context.Items.Select(i => i.Label));
@@ -423,48 +458,21 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
             // audio length comes from the recordings directory, or for a file the
             // run imports from that file)
             _runTimer = new RunTimer(ProcessingEstimate.ForRun(
-                context.Items.Select(i => (
-                    i.Item.Id, i.Item.SourceFile, i.Item.AudioEnhance,
-                    i.Item.AttributeSpeakers ?? context.SpeakerAttribution, i.Item.Spelling is not null)),
+                items.Select(i => (
+                    i.Id, i.SourceFile, i.AudioEnhance,
+                    i.AttributeSpeakers ?? context.SpeakerAttribution, i.Spelling is not null,
+                    i.Transcriber == Transcribe2.Engine ? transcribe : null)),
                 context.RecordingsDir, whisper, llama, context.WhisperBackend, context.LlamaBackend));
             _runTimer.Start(DateTimeOffset.UtcNow);
             RefreshClock();
 
-            // the service logs the run's milestones (first line: "processing N recording(s) ...")
-            // the recording's profile (language, VAD, whisper hint, speaker
-            // attribution) overrides the run-wide values; models always come
-            // from environment setup. Without a profile the language is
-            // detected and the VAD-on defaults apply (see Profile.Resolve)
-            var runPrompt = WhisperPrompt.Build(context.RecordingType, context.Dictionary);
             var done = await _recordings.ProcessItemsAsync(
-                context.Items.Select(i =>
-                {
-                    var resolved = Profile.Resolve(
-                        i.Settings, context.Profiles, runPrompt,
-                        context.SpeakerAttribution, context.AudioEnhance);
-                    return i.Item with
-                    {
-                        Language = resolved.Language,
-                        Vad = resolved.Vad,
-                        InitialPrompt = resolved.InitialPrompt,
-                        SummaryPrompt = resolved.Profile?.SummaryPrompt,
-                        SummaryLanguage = context.SummaryLanguage,
-                        SpeakerCount = resolved.Profile?.SpeakerCount,
-                        AttributeSpeakers = resolved.AttributeSpeakers,
-                        AudioEnhance = resolved.AudioEnhance,
-                        // spelling correction uses the environment's llama
-                        // selection, just like the run's summarization default
-                        Spelling = resolved.SpellingCorrection
-                            ? new RecordingService.SpellingSettings(
-                                llama, resolved.Profile?.Dictionary ?? context.Dictionary)
-                            : null,
-                    };
-                }).ToList(),
+                items,
                 whisper, llama,
                 runPrompt,
                 context.SpeakerAttribution, context.HfToken,
                 system: context.System, backend: context.LlamaBackend,
-                cancellationToken: cts.Token, nameSpeakers: NameSpeakersDuringRunAsync);
+                cancellationToken: cts.Token, nameSpeakers: NameSpeakersDuringRunAsync, transcribe: transcribe);
             if (!ReferenceEquals(_cts, cts))
             {
                 return; // the recordings button already cancelled/reset this run
@@ -614,15 +622,49 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         }
     }
 
-    private static string Estimate(ModelInfo model, string backend, WorkbenchContext context)
+    private static string Estimate(ModelInfo model, string backend, WorkbenchContext context) =>
+        Estimate(model, backend, context, _ => true);
+
+    /// <summary>
+    /// The estimate line of a model over the audio of the items <paramref
+    /// name="filter"/> selects (<see langword="null"/> minutes: unknown
+    /// audio length, the estimate per 10 minutes is shown instead).
+    /// </summary>
+    private static string Estimate(ModelInfo model, string backend, WorkbenchContext context, Func<WorkbenchItem, bool> filter)
     {
-        var totalSeconds = context.Items.Count > 0
-            && context.Items.All(i => i.DurationSeconds is { } d && d > 0)
-            ? context.Items.Sum(i => i.DurationSeconds!.Value)
+        var selected = context.Items.Where(filter).ToList();
+        var totalSeconds = selected.Count > 0
+            && selected.All(i => i.DurationSeconds is { } d && d > 0)
+            ? selected.Sum(i => i.DurationSeconds!.Value)
             : 0;
         double? minutes = totalSeconds > 0 ? totalSeconds / 60.0 : null;
         var estimate = Models.EstimateRun(model, minutes, backend) ?? model.Estimate(backend);
         return minutes is null ? estimate : $"{estimate} for {Models.FormatMinutes(minutes.Value)} of audio";
+    }
+
+    /// <summary>
+    /// The estimate line of the transcription step: the engine (and model)
+    /// the run's recordings transcribe with - whisper, Transcribe 2, or both
+    /// when the profiles of the recordings differ (each over its own audio).
+    /// </summary>
+    private static string TranscribeEstimate(
+        List<WorkbenchItem> source, List<RecordingService.WorkItem> items, ModelInfo whisper, ModelInfo transcribe, WorkbenchContext context)
+    {
+        var pairs = source.Zip(items, (i, item) => (Item: i, Transcriber: item.Transcriber)).ToList();
+        var lines = new List<string>();
+        var whisperItems = pairs.Where(p => p.Transcriber != Transcribe2.Engine).Select(p => p.Item).ToList();
+        if (whisperItems.Count > 0)
+        {
+            lines.Add("whisper " + whisper.Name + " — " + Estimate(whisper, context.WhisperBackend, context, whisperItems.Contains));
+        }
+
+        var transcribeItems = pairs.Where(p => p.Transcriber == Transcribe2.Engine).Select(p => p.Item).ToList();
+        if (transcribeItems.Count > 0)
+        {
+            lines.Add("Transcribe 2 " + transcribe.Name + " — " + Estimate(transcribe, context.LlamaBackend, context, transcribeItems.Contains));
+        }
+
+        return string.Join(" | ", lines);
     }
 
     private void SetButtons()

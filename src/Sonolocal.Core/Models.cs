@@ -75,7 +75,7 @@ public sealed record ModelInfo(
         var useGpu = backend != "cpu";
         var speed = useGpu ? GpuFactor : CpuFactor;
         var label = useGpu ? "GPU" : "CPU";
-        if (Family == "whisper")
+        if (Family is "whisper" or Transcribe2.Family)
         {
             var minutes = 10.0 * speed;
             return minutes < 1
@@ -142,6 +142,42 @@ public static class Models
     }
 
     /// <summary>
+    /// Cohere Transcribe 2 for llama.cpp's server (the optional speech
+    /// recognition engine a profile can select instead of whisper, see
+    /// <see cref="Transcribe2"/>; family <c>transcribe</c>). The decoder GGUF
+    /// is the model's main file and the audio encoder (the mmproj file) its
+    /// additional file; both come from the official <c>ggml-org</c> repos
+    /// (Apache-2.0). The factor is the processing time per 10 minutes of
+    /// audio like whisper's: the 2B model needs ~2.4 min on 8 CPU threads
+    /// and ~0.8 min on an integrated GPU (Vulkan).
+    /// </summary>
+    public static readonly IReadOnlyList<ModelInfo> TranscribeModels =
+    [
+        new("transcribe", "Transcribe 2", "ggml-org/cohere-transcribe-2.0-GGUF",
+            "cohere-transcribe-2.0-Q8_0.gguf", 2.15f, 3.5f, 0.24f, 0.08f,
+            "Cohere Transcribe 2 (2B) through llama-server, the most accurate open model; ~2.1 GB download",
+            "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b")
+        {
+            AdditionalFiles = ["mmproj-cohere-transcribe-2.0-Q8_0.gguf"],
+            Hashes = new Dictionary<string, string>
+            {
+                ["mmproj-cohere-transcribe-2.0-Q8_0.gguf"] = "0e454afa0be67a1bd0b9bd9ee04ddd3edaec613a0ba709d0ef9b067000b94a7a",
+            },
+        },
+        new("transcribe", "Transcribe 2 Nano", "ggml-org/cohere-transcribe-2.0-nano-GGUF",
+            "cohere-transcribe-2.0-nano-Q8_0.gguf", 0.45f, 1.0f, 0.11f, 0.057f,
+            "Cohere Transcribe 2 Nano (450M): the fastest, less accurate; ~450 MB download",
+            "f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7")
+        {
+            AdditionalFiles = ["mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"],
+            Hashes = new Dictionary<string, string>
+            {
+                ["mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"] = "8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c",
+            },
+        },
+    ];
+
+    /// <summary>
     /// The Silero voice activity detection model whisper.cpp runs with
     /// <c>--vad</c> (family <c>vad</c>, cached under <c>models/vad/</c>; ~864 KB).
     /// </summary>
@@ -186,6 +222,14 @@ public static class Models
         new("id", "Indonesian (Bahasa Indonesia)"),
     ];
 
+    /// <summary>The catalog of a family: whisper's, Transcribe 2's, or llama's (the default for any other family).</summary>
+    private static IReadOnlyList<ModelInfo> Catalog(string family) => family switch
+    {
+        "whisper" => WhisperModels,
+        Transcribe2.Family => TranscribeModels,
+        _ => LlamaModels,
+    };
+
     /// <summary>
     /// Resolves a saved model file name to its catalog entry - or to the entry
     /// of a model the user added through the Hugging Face search (<paramref
@@ -196,7 +240,7 @@ public static class Models
     /// </summary>
     public static ModelInfo Resolve(string family, string file, IReadOnlyList<ModelInfo>? hub = null)
     {
-        var models = family == "whisper" ? WhisperModels : LlamaModels;
+        var models = Catalog(family);
         return models.FirstOrDefault(m => m.File == file)
             ?? hub?.FirstOrDefault(m => m.Family == family && m.File == file)
             ?? new ModelInfo(family, file, "local", file, 0f, 0f, 0f, 0f, "not in the catalog (added manually)");
@@ -208,7 +252,7 @@ public static class Models
     /// checked against the Hub's hashes).
     /// </summary>
     public static IReadOnlyList<ModelInfo> All(string family, IReadOnlyList<ModelInfo>? hub = null) =>
-        [.. family == "whisper" ? WhisperModels : LlamaModels, .. (hub ?? []).Where(m => m.Family == family)];
+        [.. Catalog(family), .. (hub ?? []).Where(m => m.Family == family)];
 
     /// <summary>
     /// The RAM (GiB) kept free of models for the OS, the app and the audio
@@ -338,7 +382,7 @@ public static class Models
     public static double? EstimateMinutes(ModelInfo model, double? audioMinutes, string backend) =>
         audioMinutes is null or <= 0
             ? null
-            : model.Family == "whisper"
+            : model.Family is "whisper" or Transcribe2.Family
                 ? audioMinutes.Value / 10.0 * Speed(model, backend)
                 : (audioMinutes.Value * 160.0 + 500.0) / Math.Max(Speed(model, backend), 0.1) / 60.0;
 

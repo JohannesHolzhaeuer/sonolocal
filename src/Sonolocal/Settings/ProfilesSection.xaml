@@ -102,6 +102,26 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
+                        <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE1D6;" />
+                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Speech recognition" />
+                            <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
+                                       Text="The engine that transcribes the profile's recordings. Whisper handles every language and takes the recording type and the dictionary as hints; Cohere Transcribe 2 (through llama.cpp) is the optional alternative for its 14 languages without hints. The model is selected on the engine's own section." />
+                        </StackPanel>
+                        <ComboBox Grid.Row="1" Grid.ColumnSpan="2" x:Name="TranscriberBox" DisplayMemberPath="Name"
+                                  HorizontalAlignment="Stretch" AutomationProperties.Name="Speech recognition" />
+                    </Grid>
+                </Border>
+                <Border Style="{StaticResource SettingsCardStyle}">
+                    <Grid ColumnSpacing="12" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <FontIcon Style="{StaticResource SettingIconStyle}" Glyph="&#xE720;" />
                         <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource SettingTitleStyle}" Text="Recording type" />

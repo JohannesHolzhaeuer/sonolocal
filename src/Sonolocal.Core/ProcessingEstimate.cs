@@ -15,10 +15,13 @@ public static class ProcessingEstimate
     /// The estimated seconds of the recording's missing steps, in the order
     /// the run executes them (<paramref name="whisper"/> and <paramref
     /// name="llama"/> are the run's models, the backends the ones they are
-    /// installed for). The recording's saved profile is not applied here:
-    /// the caller passes the steps that are enabled for it. The audio length
-    /// comes from the recording's audio file, or - for a file the run imports
-    /// (<paramref name="sourceFile"/>, not converted yet) - from that file.
+    /// installed for; <paramref name="transcribe"/> is the run's Transcribe 2
+    /// model when the recording's profile selects that engine, <see
+    /// langword="null"/> = whisper). The recording's saved profile is not
+    /// applied here: the caller passes the steps that are enabled for it. The
+    /// audio length comes from the recording's audio file, or - for a file
+    /// the run imports (<paramref name="sourceFile"/>, not converted yet) -
+    /// from that file.
     /// </summary>
     public static IReadOnlyList<(ProcessingStep Step, double Seconds)> ForRecording(
         string recordingsDir,
@@ -30,7 +33,8 @@ public static class ProcessingEstimate
         ModelInfo llama,
         string whisperBackend,
         string llamaBackend,
-        string? sourceFile = null)
+        string? sourceFile = null,
+        ModelInfo? transcribe = null)
     {
         var (enhanced, timings, diarization, corrected) = RecordingLibrary.OutputsOf(recordingsDir, recordingId);
         var steps = TranscriptionProgress.RemainingSteps(
@@ -61,7 +65,10 @@ public static class ProcessingEstimate
         {
             var estimate = step switch
             {
-                ProcessingStep.Transcribe => Models.EstimateMinutes(whisper, minutes, whisperBackend),
+                // Transcribe 2 runs through llama.cpp's server: the model and
+                // the backend of the llama tool apply to the transcription
+                ProcessingStep.Transcribe => Models.EstimateMinutes(
+                    transcribe ?? whisper, minutes, transcribe is null ? whisperBackend : llamaBackend),
                 ProcessingStep.Correct => (minutes * 160.0) / Math.Max(Models.Speed(llama, llamaBackend), 0.1) / 60.0,
                 ProcessingStep.Summarize => Models.EstimateMinutes(llama, minutes, llamaBackend),
                 _ => null, // the audio improvement and the speaker attribution have no estimate
@@ -78,10 +85,12 @@ public static class ProcessingEstimate
     /// <summary>
     /// The estimated seconds of the steps of a whole run (its recordings
     /// processed one after the other): each recording's missing steps in
-    /// order, every one taking its own audio length.
+    /// order, every one taking its own audio length (<see
+    /// cref="ForRecording"/>; a recording's <c>Transcribe</c> is the Transcribe
+    /// 2 model when its profile selects that engine, else <see langword="null"/>).
     /// </summary>
     public static IReadOnlyList<(ProcessingStep Step, double Seconds)> ForRun(
-        IEnumerable<(string RecordingId, string? SourceFile, bool AudioEnhance, bool AttributeSpeakers, bool SpellingCorrection)> recordings,
+        IEnumerable<(string RecordingId, string? SourceFile, bool AudioEnhance, bool AttributeSpeakers, bool SpellingCorrection, ModelInfo? Transcribe)> recordings,
         string recordingsDir,
         ModelInfo whisper,
         ModelInfo llama,
@@ -90,6 +99,6 @@ public static class ProcessingEstimate
         recordings
             .SelectMany(r => ForRecording(
                 recordingsDir, r.RecordingId, r.AudioEnhance, r.AttributeSpeakers, r.SpellingCorrection,
-                whisper, llama, whisperBackend, llamaBackend, r.SourceFile))
+                whisper, llama, whisperBackend, llamaBackend, r.SourceFile, r.Transcribe))
             .ToList();
 }

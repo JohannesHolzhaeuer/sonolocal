@@ -24,6 +24,17 @@ public sealed record ToolSpec(
     /// be paged through.
     /// </summary>
     public string LatestReleaseApiUrl => $"https://api.github.com/repos/{Repo}/releases/latest";
+
+    /// <summary>
+    /// Further CMake targets a source build compiles besides the main binary
+    /// (<see cref="BinaryNames"/>[0]): llama.cpp's server, which Transcribe 2
+    /// (<see cref="Transcribe2"/>) runs through. A prebuilt release ships every
+    /// binary; a source build only compiles what the app runs.
+    /// </summary>
+    public IReadOnlyList<string> AdditionalBuildTargets { get; init; } = [];
+
+    /// <summary>Every CMake target of a source build.</summary>
+    public IReadOnlyList<string> BuildTargets => [BinaryNames[0], .. AdditionalBuildTargets];
 }
 
 /// <summary>Required local tools and prebuilt binary selection.</summary>
@@ -33,7 +44,10 @@ public static class Tools
         new("whisper", "ggerganov/whisper.cpp", ["whisper-cli", "main"], "whisper.cpp");
 
     public static readonly ToolSpec Llama =
-        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp");
+        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp")
+        {
+            AdditionalBuildTargets = ["llama-server"],
+        };
 
         /// <summary>
     /// ffmpeg (converts locally imported audio files to FLAC). Not part of
