@@ -90,7 +90,9 @@ The first start opens a setup wizard:
    tool: CUDA for an NVIDIA GPU, SYCL for an Intel GPU (llama.cpp only), Vulkan
    otherwise, or the CPU.
 2. **Tools** installs whisper.cpp and llama.cpp into `%APPDATA%\sonolocal`: a
-   prebuilt binary for the machine, or one built from source.
+   prebuilt binary for the machine, or one built from source — always the
+   newest actual release (llama.cpp's rolling `b####` prereleases are never
+   used).
 3. **Models & inference** recommends the Whisper and Llama/Qwen models that fit in
    the RAM (each model only has to fit on its own; 8 GiB stay free for Windows) and
    lists every model with its estimated RAM and speed. **Find a model on Hugging

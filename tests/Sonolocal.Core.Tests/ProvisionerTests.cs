@@ -9,24 +9,16 @@ namespace Sonolocal.Core.Tests;
 public class ProvisionerTests
 {
     private const string CudaReleaseJson = """
-        [
-          {"tag_name": "v1.9.5", "draft": false, "assets": []},
-          {"tag_name": "b519", "draft": true, "assets": [
-             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/draft.zip", "size": 1}
-          ]},
-          {"tag_name": "b520", "draft": false, "assets": [
-             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000},
-             {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/b520-cpu.zip", "size": 30000000}
-          ]}
-        ]
+        {"tag_name": "b520", "draft": false, "assets": [
+           {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000},
+           {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/b520-cpu.zip", "size": 30000000}
+        ]}
         """;
 
     private const string CudaReleaseJsonWithDigest = """
-        [
-          {"tag_name": "b520", "draft": false, "assets": [
-             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000, "digest": "sha256:cafe1234"}
-          ]}
-        ]
+        {"tag_name": "b520", "draft": false, "assets": [
+           {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000, "digest": "sha256:cafe1234"}
+        ]}
         """;
 
     private static Func<string, Task<string>> FakeFetch(string json) => _ => Task.FromResult(json);
@@ -276,7 +268,7 @@ public class ProvisionerTests
     // -- releases ---------------------------------------------------------------
 
     [Fact]
-    public async Task FindReleaseAndAsset_SkipsVersionTagsAndDraftsNewestFirst()
+    public async Task FindReleaseAndAsset_TakesTheLatestReleaseAndItsAsset()
     {
         using var dir = new TempDir();
         var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(CudaReleaseJson));
@@ -286,20 +278,39 @@ public class ProvisionerTests
     }
 
     [Fact]
-    public async Task FindReleaseAndAsset_UsesLlamaRollingPrerelease()
+    public async Task FindReleaseAndAsset_TakesTheLlamaReleaseWithoutABinary()
     {
         using var dir = new TempDir();
+        // an actual llama.cpp release: no binaries, only the build number it corresponds to
         const string json = """
-            [{"tag_name": "b13171", "draft": false, "prerelease": true, "assets": [
-                {"name": "llama-b13171-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.org/llama.zip", "size": 1}
-            ]}]
+            {"tag_name": "v1.2.0", "draft": false, "prerelease": false, "assets": [
+                {"name": "nightly-tag.txt", "browser_download_url": "https://example.org/nightly-tag.txt", "size": 6}
+            ]}
             """;
         var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(json));
 
         var (release, asset) = await provisioner.FindReleaseAndAssetAsync(Tools.Llama, "vulkan", "windows", "x86_64");
 
-        Assert.Equal("b13171", release.TagName);
-        Assert.Equal("llama-b13171-bin-win-vulkan-x64.zip", asset);
+        Assert.Equal("v1.2.0", release.TagName);
+        Assert.Null(asset); // built from source
+    }
+
+    [Fact]
+    public async Task FindReleaseAndAsset_RejectsALlamaPrereleaseBuild()
+    {
+        using var dir = new TempDir();
+        // the rolling b<build> releases carry the prebuilt binaries, but are prereleases
+        const string json = """
+            {"tag_name": "b13171", "draft": false, "prerelease": true, "assets": [
+                {"name": "llama-b13171-bin-win-vulkan-x64.zip", "browser_download_url": "https://example.org/llama.zip", "size": 1}
+            ]}
+            """;
+        var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(json));
+
+        var exc = await Assert.ThrowsAsync<ProvisionException>(
+            () => provisioner.FindReleaseAndAssetAsync(Tools.Llama, "vulkan", "windows", "x86_64"));
+
+        Assert.Contains("no usable releases", exc.Message);
     }
 
     [Fact]
@@ -307,9 +318,9 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         const string json = """
-            [{"tag_name": "b1", "draft": false, "assets": [
+            {"tag_name": "v1.0", "draft": false, "assets": [
                 {"name": "tool-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/tool.zip", "size": 1}
-            ]}]
+            ]}
             """;
         var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(json));
         var (_, asset) = await provisioner.FindReleaseAndAssetAsync(Tools.Llama, "cpu", "windows", "x86_64");
@@ -317,22 +328,23 @@ public class ProvisionerTests
     }
 
     [Fact]
-    public async Task FindReleaseAndAsset_NoAssetYieldsFirstReleaseAndNull()
+    public async Task FindReleaseAndAsset_NoAssetYieldsTheReleaseAndNull()
     {
         using var dir = new TempDir();
         var provisioner = new Provisioner(dir.Path, fetchJson: FakeFetch(CudaReleaseJson));
         var (release, asset) = await provisioner.FindReleaseAndAssetAsync(Tools.Whisper, "cuda", "linux", "riscv64");
-        Assert.Equal("v1.9.5", release.TagName);
+        Assert.Equal("b520", release.TagName);
         Assert.Null(asset);
     }
 
     [Theory]
     [InlineData("", "unexpected releases payload")]
     [InlineData("{nope", "unexpected releases payload")]
-    [InlineData("[]", "no usable releases")]
+    [InlineData("[]", "unexpected releases payload")]
     [InlineData("null", "no usable releases")]
-    [InlineData("""[{"draft": true, "tag_name": "b1"}]""", "no usable releases")]
-    [InlineData("""[{"draft": false, "tag_name": null}]""", "no usable releases")]
+    [InlineData("""{"draft": true, "tag_name": "b1"}""", "no usable releases")]
+    [InlineData("""{"draft": false, "prerelease": true, "tag_name": "b1"}""", "no usable releases")]
+    [InlineData("""{"draft": false, "tag_name": null}""", "no usable releases")]
     public async Task FindReleaseAndAsset_ErrorPayloadsThrow(string json, string messagePart)
     {
         using var dir = new TempDir();
@@ -425,12 +437,10 @@ public class ProvisionerTests
     // -- SYCL (Intel GPU) --------------------------------------------------------
 
     private const string SyclReleaseJson = """
-        [
-          {"tag_name": "b12823", "draft": false, "assets": [
-             {"name": "llama-b12823-bin-win-sycl-x64.zip", "browser_download_url": "https://example.org/sycl.zip", "size": 50000000},
-             {"name": "llama-b12823-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/cpu.zip", "size": 20000000}
-          ]}
-        ]
+        {"tag_name": "b12823", "draft": false, "assets": [
+           {"name": "llama-b12823-bin-win-sycl-x64.zip", "browser_download_url": "https://example.org/sycl.zip", "size": 50000000},
+           {"name": "llama-b12823-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/cpu.zip", "size": 20000000}
+        ]}
         """;
 
     [Fact]
@@ -696,11 +706,9 @@ public class ProvisionerTests
     {
         using var dir = new TempDir();
         var json = """
-            [
-              {"tag_name": "b520", "draft": false, "assets": [
+            {"tag_name": "b520", "draft": false, "assets": [
                  {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/b520.zip", "size": 48000000, "digest": "md5:abcd"}
-              ]}
-            ]
+            ]}
             """;
         var provisioner = new Provisioner(
             dir.Path,
@@ -831,7 +839,7 @@ public class ProvisionerTests
                 return (0, "ok");
             }
 
-            // cmake --build <build> -j
+            // cmake --build <build> --target <binary> -j
             var bin = Path.Combine(command[2], "bin");
             Directory.CreateDirectory(Path.Combine(bin, "lib"));
             if (ProduceBinary)
@@ -884,7 +892,7 @@ public class ProvisionerTests
         };
 
     private static string NoAssetReleaseJson(string tag = "b510") =>
-        $$"""[{"tag_name": "{{tag}}", "draft": false, "assets": [{"name": "README.md", "browser_download_url": "https://example.org/readme", "size": 1}]}]""";
+        $$"""{"tag_name": "{{tag}}", "draft": false, "assets": [{"name": "README.md", "browser_download_url": "https://example.org/readme", "size": 1}]}""";
 
     [Fact]
     public async Task EnsureAsync_BuildsFromSourceWhenNoPrebuiltAsset()

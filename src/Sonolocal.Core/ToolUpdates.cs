@@ -106,9 +106,11 @@ public sealed class ToolUpdateChecker
     /// <summary>
     /// Compares the build tags used by whisper.cpp/llama.cpp, ordinary semantic
     /// version tags and Python versions. Equal tags (including the source-build
-    /// <c>src-</c> prefix) are not updates. Different tagging schemes are
-    /// incomparable and conservatively ignored instead of producing a false
-    /// update badge.
+    /// <c>src-</c> prefix) are not updates. A tagged release supersedes a
+    /// prerelease build tag (<c>v1.2.0</c> over <c>b13539</c>), which is never
+    /// an update target, but a build tag never supersedes a release. Other
+    /// different tagging schemes are incomparable and conservatively ignored
+    /// instead of producing a false update badge.
     /// </summary>
     public static bool IsNewerVersion(string latest, string installed)
     {
@@ -128,6 +130,12 @@ public sealed class ToolUpdateChecker
             && BuildNumber(installed) is { } installedBuild)
         {
             return latestBuild > installedBuild;
+        }
+
+        if (BuildNumber(installed) is not null
+            && Version.TryParse(Semver(latest), out _))
+        {
+            return true;
         }
 
         var latestSemver = Semver(latest);

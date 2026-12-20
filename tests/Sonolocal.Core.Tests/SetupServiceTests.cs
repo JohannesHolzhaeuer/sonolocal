@@ -170,14 +170,12 @@ public class SetupServiceTests
     }
 
     private const string CpuAndCudaReleaseJson = """
-        [
-          {"tag_name": "b520", "draft": false, "assets": [
-             {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w-cpu.zip", "size": 1000},
-             {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/w-cuda.zip", "size": 1000},
-             {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l-cpu.zip", "size": 1000},
-             {"name": "llama-b520-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/l-cuda.zip", "size": 1000}
-          ]}
-        ]
+        {"tag_name": "b520", "draft": false, "assets": [
+           {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w-cpu.zip", "size": 1000},
+           {"name": "whisper-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/w-cuda.zip", "size": 1000},
+           {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l-cpu.zip", "size": 1000},
+           {"name": "llama-b520-bin-win-cuda-x64.zip", "browser_download_url": "https://example.org/l-cuda.zip", "size": 1000}
+        ]}
         """;
 
     [Fact]
@@ -378,11 +376,9 @@ public class SetupServiceTests
     }
 
     private const string ReleaseJson = """
-        [
-          {"tag_name": "b520", "draft": false, "assets": [
-             {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w.zip", "size": 1000},
-             {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l.zip", "size": 2000}
-          ]}
-        ]
+        {"tag_name": "b520", "draft": false, "assets": [
+           {"name": "whisper-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/w.zip", "size": 1000},
+           {"name": "llama-b520-bin-win-cpu-x64.zip", "browser_download_url": "https://example.org/l.zip", "size": 2000}
+        ]}
         """;
 }

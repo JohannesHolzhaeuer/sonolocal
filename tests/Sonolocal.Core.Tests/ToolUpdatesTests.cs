@@ -13,7 +13,7 @@ public class ToolUpdatesTests
     }
 
     private static string Release(string tag) =>
-        $"[{{\"tag_name\": \"{tag}\", \"draft\": false, \"assets\": []}}]";
+        $"{{\"tag_name\": \"{tag}\", \"draft\": false, \"assets\": []}}";
 
     private static readonly SystemInfo Machine = new("windows", "x86_64", 8, 16L << 30, []);
 
@@ -141,12 +141,8 @@ public class ToolUpdatesTests
     {
         using var dir = new TempDir();
         Install(dir, "whisper", "b1");
-        const string json = """
-            [
-              {"tag_name": "b2", "draft": false, "prerelease": true, "assets": []},
-              {"tag_name": "b1", "draft": false, "prerelease": false, "assets": []}
-            ]
-            """;
+        // the feed offers a prerelease build although the latest-release endpoint never should
+        const string json = """{"tag_name": "b2", "draft": false, "prerelease": true, "assets": []}""";
         var provisioner = new Provisioner(dir.Path, fetchJson: _ => Task.FromResult(json));
 
         Assert.Empty(await new ToolUpdateChecker(provisioner).CheckAsync());
@@ -180,8 +176,9 @@ public class ToolUpdatesTests
     [InlineData("1.0.0", "v1.0.0", false)]
     [InlineData("b1", "", true)]
     [InlineData("other", "src-custom", false)]
-    [InlineData("v1.9.5", "b520", false)]
     [InlineData("b521", "v1.9.5", false)]
+    [InlineData("v1.2.0", "b520", true)]
+    [InlineData("v1.2.0", "src-b520", true)]
     public void IsNewerVersion_ComparesBuildAndSemverTags(string latest, string installed, bool expected)
     {
         Assert.Equal(expected, ToolUpdateChecker.IsNewerVersion(latest, installed));
