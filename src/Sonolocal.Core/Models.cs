@@ -12,7 +12,7 @@ namespace Sonolocal.Core;
 /// <param name="File">Filename inside the repo.</param>
 /// <param name="ParamsB">Parameters in billions.</param>
 /// <param name="RamGb">Estimated working set in GiB (weights + context/runtime reserve; Qwen4 excludes its SSD-resident n-gram table).</param>
-/// <param name="CpuFactor">whisper: time per 10-min audio; llama: tok/s on CPU.</param>
+/// <param name="CpuFactor">whisper/Transcribe 2: minutes of processing per 10 minutes of audio on the CPU; llama: tok/s on CPU.</param>
 /// <param name="GpuFactor">Ditto on a mid-range GPU.</param>
 /// <param name="Note">Short catalog note.</param>
 /// <param name="Sha256">SHA-256 of the model file (from the Hugging Face API), or <see langword="null"/> when unverified.</param>
@@ -63,7 +63,11 @@ public sealed record ModelInfo(
 
     /// <summary>
     /// Human-readable time estimate for the given backend (SYCL - the Intel
-    /// GPU runtime - is estimated like the other GPU backends).
+    /// GPU runtime - is estimated like the other GPU backends): the time 10
+    /// minutes of audio take with a whisper/Transcribe 2 model - the same
+    /// figure the run clock's estimate is built from (see <see
+    /// cref="Models.EstimateMinutes"/>) - or the tokens per second of a llama
+    /// model.
     /// </summary>
     public string Estimate(string backend)
     {
@@ -73,14 +77,11 @@ public sealed record ModelInfo(
         }
 
         var useGpu = backend != "cpu";
-        var speed = useGpu ? GpuFactor : CpuFactor;
+        var speed = Models.Speed(this, backend);
         var label = useGpu ? "GPU" : "CPU";
         if (Family is "whisper" or Transcribe2.Family)
         {
-            var minutes = 10.0 * speed;
-            return minutes < 1
-                ? $"{label}: 10-min audio ≈ {Math.Round(minutes * 60):0} s"
-                : $"{label}: 10-min audio ≈ {Math.Round(minutes):0} min";
+            return $"{label}: 10-min audio ≈ {Models.FormatMinutes(speed)}";
         }
 
         return $"{label}: ≈ {Math.Round(speed):0} tok/s";
@@ -154,7 +155,7 @@ public static class Models
     public static readonly IReadOnlyList<ModelInfo> TranscribeModels =
     [
         new("transcribe", "Transcribe 2", "ggml-org/cohere-transcribe-2.0-GGUF",
-            "cohere-transcribe-2.0-Q8_0.gguf", 2.15f, 3.5f, 0.24f, 0.08f,
+            "cohere-transcribe-2.0-Q8_0.gguf", 2.15f, 3.5f, 2.4f, 0.8f,
             "Cohere Transcribe 2 (2B) through llama-server, the most accurate open model; ~2.1 GB download",
             "5f116bff673ecc27741874ee67d1a21e81afac19ea6bdf0444a49d91dbf1077b")
         {
@@ -165,7 +166,7 @@ public static class Models
             },
         },
         new("transcribe", "Transcribe 2 Nano", "ggml-org/cohere-transcribe-2.0-nano-GGUF",
-            "cohere-transcribe-2.0-nano-Q8_0.gguf", 0.45f, 1.0f, 0.11f, 0.057f,
+            "cohere-transcribe-2.0-nano-Q8_0.gguf", 0.45f, 1.0f, 1.1f, 0.57f,
             "Cohere Transcribe 2 Nano (450M): the fastest, less accurate; ~450 MB download",
             "f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7")
         {

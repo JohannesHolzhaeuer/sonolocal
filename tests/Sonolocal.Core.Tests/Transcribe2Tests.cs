@@ -977,10 +977,10 @@ public class Transcribe2CatalogTests
 
         Assert.Equal("CPU: 10-min audio ≈ 2 min", big.Estimate("cpu"));
         Assert.Equal("GPU: 10-min audio ≈ 48 s", big.Estimate("vulkan"));
-        Assert.Equal(0.48, Models.EstimateMinutes(big, 20, "cpu")!.Value, 6);
-        Assert.Equal(0.16, Models.EstimateMinutes(big, 20, "cuda")!.Value, 6);
+        Assert.Equal(4.8, Models.EstimateMinutes(big, 20, "cpu")!.Value, 6);
+        Assert.Equal(1.6, Models.EstimateMinutes(big, 20, "cuda")!.Value, 6);
         Assert.Null(Models.EstimateMinutes(big, null, "cpu"));
-        Assert.Equal("≈ 14 s", Models.EstimateRun(big, 10, "cpu"));
+        Assert.Equal("≈ 2 min", Models.EstimateRun(big, 10, "cpu"));
     }
 }
 
