@@ -238,71 +238,61 @@ public sealed class Provisioner
 
     // -- releases -----------------------------------------------------------
 
-    private async Task<IReadOnlyList<ReleaseInfo>> ReleasesAsync(ToolSpec spec)
+    /// <summary>
+    /// The newest actual release (GitHub's "latest" release: neither a draft
+    /// nor a prerelease) with a tag. The payload is checked again so a feed
+    /// that still offers a draft or prerelease is rejected rather than
+    /// installed.
+    /// </summary>
+    public async Task<ReleaseInfo> LatestReleaseAsync(ToolSpec spec)
     {
         string json;
         try
         {
-            json = await _fetchJson(spec.ReleasesApiUrl).ConfigureAwait(false);
+            json = await _fetchJson(spec.LatestReleaseApiUrl).ConfigureAwait(false);
         }
         catch (Exception exc)
         {
             throw new ProvisionException($"could not fetch {spec.Name} releases: {exc.Message}");
         }
 
-        List<ReleaseInfo>? releases;
+        ReleaseInfo? release;
         try
         {
-            releases = JsonSerializer.Deserialize<List<ReleaseInfo>>(json, ReleaseJsonOptions);
+            release = JsonSerializer.Deserialize<ReleaseInfo>(json, ReleaseJsonOptions);
         }
         catch (Exception)
         {
             throw new ProvisionException($"unexpected releases payload for {spec.Name}");
         }
 
-        var valid = (releases ?? [])
-            .Where(r => !r.Draft
-                && (spec.IncludePrereleases || !r.Prerelease)
-                && !string.IsNullOrEmpty(r.TagName))
-            .ToList();
-        if (valid.Count == 0)
+        if (release is null || release.Draft || release.Prerelease || string.IsNullOrEmpty(release.TagName))
         {
             throw new ProvisionException($"no usable releases found for {spec.Name}");
         }
 
-        return valid;
+        return release;
     }
 
-    /// <summary>Returns the newest non-draft release with a tag.</summary>
-    public async Task<ReleaseInfo> LatestReleaseAsync(ToolSpec spec) =>
-        (await ReleasesAsync(spec).ConfigureAwait(false))[0];
-
     /// <summary>
-    /// Newest release with a prebuilt asset for the given backend/os/arch.
-    /// Returns <c>(release, assetName)</c>; <c>assetName</c> is
-    /// <see langword="null"/> when no release ships a matching binary (caller
-    /// then builds from source). Version tags (e.g. <c>v1.9.5</c>) may carry
-    /// no assets at all - the prebuilts live in the <c>b&lt;build&gt;</c>
-    /// releases - so every recent release is scanned, newest first.
+    /// The newest actual release and its prebuilt asset for the given
+    /// backend/os/arch, when the release ships one. Returns
+    /// <c>(release, assetName)</c>; <c>assetName</c> is <see langword="null"/>
+    /// when the release ships no matching binary (the caller then builds the
+    /// release's tag from source - the usual case: the actual releases carry
+    /// no binaries, the prebuilts live in the <c>b&lt;build&gt;</c>
+    /// prereleases, which are never used).
     /// </summary>
     public async Task<(ReleaseInfo Release, string? Asset)> FindReleaseAndAssetAsync(
         ToolSpec spec, string backend, string osName, string arch)
     {
-        var releases = await ReleasesAsync(spec).ConfigureAwait(false);
-        foreach (var release in releases)
-        {
-            var names = release.AssetList.Select(a => a.Name).ToList();
-            // A release can ship assets for several tools. Prefer this tool's
-            // namespace so a llama update never picks a similarly-shaped whisper zip.
-            var preferred = names.Where(n => n.StartsWith(spec.Name + "-", StringComparison.OrdinalIgnoreCase)).ToList();
-            var asset = Tools.SelectAsset(preferred.Count > 0 ? preferred : names, backend, osName, arch);
-            if (asset is not null)
-            {
-                return (release, asset);
-            }
-        }
-
-        return (releases[0], null);
+        var release = await LatestReleaseAsync(spec).ConfigureAwait(false);
+        var names = release.AssetList.Select(a => a.Name).ToList();
+        // A release can ship assets for several tools. Prefer this tool's
+        // namespace so a llama update never picks a similarly-shaped whisper zip.
+        var preferred = names.Where(n => n.StartsWith(spec.Name + "-", StringComparison.OrdinalIgnoreCase)).ToList();
+        var asset = Tools.SelectAsset(preferred.Count > 0 ? preferred : names, backend, osName, arch);
+        return (release, asset);
     }
 
     public static string AssetUrl(ReleaseInfo release, string assetName) =>
@@ -472,9 +462,12 @@ public sealed class Provisioner
                 _runner([..configure], toolchain.Environment, BuildToolchain.ConfigureTimeoutMs));
 
             Milestone($"building {spec.Name} (this can take a while) ...");
+            // Only the tool's own binary target: llama.cpp's default build adds
+            // the server, the quantizer and tests the app never runs, and would
+            // not finish within the build timeout on a slow machine.
             RunOrThrow(
                 "build failed",
-                _runner([toolchain.Cmake, "--build", build, "-j"], toolchain.Environment, BuildToolchain.BuildTimeoutMs));
+                _runner([toolchain.Cmake, "--build", build, "--target", spec.BinaryNames[0], "-j"], toolchain.Environment, BuildToolchain.BuildTimeoutMs));
 
             var binary = FindBinary(build, spec.BinaryNames);
             if (binary is null)

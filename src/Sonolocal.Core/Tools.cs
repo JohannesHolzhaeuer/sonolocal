@@ -2,23 +2,28 @@ namespace Sonolocal.Core;
 
 /// <summary>
 /// A tool Sonolocal checks and provisions. Both tools come from
-/// <c>ggerganov</c> GitHub releases (prebuilt assets when available,
-/// source build as fallback).
+/// <c>ggml-org</c> GitHub releases - only an actual release (e.g.
+/// <c>v1.2.0</c>), never a prerelease: llama.cpp publishes its rolling
+/// <c>b&lt;number&gt;</c> builds as prereleases. A release is installed from
+/// its prebuilt asset when it ships one; the actual releases ship none, so the
+/// usual install is a source build of the release's tag.
 /// </summary>
 /// <param name="Name">"whisper" | "llama".</param>
 /// <param name="Repo">GitHub "owner/repo" providing the releases.</param>
-/// <param name="BinaryNames">Acceptable executable base names.</param>
+/// <param name="BinaryNames">Acceptable executable base names (the first one is the source build's target).</param>
 /// <param name="BuildDir">Directory for source checkouts inside the build (temp) area.</param>
-/// <param name="IncludePrereleases">Whether GitHub prereleases are usable builds (llama.cpp publishes its rolling builds this way).</param>
 public sealed record ToolSpec(
     string Name,
     string Repo,
     IReadOnlyList<string> BinaryNames,
-    string BuildDir,
-    bool IncludePrereleases = false)
+    string BuildDir)
 {
-    /// <summary>GitHub releases API endpoint for this tool (30 newest releases).</summary>
-    public string ReleasesApiUrl => $"https://api.github.com/repos/{Repo}/releases?per_page=30";
+    /// <summary>
+    /// GitHub's newest actual release of this tool: this endpoint skips drafts
+    /// and prereleases by definition, so the rolling build releases need not
+    /// be paged through.
+    /// </summary>
+    public string LatestReleaseApiUrl => $"https://api.github.com/repos/{Repo}/releases/latest";
 }
 
 /// <summary>Required local tools and prebuilt binary selection.</summary>
@@ -28,7 +33,7 @@ public static class Tools
         new("whisper", "ggerganov/whisper.cpp", ["whisper-cli", "main"], "whisper.cpp");
 
     public static readonly ToolSpec Llama =
-        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp", IncludePrereleases: true);
+        new("llama", "ggerganov/llama.cpp", ["llama-cli", "main"], "llama.cpp");
 
         /// <summary>
     /// ffmpeg (converts locally imported audio files to FLAC). Not part of

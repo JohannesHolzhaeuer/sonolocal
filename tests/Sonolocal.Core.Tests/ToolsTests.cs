@@ -10,7 +10,8 @@ public class ToolsTests
         Assert.Equal("whisper", Tools.Whisper.Name);
         Assert.Equal("ggerganov/whisper.cpp", Tools.Whisper.Repo);
         Assert.Contains("whisper-cli", Tools.Whisper.BinaryNames);
-        Assert.Equal("https://api.github.com/repos/ggerganov/whisper.cpp/releases?per_page=30", Tools.Whisper.ReleasesApiUrl);
+        Assert.Equal("https://api.github.com/repos/ggerganov/whisper.cpp/releases/latest", Tools.Whisper.LatestReleaseApiUrl);
+        Assert.Equal("https://api.github.com/repos/ggerganov/llama.cpp/releases/latest", Tools.Llama.LatestReleaseApiUrl);
         Assert.Equal("llama", Tools.Llama.Name);
         Assert.Equal("ggerganov/llama.cpp", Tools.Llama.Repo);
         Assert.Contains("llama-cli", Tools.Llama.BinaryNames);
