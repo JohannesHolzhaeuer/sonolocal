@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.21.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.20.0...v0.21.0) (2026-12-20)
+
+
+### Features
+
+* add a calendar widget to the recordings library ([#154](https://github.com/JohannesHolzhaeuer/sonolocal/issues/154)) ([c1ecc54](https://github.com/JohannesHolzhaeuer/sonolocal/commit/c1ecc54cf2351d81d82898b2e1dd1ed6294c2efe))
+* add Cohere Transcribe 2 as an optional speech recognition engine ([#161](https://github.com/JohannesHolzhaeuer/sonolocal/issues/161)) ([60a457c](https://github.com/JohannesHolzhaeuer/sonolocal/commit/60a457cd8e8fa6c2abcee759fc24948f0449502a))
+* update the speaker pipeline's Python automatically ([#159](https://github.com/JohannesHolzhaeuer/sonolocal/issues/159)) ([586d000](https://github.com/JohannesHolzhaeuer/sonolocal/commit/586d00012b7af0187dbe337c47b1e384a0b9cfb9))
+
+
+### Bug Fixes
+
+* add the folder picker and the Hugging Face sign-in to the wizard ([#157](https://github.com/JohannesHolzhaeuer/sonolocal/issues/157)) ([27f3f5a](https://github.com/JohannesHolzhaeuer/sonolocal/commit/27f3f5a4f28c30c33978e8efdbc898560abf1038))
+* name every button for UI Automation ([#155](https://github.com/JohannesHolzhaeuer/sonolocal/issues/155)) ([a762121](https://github.com/JohannesHolzhaeuer/sonolocal/commit/a762121715e00fd0838b35b21fb75278b79aec75))
+* space the recordings library cards apart and let them fill the width ([#156](https://github.com/JohannesHolzhaeuer/sonolocal/issues/156)) ([b07c39d](https://github.com/JohannesHolzhaeuer/sonolocal/commit/b07c39d834229005558569ea76c4f26b9d634cb7))
+* use only actual llama.cpp releases, never prerelease builds ([#160](https://github.com/JohannesHolzhaeuer/sonolocal/issues/160)) ([e26a606](https://github.com/JohannesHolzhaeuer/sonolocal/commit/e26a606f8800117a16b5709e4bd6667aedc74520))
+
+
+### Documentation
+
+* add the Store certification notes ([#151](https://github.com/JohannesHolzhaeuer/sonolocal/issues/151)) ([1b5e0be](https://github.com/JohannesHolzhaeuer/sonolocal/commit/1b5e0be31167cc59c26aa6b17b377161e5d96766))
+* shorten the README and bring it up to date ([#153](https://github.com/JohannesHolzhaeuer/sonolocal/issues/153)) ([6a34c0b](https://github.com/JohannesHolzhaeuer/sonolocal/commit/6a34c0bc76b8f0619a6e7914b5b8ddca6f3d5d1c))
+
 ## [0.20.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.19.0...v0.20.0) (2026-12-19)
 
 
