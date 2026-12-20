@@ -58,7 +58,7 @@
         </StackPanel>
         <TextBlock TextWrapping="Wrap" Opacity="0.75" FontSize="13"
                    Text="Every recording of the recordings directory. Green tiles are finished; the others show the next step. Open a recording's details, its folder, or continue its processing." />
-        <Button x:Name="LocalButton" HorizontalAlignment="Left"
+        <Button x:Name="LocalButton" HorizontalAlignment="Left" AutomationProperties.Name="Add audio files"
                ToolTipService.ToolTip="WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF files from this machine"
                Click="OnPick">
             <StackPanel Orientation="Horizontal" Spacing="8">

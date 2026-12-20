@@ -29,7 +29,7 @@
             <TextBlock x:Name="LogText" FontFamily="Cascadia Mono" FontSize="12" TextWrapping="Wrap" />
         </ScrollViewer>
 
-        <Button x:Name="SetupButton" MinWidth="160" Click="OnSetup">
+        <Button x:Name="SetupButton" MinWidth="160" Click="OnSetup" AutomationProperties.Name="Set up tools">
             <StackPanel Orientation="Horizontal" Spacing="6">
                 <SymbolIcon Symbol="Download" />
                 <TextBlock Text="Set up tools" VerticalAlignment="Center" />

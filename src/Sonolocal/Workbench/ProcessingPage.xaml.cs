@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Threading;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -367,7 +368,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
         Interlocked.Exchange(ref _logFlushScheduled, 0);
         Interlocked.Exchange(ref _liveFlushScheduled, 0);
-        StartAgainText.Text = "Start again";
+        SetStartAgainText("Start again");
         StartAgainButton.IsEnabled = false;
         DetailsButton.IsEnabled = false;
         ProfileButton.IsEnabled = false;
@@ -626,7 +627,7 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
 
     private void SetButtons()
     {
-        StartAgainText.Text = _retryAvailable ? "Retry" : "Start again";
+        SetStartAgainText(_retryAvailable ? "Retry" : "Start again");
         StartAgainButton.IsEnabled = !_running;
         // the details of the processed recording can be opened once the run
         // ended (done, stopped or cancelled: the details show what exists)
@@ -637,6 +638,17 @@ public sealed partial class ProcessingPage : WorkbenchPage, IDisposable
         // naming is only possible once a run has produced speaker attributions
         NameSpeakersButton.IsEnabled = !_running && HasAttributedRecordings();
         CancelButton.IsEnabled = _running;
+    }
+
+    /// <summary>
+    /// The text of the "Start again" button ("Retry" when a failed step can be
+    /// retried); the button's UI Automation name follows the text, as its
+    /// icon plus text block give it no name of their own.
+    /// </summary>
+    private void SetStartAgainText(string text)
+    {
+        StartAgainText.Text = text;
+        AutomationProperties.SetName(StartAgainButton, text);
     }
 
     /// <summary>True when at least one item of the current run has a speaker attribution.</summary>

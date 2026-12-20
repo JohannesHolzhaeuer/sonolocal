@@ -95,11 +95,7 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
         Visibility = Visibility.Visible,
         VerticalAlignment = VerticalAlignment.Center,
     };
-    private readonly Button _pauseButton = new()
-    {
-        Content = PlaybackContent("Pause", Symbol.Pause),
-        IsEnabled = false,
-    };
+    private readonly Button _pauseButton = PlaybackButton("Pause", Symbol.Pause, isEnabled: false);
     private bool _isPaused;
     private bool _isSeeking;
 
@@ -149,12 +145,8 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    var listen = new Button
-                    {
-                        Content = PlaybackContent("Listen", Symbol.Play),
-                        Tag = (section.AudioPath, sample),
-                        IsEnabled = section.AudioPath is not null,
-                    };
+                    var listen = PlaybackButton("Listen", Symbol.Play, section.AudioPath is not null);
+                    listen.Tag = (section.AudioPath, sample);
                     ToolTipService.SetToolTip(listen, section.AudioPath is null ? "No audio file available" : "Listen to this sentence");
                     AutomationProperties.SetName(listen, "Listen to: " + sample.Text);
                     listen.Click += OnListen;
@@ -303,6 +295,26 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
         }
     }
 
+    /// <summary>
+    /// A button of the playback panel showing a glyph and its text. The text
+    /// is the button's UI Automation name too: an icon plus a text block
+    /// give a button no name of their own.
+    /// </summary>
+    private static Button PlaybackButton(string text, Symbol symbol, bool isEnabled = true)
+    {
+        var button = new Button { Content = PlaybackContent(text, symbol), IsEnabled = isEnabled };
+        AutomationProperties.SetName(button, text);
+        return button;
+    }
+
+    /// <summary>Changes the glyph and the text of a playback button, and with them its UI Automation name.</summary>
+    private static void SetPlaybackContent(Button button, string text, Symbol symbol)
+    {
+        button.Content = PlaybackContent(text, symbol);
+        AutomationProperties.SetName(button, text);
+    }
+
+    /// <summary>The glyph and the text of a playback button.</summary>
     private static StackPanel PlaybackContent(string text, Symbol symbol) =>
         new()
         {
@@ -343,7 +355,7 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
             _isPaused = false;
             _pauseButton.IsEnabled = true;
             _playingButton = button;
-            _playingButton.Content = PlaybackContent("Pause", Symbol.Pause);
+            SetPlaybackContent(_playingButton, "Pause", Symbol.Pause);
             var setup = await new FfmpegToolchain(AppPaths.BaseDir).EnsureAsync();
             if (!setup.Ok)
             {
@@ -429,8 +441,8 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
             _clipTimer.Start();
         }
 
-        _playingButton.Content = PlaybackContent(_isPaused ? "Resume" : "Pause", _isPaused ? Symbol.Play : Symbol.Pause);
-        _pauseButton.Content = PlaybackContent(_isPaused ? "Resume" : "Pause", _isPaused ? Symbol.Play : Symbol.Pause);
+        SetPlaybackContent(_playingButton, _isPaused ? "Resume" : "Pause", _isPaused ? Symbol.Play : Symbol.Pause);
+        SetPlaybackContent(_pauseButton, _isPaused ? "Resume" : "Pause", _isPaused ? Symbol.Play : Symbol.Pause);
     }
 
     private void StopDevice()
@@ -467,7 +479,7 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
         _isPaused = false;
         _isSeeking = false;
         _pauseButton.IsEnabled = false;
-        _pauseButton.Content = PlaybackContent("Pause", Symbol.Pause);
+        SetPlaybackContent(_pauseButton, "Pause", Symbol.Pause);
         if (_clipFile is not null)
         {
             Provisioner.TryDelete(_clipFile);
@@ -476,7 +488,7 @@ public sealed partial class SpeakerNamesDialog : ContentDialog, IDisposable
 
         if (_playingButton is not null)
         {
-            _playingButton.Content = PlaybackContent("Listen", Symbol.Play);
+            SetPlaybackContent(_playingButton, "Listen", Symbol.Play);
         }
 
         _playingButton = null;

@@ -17,7 +17,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="RecordingsBox" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                              VerticalContentAlignment="Center" AutomationProperties.Name="Recordings directory" />
-                    <Button Grid.Column="1" Click="OnBrowseRecordings">
+                    <Button Grid.Column="1" Click="OnBrowseRecordings" AutomationProperties.Name="Browse recordings directory">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <SymbolIcon Symbol="Folder" />
                             <TextBlock Text="Browse ..." VerticalAlignment="Center" />
@@ -40,7 +40,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBox x:Name="ModelsBox" FontFamily="Cascadia Mono, Consolas" FontSize="12"
                              VerticalContentAlignment="Center" AutomationProperties.Name="Models directory" />
-                    <Button Grid.Column="1" Click="OnBrowseModels">
+                    <Button Grid.Column="1" Click="OnBrowseModels" AutomationProperties.Name="Browse models directory">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <SymbolIcon Symbol="Folder" />
                             <TextBlock Text="Browse ..." VerticalAlignment="Center" />

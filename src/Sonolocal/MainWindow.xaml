@@ -122,13 +122,15 @@
             HorizontalAlignment="Right"
             Margin="0,16,24,24">
             <TextBlock x:Name="StepText" Margin="0,0,16,0" VerticalAlignment="Center" />
-            <Button x:Name="BackButton" MinWidth="110" Margin="0,0,8,0" Click="OnBack">
+            <Button x:Name="BackButton" MinWidth="110" Margin="0,0,8,0" Click="OnBack" AutomationProperties.Name="Back">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="Back" />
                     <TextBlock Text="Back" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <Button x:Name="NextButton" MinWidth="110" Click="OnNext">
+            <!-- the Next button's text changes (Next, Transcribe, Finish): its
+                 UI Automation name follows in SetNextAction -->
+            <Button x:Name="NextButton" MinWidth="110" Click="OnNext" AutomationProperties.Name="Next">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon x:Name="NextButtonIcon" Symbol="Forward" />
                     <TextBlock x:Name="NextButtonText" Text="Next" VerticalAlignment="Center" />

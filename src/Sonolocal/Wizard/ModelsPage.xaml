@@ -42,7 +42,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="ModelDirBox" FontFamily="Cascadia Mono" FontSize="12"
                                  TextChanged="OnModelDirChanged" VerticalContentAlignment="Center" />
-                        <Button Grid.Column="1" Click="OnChooseModelDir">
+                        <Button Grid.Column="1" Click="OnChooseModelDir" AutomationProperties.Name="Browse models directory">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <SymbolIcon Symbol="Folder" />
                                 <TextBlock Text="Browse ..." VerticalAlignment="Center" />

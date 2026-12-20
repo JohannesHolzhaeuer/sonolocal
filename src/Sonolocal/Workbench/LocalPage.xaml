@@ -19,13 +19,13 @@
                        Text="The audio files in this directory are always added to the list. Every import moves the recording into the recordings directory as FLAC; non-FLAC sources are converted first and removed only after the conversion succeeds." />
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBox x:Name="InputDirBox" Width="360" PlaceholderText="(none)" TextChanged="OnInputDirChanged" />
-                <Button Click="OnChooseInputDir">
+                <Button Click="OnChooseInputDir" AutomationProperties.Name="Choose input directory">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Folder" />
                         <TextBlock Text="Choose ..." VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
-                <Button Click="OnClearInputDir">
+                <Button Click="OnClearInputDir" AutomationProperties.Name="Clear input directory">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <SymbolIcon Symbol="Delete" />
                         <TextBlock Text="Clear" VerticalAlignment="Center" />
@@ -34,19 +34,19 @@
             </StackPanel>
         </StackPanel>
         <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="AddButton" Click="OnAdd">
+            <Button x:Name="AddButton" Click="OnAdd" AutomationProperties.Name="Add audio files">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="Add" />
                     <TextBlock Text="Add audio files ..." VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <Button Click="OnNewProfile">
+            <Button Click="OnNewProfile" AutomationProperties.Name="Profiles">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="People" />
                     <TextBlock Text="Profiles" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <Button x:Name="RemoveButton" Click="OnRemove" IsEnabled="False">
+            <Button x:Name="RemoveButton" Click="OnRemove" IsEnabled="False" AutomationProperties.Name="Remove selected">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <SymbolIcon Symbol="Delete" />
                     <TextBlock Text="Remove selected" VerticalAlignment="Center" />

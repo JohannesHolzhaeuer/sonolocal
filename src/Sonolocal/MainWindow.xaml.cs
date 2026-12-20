@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Sonolocal.App.Settings;
@@ -407,6 +408,7 @@ public sealed partial class MainWindow : Window
     {
         NextButtonText.Text = label;
         NextButtonIcon.Symbol = symbol;
+        AutomationProperties.SetName(NextButton, label);
     }
 
     // the pages that go back return to the recordings library: the file list and a recording's details
