@@ -25,7 +25,9 @@ app needs internet access to download its tools and models. A NVIDIA, AMD or Int
 GPU speeds up the transcription and the summary; without one everything runs on
 the CPU. 8 GB of RAM is enough for the small models, 32 GB for the large ones.
 
-GitHub releases carry the release notes only; there is no separate installer.
+GitHub releases carry the release notes only; there is no separate installer
+(a local MSI can be built from the source for development, see
+[Development](#development)).
 
 ## How it works
 
@@ -147,6 +149,18 @@ enforced) in `tests/Sonolocal.Core.Tests`:
 ```powershell
 dotnet build Sonolocal.slnx   # dist\Sonolocal.exe, a self-contained development build
 dotnet test tests/Sonolocal.Core.Tests/Sonolocal.Core.Tests.csproj -p:CollectCoverage=true
+```
+
+A **local MSI** for development and testing (never a release asset: the app ships
+as the Store MSIX only) is built with WiX from the self-contained `dist/` build.
+It installs per user without administrator rights to `%LOCALAPPDATA%\Sonolocal`
+with a Start Menu shortcut and shares the app's data in `%APPDATA%\sonolocal`
+with the Store version (the uninstall leaves that data untouched):
+
+```powershell
+dotnet tool install -g wix   # once: the WiX 5 toolset
+pwsh scripts/Build-Msi.ps1   # builds the solution, then dist\msi\Sonolocal_<version>_x64.msi
+msiexec /i dist\msi\Sonolocal_<version>_x64.msi   # install; uninstall: msiexec /x <msi>
 ```
 
 Commits and PR titles follow Conventional Commits; PRs are squash-merged, never

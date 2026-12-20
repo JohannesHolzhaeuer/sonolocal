@@ -10,8 +10,11 @@ them with **Llama/Qwen**. Everything runs locally on the machine; nothing leaves
 
 Distribution & self-provisioning design:
 
-* The app ships as a **Microsoft Store MSIX** (x64) only — there is no MSI and
-  no separate download. The `release-artifact` workflow builds and validates
+* The app ships as a **Microsoft Store MSIX** (x64) only — there is no
+  distributed MSI and no separate download (a **local MSI** for development
+  and testing can be built from `installer/Sonolocal.wxs` with
+  `scripts/Build-Msi.ps1`; it is never a release asset). The
+  `release-artifact` workflow builds and validates
   the Store submission package (`.msixupload`), uploads it as a workflow
   artifact (`sonolocal-store-<tag>`) for the Partner Center submission and
   creates the GitHub release (release notes with the Store link, no asset).
@@ -67,7 +70,8 @@ packaging are part of this tree.
 ├── Sonolocal.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
-├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate)
+├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate), Build-Msi.ps1 (the local MSI)
+├── installer/Sonolocal.wxs          # the local development MSI (WiX 5; per user, from dist/; never a release asset)
 ├── src/Sonolocal.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
 │   ├── Backends.cs                  # cuda/vulkan/cpu backend selection
@@ -179,6 +183,9 @@ dotnet publish src/Sonolocal/Sonolocal.csproj -c Release -p:Platform=x64 -r win-
 #   symbol conversion needs mspdbcmf.exe from Visual Studio's C++ tools, and under
 #   dotnet publish the packaging targets only find it through VsInstallRoot —
 #   the release workflow resolves it with vswhere)
+pwsh scripts/Build-Msi.ps1                                    # the local development MSI (WiX 5; builds the solution first, -SkipBuild packages dist/ as it is)
+# → dist/msi/Sonolocal_<version>_x64.msi: installs per user without administrator rights
+#   to %LOCALAPPDATA%\Sonolocal (msiexec /i <msi> /qn); never a release asset
 ```
 
 ## How to test
@@ -277,7 +284,9 @@ Test-suite conventions (keep them when adding tests):
 * .NET 11 SDK; Windows App SDK 2.7.0 + `Microsoft.Windows.SDK.BuildTools
   10.0.26100.4654`; TFM `net11.0-windows10.0.26100.0` (App only). NAudio 2.2.1
   provides per-sample audio playback in the speaker-naming dialog.
-* The app ships as a **Microsoft Store MSIX** only (there is no MSI). The
+* The app ships as a **Microsoft Store MSIX** only (there is no distributed
+  MSI; `installer/` + `scripts/Build-Msi.ps1` build a local development MSI
+  from `dist/`, per user, that is never a release asset). The
   package identity Partner Center assigned (`JohannesHolzhuer.Sonolocal`,
   publisher `CN=B79B145E-3F1C-4DB9-8004-4F127DA99547`) is checked in.
   Always clean the App obj directory and publish output before a

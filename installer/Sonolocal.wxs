@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A local MSI of Sonolocal for development and testing.
+
+  Sonolocal ships as a Microsoft Store MSIX only (the release-artifact
+  workflow builds the .msixupload); there is no distributed installer and
+  this package is never a release asset. It installs the unpackaged
+  self-contained build of dist/ (the .NET and Windows App runtimes are
+  bundled, so nothing else has to be installed) per user without
+  administrator rights to %LOCALAPPDATA%\Sonolocal, with a Start Menu
+  shortcut. It lives next to the Store version (a different identity) and
+  shares the app's data in %APPDATA%\sonolocal (tools, models, settings),
+  which the uninstall leaves untouched.
+
+  Build it with scripts/Build-Msi.ps1, which supplies the version (the
+  release-please-managed <Version> of Directory.Build.props) and a staged
+  copy of dist/ without its packaging scratch (the MSIX builds, the test
+  output and the MSI's own output folder), or directly with a clean dist/:
+
+    wix build installer/Sonolocal.wxs -arch x64 -d Version=0.20.0 -d Payload=dist
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+    <Package Name="Sonolocal"
+             Manufacturer="Johannes Holzhäuer"
+             Version="$(var.Version)"
+             Scope="perUser"
+             UpgradeCode="537916B7-D221-4AA4-9E1B-9221AAF90463">
+        <SummaryInformation Description="Sonolocal (local build) installer" />
+        <MajorUpgrade DowngradeErrorMessage="A newer version of Sonolocal is already installed. Uninstall it before installing this version." />
+        <MediaTemplate EmbedCab="yes" />
+
+        <!-- the app's icon in Apps > Installed apps -->
+        <Icon Id="app.ico" SourceFile="$(var.Payload)\Assets\app.ico" />
+        <Property Id="ARPPRODUCTICON" Value="app.ico" />
+
+        <StandardDirectory Id="LocalAppDataFolder">
+            <Directory Id="INSTALLFOLDER" Name="Sonolocal">
+                <!-- the install directory goes away with the uninstall (when it is empty) -->
+                <Component Id="RemoveInstallFolder" Guid="45AE5D37-D7CE-4AF3-8FB8-5F8C5076F9AD">
+                    <RemoveFolder Directory="INSTALLFOLDER" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="Software\Sonolocal" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+                <Files Include="$(var.Payload)\**" />
+            </Directory>
+        </StandardDirectory>
+
+        <StandardDirectory Id="ProgramMenuFolder">
+            <Component Id="StartMenuShortcut" Guid="02F994C5-735E-47BB-ABD8-E7392AD70CEC">
+                <Shortcut Id="SonolocalShortcut"
+                          Name="Sonolocal"
+                          Description="Local audio transcription and summaries"
+                          Target="[INSTALLFOLDER]Sonolocal.exe"
+                          WorkingDirectory="INSTALLFOLDER"
+                          Icon="app.ico" />
+                <RegistryValue Root="HKCU" Key="Software\Sonolocal" Name="shortcut" Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+        </StandardDirectory>
+    </Package>
+</Wix>
