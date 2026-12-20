@@ -8,6 +8,7 @@
             <StackPanel Spacing="6">
                 <TextBlock Text="Status" Style="{StaticResource SettingsCardTitleStyle}" />
                 <TextBlock x:Name="StatusText" Style="{StaticResource SettingsCardNoteStyle}" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="UpdateText" Style="{StaticResource SettingsCardNoteStyle}" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
         <Border Style="{StaticResource SettingsCardStyle}">
@@ -36,7 +37,7 @@
                     <Button x:Name="SetupButton" Click="OnSetup" Content="Set up / update pyannote" />
                 </StackPanel>
                 <TextBlock Style="{StaticResource SettingsCardNoteStyle}"
-                           Text="Sets up a pinned Python and the pyannote pipeline for this machine's device. Everything else works without it; the setup also runs on first use." />
+                           Text="Sets up Python (the newest release the pipeline's packages support) and the pyannote pipeline for this machine's device. Everything else works without it; the setup also runs on first use, and a newer Python is offered like a tool update." />
                 <ProgressBar x:Name="BusyBar" Height="6" IsIndeterminate="True" Visibility="Collapsed" />
                 <TextBlock x:Name="ResultText" Style="{StaticResource SettingsCardNoteStyle}" TextWrapping="Wrap" />
                 <ScrollViewer x:Name="LogScroll" MaxHeight="200" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">

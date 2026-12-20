@@ -135,6 +135,10 @@ public sealed partial class SettingsPage : UserControl
     public bool HasUpdate(string tool) =>
         _availableUpdates.Any(update => update.Spec.Name.Equals(tool, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The newest available version of <paramref name="tool"/> (see <see cref="HasUpdate"/>), or <see langword="null"/>.</summary>
+    public string? LatestVersion(string tool) =>
+        _availableUpdates.FirstOrDefault(update => update.Spec.Name.Equals(tool, StringComparison.OrdinalIgnoreCase))?.LatestVersion;
+
     /// <summary>
     /// Installs the updates discovered at startup: each tool with an update
     /// (and llama.cpp when the selected model needs a newer build) is
@@ -144,6 +148,7 @@ public sealed partial class SettingsPage : UserControl
     {
         var whisper = (WhisperSection)_sections[2];
         var llama = (LlamaSection)_sections[3];
+        var pyannote = (PyannoteSection)_sections[5];
         if (_context is { } context)
         {
             // the sections' facts (the installed versions, the Qwen4 build
@@ -164,11 +169,20 @@ public sealed partial class SettingsPage : UserControl
             await llama.EnsureToolAsync();
         }
 
+        if (HasUpdate("pyannote"))
+        {
+            // the pipeline's Python: the setup replaces it with the newest one
+            Show(pyannote);
+            await pyannote.EnsureToolAsync();
+        }
+
         // the updates whose tool is installed afterwards are no longer
         // offered (the startup check reads the releases again right after)
         SetAvailableUpdates(_availableUpdates
-            .Where(update => _state?.Tools.FirstOrDefault(
-                t => t.Spec.Name.Equals(update.Spec.Name, StringComparison.OrdinalIgnoreCase)) is { Ok: false })
+            .Where(update => update.Spec == Tools.Pyannote
+                ? _state?.Pyannote.Ok != true
+                : _state?.Tools.FirstOrDefault(
+                    t => t.Spec.Name.Equals(update.Spec.Name, StringComparison.OrdinalIgnoreCase)) is { Ok: false })
             .ToList());
     }
 

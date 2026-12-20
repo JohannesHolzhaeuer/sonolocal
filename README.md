@@ -95,9 +95,12 @@ The first start opens a setup wizard:
 5. **Speakers** optionally sets up the speaker attribution.
 
 Later starts check for tool updates in the background and offer them in a dialog
-(the gear button's dot keeps the offer). The models can live in a custom directory
-(Settings → Directories). The tools, models and settings are in
-`%APPDATA%\sonolocal`; files needed to build a tool go to `%TEMP%\sonolocal`.
+(the gear button's dot keeps the offer); this includes the Python of the speaker
+attribution pipeline, which is kept on the newest release the pipeline's packages
+support (verified against the Python Software Foundation's signature). The
+models can live in a custom directory (Settings → Directories). The tools,
+models and settings are in `%APPDATA%\sonolocal`; files needed to build a tool
+go to `%TEMP%\sonolocal`.
 
 | Whisper | RAM | Llama / Qwen | RAM |
 | --- | ---: | --- | ---: |
