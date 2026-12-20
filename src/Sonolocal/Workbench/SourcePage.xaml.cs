@@ -263,6 +263,27 @@ public sealed partial class SourcePage : WorkbenchPage
         ApplyFilter();
     }
 
+    /// <summary>The smallest width of a tile (the tiles fill the width in as many columns of at least this width as fit).</summary>
+    private const double MinTileWidth = 600;
+
+    /// <summary>The gap between the tiles: the tile's margin (its right and bottom side).</summary>
+    private const double TileGap = 16;
+
+    /// <summary>
+    /// The tiles fill the width of the list: as many columns as fit with at
+    /// least <see cref="MinTileWidth"/> each, every column as wide as the
+    /// width allows (the leftover smaller than a column is split among the
+    /// columns). A column is the tile's visible width plus its gap.
+    /// </summary>
+    private void OnLibrarySizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (LibraryList.ItemsPanelRoot is ItemsWrapGrid panel)
+        {
+            var columns = Math.Max(1, Math.Floor(e.NewSize.Width / (MinTileWidth + TileGap)));
+            panel.ItemWidth = Math.Floor(e.NewSize.Width / columns);
+        }
+    }
+
     private static LibraryRow RowOf(object sender) => (LibraryRow)((FrameworkElement)sender).Tag;
 
     /// <summary>
