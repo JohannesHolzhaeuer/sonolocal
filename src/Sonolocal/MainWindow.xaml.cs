@@ -187,7 +187,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var updates = await Task.Run(() =>
-                new ToolUpdateChecker(new Provisioner(_service.BaseDir)).CheckAsync());
+                new ToolUpdateChecker(new Provisioner(_service.BaseDir), _workbenchContext.System).CheckAsync());
             _settingsPage.SetAvailableUpdates(updates);
             if (updates.Count == 0)
             {
@@ -197,7 +197,7 @@ public sealed partial class MainWindow : Window
             }
 
             ToolUpdateIndicator.Visibility = Visibility.Visible;
-            var versions = string.Join("\n", updates.Select(u => $"{u.Spec.Name}: {u.InstalledVersion} → {u.LatestVersion}"));
+            var versions = string.Join("\n", updates.Select(u => u.Describe()));
             ToolTipService.SetToolTip(
                 SettingsButton,
                 $"Tool updates available: {versions.Replace("\n", ", ")}. Open the settings.");

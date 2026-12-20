@@ -41,16 +41,44 @@ public sealed partial class PyannoteSection : SettingsSection
         StatusText.Text = state.Pyannote.Ok
             ? $"pyannote {state.Pyannote.Version} is set up for {device}: {Path.Combine(state.BaseDir, "tools", "pyannote")}"
             : $"pyannote is not set up for {device}: {state.Pyannote.Detail}";
-        SetupButton.IsEnabled = !_busy;
+        var update = _hub.HasUpdate("pyannote");
+        UpdateText.Text = update
+            ? $"A newer Python ({_hub.LatestVersion("pyannote")}) is available for the pipeline."
+            : "";
+        SetupButton.IsEnabled = !_busy && (!state.Pyannote.Ok || update);
         _loading = true;
         AttributionSwitch.IsOn = state.Settings?.SpeakerAttribution ?? context.SpeakerAttribution;
         _loading = false;
         return Task.CompletedTask;
     }
 
-    private async void OnSetup(object sender, RoutedEventArgs e)
+    private async void OnSetup(object sender, RoutedEventArgs e) => await EnsureToolAsync();
+
+    /// <summary>
+    /// Sets up the pipeline, or replaces its Python with the newest one the
+    /// feeds allow (<see cref="SettingsPage.HasUpdate"/>); the log of the
+    /// run is shown while it runs.
+    /// </summary>
+    public Task EnsureToolAsync() => RunAsync(async log =>
     {
-        if (_busy || _context is null || _hub.State is not { } state)
+        if (_hub.State is not { } state)
+        {
+            return;
+        }
+
+        var toolchain = new PyannoteToolchain(
+            state.BaseDir,
+            milestone: log,
+            device: Diarization.PickDevice(state.System));
+        var status = await toolchain.EnsureAsync();
+        ResultText.Text = status.Ok
+            ? $"pyannote {status.Version} is ready ({Diarization.PickDevice(state.System)})."
+            : $"pyannote could not be set up: {status.Detail}";
+    });
+
+    private async Task RunAsync(Func<Action<string>, Task> action)
+    {
+        if (_busy || _context is null)
         {
             return;
         }
@@ -63,14 +91,7 @@ public sealed partial class PyannoteSection : SettingsSection
         ResultText.Text = "";
         try
         {
-            var toolchain = new PyannoteToolchain(
-                state.BaseDir,
-                milestone: line => DispatcherQueue.TryEnqueue(() => LogLine(line)),
-                device: Diarization.PickDevice(state.System));
-            var status = await toolchain.EnsureAsync();
-            ResultText.Text = status.Ok
-                ? $"pyannote {status.Version} is ready ({Diarization.PickDevice(state.System)})."
-                : $"pyannote could not be set up: {status.Detail}";
+            await action(line => DispatcherQueue.TryEnqueue(() => LogLine(line)));
         }
         catch (Exception exc)
         {

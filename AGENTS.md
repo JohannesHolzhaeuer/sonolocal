@@ -84,7 +84,7 @@ packaging are part of this tree.
 │   ├── Diarization.cs               # pyannote GPU selection/driver + RTTM to transcript merge
 │   ├── Tools.cs                     # ToolSpec (whisper/llama/ffmpeg/pyannote) + prebuilt asset matching
 │   ├── Provisioner.cs               # check / download / build from source / install + DownloadFile delegate
-│   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison
+│   ├── ToolUpdates.cs               # installed-tool stable-release checks + build/semver comparison; the pyannote pipeline's Python is checked like a tool
 │   ├── Models.cs                    # model catalog (HF repos) + per-system recommendations
 │   ├── ModelStore.cs                # model/split-shard download/cache under <modelsDir>/<family>/ + byte snapshots (per percent change and per second, with their time)
 │   ├── LlamaRuntime.cs              # Qwen4 version checks + lazy/no-reasoning runtime arguments
@@ -100,7 +100,9 @@ packaging are part of this tree.
 │   ├── RunTimer.cs                 # the run clock: elapsed time, estimated total and time left of the run
 │   ├── DownloadRate.cs             # a download's speed (10 s window) and time left from the byte snapshots; the display line
 │   ├── ProcessingEstimate.cs       # the per-step time estimates a run's clock is built from
-│   ├── PyannoteToolchain.cs         # pinned Python 3.14 + torch-free ONNX pipeline venv (CUDA/DirectML/CPU)
+│   ├── PythonRelease.cs            # the pipeline's Python: the newest Python 3 minor all pinned packages + ONNX Runtime ship win_amd64 wheels for, then the newest patch with an installer (feeds down → the pinned baseline)
+│   ├── Authenticode.cs             # the installer's Authenticode check (WinVerifyTrust) + the expected signer (Python Software Foundation)
+│   ├── PyannoteToolchain.cs         # Python (python.org installer, PSF-signed) + torch-free ONNX pipeline venv (CUDA/DirectML/CPU); EnsureAsync replaces an older Python with the resolved one
 │   ├── Ffmpeg.cs                    # ffmpeg conversion to FLAC + sentence-clip extraction
 │   ├── FfmpegToolchain.cs           # self-provisioning of a pinned ffmpeg build (on demand)
 │   ├── Transcriber.cs               # whisper-cli invocation + transcript file handling
