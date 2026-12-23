@@ -34,6 +34,14 @@ updates:
     labels:
       - "dependencies"
       - "github_actions"
+    # github/codeql-action's init and analyze steps must use the same major
+    # version (the analyze step fails otherwise), so both steps are always
+    # updated together in a single pull request.
+    groups:
+      codeql-action:
+        patterns:
+          - "github/codeql-action"
+          - "github/codeql-action/*"
     commit-message:
       prefix: "ci"
       include: "scope"
