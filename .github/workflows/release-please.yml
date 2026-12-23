@@ -72,7 +72,9 @@ jobs:
         if: ${{ vars.HOLZHAEUER_RELEASE_APP_ID != '' }}
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
-          app-id: ${{ vars.HOLZHAEUER_RELEASE_APP_ID }}
+          # `client-id` replaces the deprecated `app-id` input; it accepts the
+          # App ID as well as the client ID, so the variable keeps the App ID.
+          client-id: ${{ vars.HOLZHAEUER_RELEASE_APP_ID }}
           private-key: ${{ secrets.HOLZHAEUER_RELEASE_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
