@@ -82,7 +82,7 @@ jobs:
       # release-please-config.json, so the per-package settings there
       # (bump-minor-pre-major, extra-files, changelog-sections) silently never
       # apply. The release type is configured in the config file instead.
-      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5
         id: release
         with:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
