@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.21.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.1...v0.21.2) (2026-12-23)
+
+
+### Miscellaneous Chores
+
+* **deps-dev:** bump typescript from 7.0.2 to 7.1.2 ([#164](https://github.com/JohannesHolzhaeuer/sonolocal/issues/164)) ([ccbb173](https://github.com/JohannesHolzhaeuer/sonolocal/commit/ccbb173786abeac2759b32ffd0f5780ee88a8b61))
+
+
+### CI / Build
+
+* **deps:** bump actions/create-github-app-token from 3.4.0 to 3.5.0 ([#170](https://github.com/JohannesHolzhaeuer/sonolocal/issues/170)) ([be8b490](https://github.com/JohannesHolzhaeuer/sonolocal/commit/be8b490dda515ba674ef1dd1355ad2216a3ac538))
+* **deps:** bump github/codeql-action from 3.39.7 to 4.39.7 ([#165](https://github.com/JohannesHolzhaeuer/sonolocal/issues/165)) ([1d28adb](https://github.com/JohannesHolzhaeuer/sonolocal/commit/1d28adb1050f36ac2dfd8fa7de805aac6deefaa9))
+* **deps:** bump googleapis/release-please-action from 5.0.3 to 5.0.4 ([#169](https://github.com/JohannesHolzhaeuer/sonolocal/issues/169)) ([7c1ec04](https://github.com/JohannesHolzhaeuer/sonolocal/commit/7c1ec043812645875054db7a8bb237d12affcc53))
+* **deps:** group github/codeql-action updates in one pull request ([#168](https://github.com/JohannesHolzhaeuer/sonolocal/issues/168)) ([742a6e9](https://github.com/JohannesHolzhaeuer/sonolocal/commit/742a6e941ff9de41b4fbee3e33cb00712545ea15))
+
 ## [0.21.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.0...v0.21.1) (2026-12-20)
 
 
