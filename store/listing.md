@@ -20,9 +20,10 @@ HOW IT WORKS
 1. Import audio: pick files, drop them onto the app or point it at a folder
 (WAV, FLAC, MP3, M4A, AAC, OGG, Opus, AIFF). Every file is converted to FLAC
 and kept in its own subdirectory of your recordings folder.
-2. Local processing: Whisper (whisper.cpp) transcribes, pyannote tells the
-speakers apart, an optional spelling-correction pass cleans names and
-technical terms, and a local Llama/Qwen model writes the summary.
+2. Local processing: Whisper (whisper.cpp) or Cohere Transcribe 2
+transcribes, pyannote tells the speakers apart, an optional
+spelling-correction pass cleans names and technical terms, and a local
+Llama/Qwen model writes the summary.
 3. The summary card: a title, tinted sections, badges, key figures, tasks
 with assignees, next steps, open points and tags - rendered as Markdown, an
 image, a PDF and an editable PowerPoint slide.
@@ -34,16 +35,18 @@ YOUR LIBRARY
 The start page lists every recording as a tile with its status. Finished
 recordings show their summary card; all others show the next step (transcribe,
 attribute speakers, correct spelling or summarize), and one click continues
-exactly there. Search across titles, file names, transcripts and summaries,
-filter by tag buttons and by finished or open.
+exactly there. Search across titles, file names, transcripts and summaries
+(a word starting with # finds a tag), filter by tag buttons and by finished or
+open, or pick a day in the calendar to show only that day's recordings.
 
 PROFILES
 
-A profile bundles the settings for one kind of recording: the language, a
-transcription hint (doctor appointment, team meeting, interview, lecture,
-phone call), speaker attribution, audio enhancement, spelling correction and
-a pool of speaker names. A recording picks its profile from its tile or its
-details view.
+A profile bundles the settings for one kind of recording: the language, the
+speech recognition engine (Whisper or Cohere Transcribe 2), a transcription
+hint (doctor appointment, team meeting, interview, lecture, phone call),
+speaker attribution, audio enhancement, spelling correction and a pool of
+speaker names. A recording picks its profile from its tile or its details
+view.
 
 SPEAKERS
 
@@ -71,8 +74,20 @@ Built for Windows 11 and Windows 10 (x64). Open source (MIT).
 
 ## What's new (up to 1,500 characters)
 
-(Leave empty for the first release. From the second release on, paste the
-version's section of CHANGELOG.md here.)
+(Update at every release with the user-facing changes since the previous
+Store version, in plain text.)
+
+NEW
+- Calendar in the recordings library: a dot marks every day that has recordings, and a click on a day shows only that day's recordings.
+- Cohere Transcribe 2 is available as an alternative speech recognition engine; a profile selects it for one kind of recording. It runs locally through llama.cpp, like everything else.
+- The Python runtime of the speaker attribution updates itself when a newer one is needed.
+
+IMPROVEMENTS AND FIXES
+- The setup wizard now offers the folder picker and the Hugging Face sign-in.
+- The tiles of the recordings library fill the window width and are spaced evenly.
+- Every button is named for UI Automation, which improves screen reader and automation support.
+- Only final llama.cpp releases are installed, never prerelease builds.
+- The time estimates of Whisper and Transcribe 2 are shown on the same scale.
 
 ## Short description (required, up to 1,000 characters; the first ~270 are shown in search results)
 
@@ -85,10 +100,11 @@ PowerPoint. No cloud, no account; nothing leaves your machine.
 ## Product features (up to 20 bullets, up to 200 characters each)
 
 - Local transcription with Whisper (whisper.cpp) of meetings, lectures, interviews, phone calls, doctor's visits and voice memos.
+- Cohere Transcribe 2 as an alternative speech recognition engine per profile, running locally through llama.cpp.
 - Structured summary cards from a local Llama or Qwen model: sections, key figures, tasks, next steps, open points and tags.
 - Automatic speaker attribution with a naming dialog that plays each speaker's lines; names are reused from the profile.
 - Nothing leaves your PC: no cloud, no account, no API key; audio, transcripts and prompts stay on your machine.
-- Recordings library with search across titles, transcripts and summaries, tag buttons and a finished/open filter.
+- Recordings library with search across titles, transcripts and summaries, tag buttons, a finished/open filter and a calendar.
 - Profiles bundle language, transcription hint, speaker attribution, audio enhancement and spelling correction per kind of recording.
 - Continue, reset or delete from any step: finished steps are kept and a cancelled run resumes where it stopped.
 - Copy the summary card to OneNote as a picture, or export it as PNG, PDF or an editable PowerPoint slide.

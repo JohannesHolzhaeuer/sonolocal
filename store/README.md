@@ -33,8 +33,8 @@ recording is in them.
    GitHub issues URL); the age rating questionnaire (no content of any
    kind); and the additional system requirements from `listing.md`.
 3. **Store listings** (`Product > Store listings > English (United States)`):
-   - Description, short description, product features and "What's new"
-     (empty for the first release): copy from `listing.md`.
+   - Description, short description, product features and "What's new":
+     copy from `listing.md`.
    - Additional information: the search keywords, the copyright and
      trademark info and the (empty) additional license terms of
      `listing.md`; "Developed by" stays empty.
