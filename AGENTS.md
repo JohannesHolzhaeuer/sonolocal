@@ -342,3 +342,10 @@ Test-suite conventions (keep them when adding tests):
   on `windows-latest`) must run - a bare .NET SDK machine can build the
   sideload MSIX but not the container. The unpacked StoreUpload layout is
   `dist/Upload/`; the container itself lands in `dist/AppPackages/`.
+* **Keep `WindowsAppSdkDeploymentManagerInitialize` off** (set in
+  `Sonolocal.csproj`): the app uses no Main/Singleton packages, and the
+  default auto-initializer runs a WinRT call in a module initializer before
+  `Main`'s `[STAThread]` takes effect, initializing COM in the MTA so
+  `Application.Start` fails with `RPC_E_WRONG_THREAD` (0x8001010E) and the
+  packaged app exits immediately (the self-contained unpackaged build
+  defaults it off and starts fine, so only a packaged launch reproduces it).

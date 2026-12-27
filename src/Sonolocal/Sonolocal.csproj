@@ -24,6 +24,15 @@
     <UseWinUI>true</UseWinUI>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>MSIX</WindowsPackageType>
+    <!-- No Deployment Manager auto-initializer: it only serves the
+         Main/Singleton packages (push notifications etc.), which this app
+         does not use. By default (framework-dependent MSIX) it runs in a
+         module initializer before Main's [STAThread] takes effect, so its
+         WinRT call initializes COM in the MTA and Application.Start then
+         fails with RPC_E_WRONG_THREAD (0x8001010E) - the packaged app
+         exits immediately, while the self-contained unpackaged build
+         (where the initializer defaults off) starts fine. -->
+    <WindowsAppSdkDeploymentManagerInitialize>false</WindowsAppSdkDeploymentManagerInitialize>
     <!-- the MSIX packaging output goes to the shared dist/ directory
          (defined in Directory.Build.props), not the project directory -->
     <AppxPackageDir>$(DistDir)AppPackages\</AppxPackageDir>
