@@ -2,7 +2,9 @@ name: release-artifact
 
 # Builds and validates the Microsoft Store submission package (.msixupload) for
 # a release, uploads it as a workflow artifact for the Partner Center
-# submission and creates the GitHub release with a link to the Store.
+# submission, generates the Store listing images from the SVG icon master
+# (uploaded as a second artifact) and creates the GitHub release with a link
+# to the Store.
 #
 # The app is installed from the Microsoft Store: the release carries no
 # installable asset. The Store-signed MSIX only exists after certification and
@@ -53,6 +55,17 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: 11.0.x
+
+      # The GenerateIcons build target rasterizes the SVG icon master
+      # (src/Sonolocal/Assets/sonolocal-icon.svg) with Python + Pillow;
+      # the PNG/ICO assets are generated, never committed.
+      - name: Install Pillow (icon generation)
+        shell: pwsh
+        run: |
+          $python = Get-Command python -ErrorAction SilentlyContinue
+          if (-not $python) { $python = Get-Command python3 -ErrorAction Stop }
+          & $python.Source -m pip install --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { throw 'pip install pillow failed' }
 
       # The Store container bundles a symbol package, whose conversion needs
       # mspdbcmf.exe from Visual Studio's C++ tools. Under `dotnet publish` the
@@ -120,6 +133,12 @@ jobs:
               if ($identity.Name -ne 'JohannesHolzhuer.Sonolocal') { throw "unexpected package identity name: $($identity.Name)" }
               if ($identity.Publisher -ne 'CN=B79B145E-3F1C-4DB9-8004-4F127DA99547') { throw "unexpected package publisher: $($identity.Publisher)" }
               if ($identity.Version -ne "${ver}.0") { throw "unexpected package version: $($identity.Version) (expected ${ver}.0)" }
+              # Without runFullTrust the packaged app exits in Application.Start
+              # (RPC_E_WRONG_THREAD); the unpackaged build never notices.
+              if ($null -ne $manifest.Package) {
+                $fullTrust = @($manifest.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.Name -eq 'runFullTrust' })
+                if ($fullTrust.Count -ne 1) { throw 'the MSIX must declare the runFullTrust restricted capability' }
+              }
             }
             finally { $package.Dispose() }
           }
@@ -133,6 +152,21 @@ jobs:
         with:
           name: sonolocal-store-${{ inputs.tag_name }}
           path: dist/AppPackages/*.msixupload
+          if-no-files-found: error
+
+      # The Store listing images are generated only here, at release time
+      # (never committed): the app tile icon, hero art, poster and box art
+      # from the SVG icon master. Upload them for the Partner Center
+      # submission, next to the package artifact.
+      - name: Generate Store listing images
+        shell: pwsh
+        run: pwsh scripts/Generate-Icons.ps1 -Store
+
+      - name: Upload Store listing images
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sonolocal-store-images-${{ inputs.tag_name }}
+          path: store/images/*.png
           if-no-files-found: error
 
       # Git Bash is retained for the release-management steps.

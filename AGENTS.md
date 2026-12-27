@@ -76,7 +76,7 @@ packaging are part of this tree.
 ├── Sonolocal.slnx                  # solution (slnx format; maps the App to x64)
 ├── Directory.Build.props            # shared build settings + the release version
 ├── package.json / commitlint.config.ts   # dev-only commitlint tooling
-├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate), Build-Msi.ps1 (the local MSI)
+├── scripts/                          # Test-Mcdc.ps1 (the MC/DC gate), Build-Msi.ps1 (the local MSI), Generate-Icons.ps1/.py (the SVG icon master -> all raster assets + Store images)
 ├── installer/Sonolocal.wxs          # the local development MSI (WiX 5; per user, from dist/; never a release asset)
 ├── src/Sonolocal.Core/             # platform-neutral logic (net11.0) — ALL testable code
 │   ├── SystemInfo.cs                # OS/CPU/RAM/GPU detection (P/Invoke + injectable runner)
@@ -132,7 +132,7 @@ packaging are part of this tree.
 │   └── AtomicWrite.cs               # atomic JSON state writes
 ├── src/Sonolocal/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
-│   ├── Assets/                      # MSIX app-list, tile, Store, badge, splash, and EXE icons
+│   ├── Assets/                      # sonolocal-icon.svg (the icon master: house + microphone + padlock); all PNG/ICO raster assets are generated from it by the GenerateIcons build target and never committed
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay; the window-procedure hooks (minimum size, mouse Back button on the content's InputSiteWindowClass child)
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
@@ -182,6 +182,15 @@ packaging are part of this tree.
    breaking the 100% line threshold). Gitignored, never committed.
 
 ## How to build
+
+The build needs **Python 3 + Pillow** (`python -m pip install pillow`): the
+`GenerateIcons` target in `Sonolocal.csproj` rasterizes
+`src/Sonolocal/Assets/sonolocal-icon.svg` into every PNG/ICO asset
+(incrementally, only when the SVG or generator changed). The Store listing
+images (`store/images/`) are generated only at release time
+(`pwsh scripts/Generate-Icons.ps1 -Store`; the `release-artifact` workflow
+uploads them as `sonolocal-store-images-<tag>`). Generated images are
+gitignored, never committed.
 
 ```bash
 dotnet build Sonolocal.slnx                                   # whole solution (App builds as x64 via the slnx platform mapping)
@@ -349,3 +358,11 @@ Test-suite conventions (keep them when adding tests):
   `Application.Start` fails with `RPC_E_WRONG_THREAD` (0x8001010E) and the
   packaged app exits immediately (the self-contained unpackaged build
   defaults it off and starts fine, so only a packaged launch reproduces it).
+* **The manifest must declare `runFullTrust`** (`rescap:Capability` in
+  `Package.appxmanifest`): without it the packaged app is sandboxed and
+  `Application.Start` fails with the same `RPC_E_WRONG_THREAD`
+  (0x8001010E) - the Store build 0.21.3 still crashed after the
+  Deployment Manager fix above, with the apartment already STA at module
+  load. CI and the release workflow validate the packaged manifest for
+  the capability. The unpackaged build needs no package identity, so only
+  a packaged launch reproduces either failure.

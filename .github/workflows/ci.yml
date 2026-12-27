@@ -45,6 +45,17 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
+      # The GenerateIcons build target rasterizes the SVG icon master
+      # (src/Sonolocal/Assets/sonolocal-icon.svg) with Python + Pillow;
+      # the PNG/ICO assets are generated, never committed.
+      - name: Install Pillow (icon generation)
+        shell: pwsh
+        run: |
+          $python = Get-Command python -ErrorAction SilentlyContinue
+          if (-not $python) { $python = Get-Command python3 -ErrorAction Stop }
+          & $python.Source -m pip install --disable-pip-version-check pillow
+          if ($LASTEXITCODE -ne 0) { throw 'pip install pillow failed' }
+
       # Cache the NuGet package folder. There are no packages.lock.json
       # files, so setup-dotnet's cache: true (which keys on lock files) is
       # not used; the key is the project files instead.
@@ -125,6 +136,10 @@ jobs:
             try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
             $runtime = @($manifest.Package.Dependencies.PackageDependency | Where-Object { $_.Name -eq 'Microsoft.WindowsAppRuntime.2' })
             if ($runtime.Count -ne 1) { throw 'the MSIX must depend on Microsoft.WindowsAppRuntime.2' }
+            # Without runFullTrust the packaged app exits in Application.Start
+            # (RPC_E_WRONG_THREAD); the unpackaged build never notices.
+            $fullTrust = @($manifest.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.Name -eq 'runFullTrust' })
+            if ($fullTrust.Count -ne 1) { throw 'the MSIX must declare the runFullTrust restricted capability' }
             $payload = @($archive.Entries.FullName)
             foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
               if ($payload -contains $unused) { throw "unused Windows AI payload found: $unused" }

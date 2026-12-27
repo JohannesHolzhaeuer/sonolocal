@@ -12,7 +12,10 @@
     <!-- The icon is NOT used by the unpackaged build unless embedded here; it is
          what the EXE, taskbar and window title bar show when the app runs from
          the release zip (the unpackaged distribution). The MSIX build uses the
-         PNG assets referenced by Package.appxmanifest instead. -->
+         PNG assets referenced by Package.appxmanifest instead. app.ico and
+         every PNG asset are generated from Assets\sonolocal-icon.svg by the
+         GenerateIcons target below (scripts/Generate-Icons.ps1, Python +
+         Pillow) and are never committed. -->
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
@@ -147,5 +150,19 @@
     <SyncAppxVersion
       ManifestFile="$(MSBuildProjectDirectory)\Package.appxmanifest"
       DesiredVersion="$(Version).0" />
+  </Target>
+
+  <!-- Generate the raster icon assets from the SVG master before the build:
+       the manifest, the embedded ApplicationIcon and the runtime SetIcon
+       all read files the generator writes. Incremental: Inputs/Outputs make
+       MSBuild skip the (slow) regeneration while the outputs are newer
+       than the SVG and the generator. Needs Python 3 + Pillow; CI installs
+       it before building. The Store images are not part of the build - the
+       release workflow generates them with -All. -->
+  <Target Name="GenerateIcons"
+          BeforeTargets="BeforeBuild"
+          Inputs="Assets\sonolocal-icon.svg;..\..\scripts\Generate-Icons.py;..\..\scripts\Generate-Icons.ps1"
+          Outputs="Assets\Square310x310Logo.scale-400.png;Assets\SplashScreen.scale-400.png;Assets\app.ico">
+    <Exec Command="pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\Generate-Icons.ps1&quot;" />
   </Target>
 </Project>
