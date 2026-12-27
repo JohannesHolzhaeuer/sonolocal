@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.21.3](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.2...v0.21.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* disable Deployment Manager auto-initializer for packaged builds ([#174](https://github.com/JohannesHolzhaeuer/sonolocal/issues/174)) ([32ecb26](https://github.com/JohannesHolzhaeuer/sonolocal/commit/32ecb26687d7253395cf764947162b33ca2da8c4))
+
+
+### Documentation
+
+* **store:** bring the Store listing texts up to date for 0.21.2 ([#171](https://github.com/JohannesHolzhaeuer/sonolocal/issues/171)) ([5b68402](https://github.com/JohannesHolzhaeuer/sonolocal/commit/5b68402156b904b871a5213738e92829cc35cdd4))
+
+
+### CI / Build
+
+* **release:** use client-id of create-github-app-token ([#172](https://github.com/JohannesHolzhaeuer/sonolocal/issues/172)) ([05e9dc8](https://github.com/JohannesHolzhaeuer/sonolocal/commit/05e9dc88614e91b3c162ae4a6dba94b9d018af9a))
+
 ## [0.21.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.1...v0.21.2) (2026-12-23)
 
 
