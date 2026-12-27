@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.3...v0.22.0) (2026-12-27)
+
+
+### Features
+
+* svg icon master with generated assets, runFullTrust startup fix ([#175](https://github.com/JohannesHolzhaeuer/sonolocal/issues/175)) ([2eb49cf](https://github.com/JohannesHolzhaeuer/sonolocal/commit/2eb49cf7692517db2887f93f3b4211c5ce8fbf83))
+
 ## [0.21.3](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.2...v0.21.3) (2026-12-27)
 
 
