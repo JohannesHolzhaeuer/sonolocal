@@ -15,6 +15,13 @@ publish/
 coverage.cobertura.xml
 TestResults/
 
+# Generated icon images (from src/Sonolocal/Assets/sonolocal-icon.svg by
+# scripts/Generate-Icons.ps1 - the GenerateIcons build target and the
+# release workflow; never committed)
+src/Sonolocal/Assets/*.png
+src/Sonolocal/Assets/*.ico
+store/images/*.png
+
 # Node (commitlint tooling)
 node_modules/
 

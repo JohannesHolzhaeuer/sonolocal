@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Sonolocal app icon - the single source of truth for every raster image.
+
+  Motif: a house (roof + walls), a microphone with sound waves inside it
+  (audio) and a padlock as the door (locked, local, nothing leaves the
+  machine) - audio transcribed at home. White glyph on the brand teal
+  #0F6B6B, the BackgroundColor of Package.appxmanifest.
+
+  Only filled shapes are used (no strokes, no gradients) so the icon stays
+  legible at 16 px and rasterizes identically everywhere. The glyph is a
+  mask: white shapes are the glyph, black shapes are cut-outs (the
+  microphone slot, the keyhole). The mask is drawn over the teal plate
+  below; scripts/Generate-Icons.py reads the same mask to produce the
+  plated, unplated (white on transparent) and light-unplated (teal on
+  transparent) variants.
+
+  Raster files are generated, never committed: the GenerateIcons MSBuild
+  target runs the generator before every build, and the release workflow
+  generates the Store images. See scripts/Generate-Icons.ps1.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>Sonolocal - audio transcribed at home</title>
+  <desc>A house containing a microphone with sound waves, with a padlock as the door.</desc>
+  <defs>
+    <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <!-- house: roof chevron, side walls, base -->
+      <path fill="#ffffff" d="M 128 432 L 512 112 L 896 432 L 800 432 L 512 208 L 224 432 Z"/>
+      <rect fill="#ffffff" x="224" y="384" width="96" height="416"/>
+      <rect fill="#ffffff" x="704" y="384" width="96" height="416"/>
+      <rect fill="#ffffff" x="224" y="800" width="576" height="64"/>
+      <!-- audio: microphone capsule with sound waves on both sides -->
+      <rect fill="#ffffff" x="440" y="384" width="144" height="232" rx="72"/>
+      <path fill="#ffffff" d="M 434.9 408.1 A 120 120 0 0 0 434.9 591.9 L 455.4 567.4 A 88 88 0 0 1 455.4 432.6 Z"/>
+      <path fill="#ffffff" d="M 589.1 408.1 A 120 120 0 0 1 589.1 591.9 L 568.6 567.4 A 88 88 0 0 0 568.6 432.6 Z"/>
+      <!-- lock: shackle over the door body, sitting on the house base -->
+      <path fill="#ffffff" d="M 424 720 A 88 88 0 0 1 600 720 L 564 720 A 52 52 0 0 0 460 720 Z"/>
+      <rect fill="#ffffff" x="416" y="720" width="192" height="144" rx="24"/>
+      <!-- cut-outs: microphone slot and keyhole -->
+      <rect fill="#000000" x="484" y="424" width="56" height="116" rx="28"/>
+      <circle fill="#000000" cx="512" cy="776" r="26"/>
+      <rect fill="#000000" x="500" y="788" width="24" height="48" rx="10"/>
+    </mask>
+  </defs>
+  <rect width="1024" height="1024" fill="#0F6B6B"/>
+  <rect width="1024" height="1024" fill="#ffffff" mask="url(#glyph)"/>
+</svg>
