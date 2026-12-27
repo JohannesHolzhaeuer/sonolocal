@@ -144,6 +144,13 @@ jobs:
             foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
               if ($payload -contains $unused) { throw "unused Windows AI payload found: $unused" }
             }
+            # Every image the manifest references must be in the package:
+            # the assets are generated during the build, so a clean publish
+            # (no prior build) once packed an MSIX without them and the
+            # Store rejected it at acceptance validation.
+            foreach ($image in @('Assets\StoreLogo.png', 'Assets\Square44x44Logo.png', 'Assets\Square150x150Logo.png', 'Assets\Square71x71Logo.png', 'Assets\Square310x310Logo.png', 'Assets\Wide310x150Logo.png', 'Assets\SplashScreen.png', 'Assets\BadgeLogo.png', 'Assets\app.ico')) {
+              if ($payload -notcontains ($image -replace '\\', '/')) { throw "manifest image missing from the MSIX: $image" }
+            }
           }
           finally { $archive.Dispose() }
           Write-Output "MSIX validation OK: $($msix[0].Name) ($([math]::Round($msix[0].Length / 1MB, 1)) MiB)"
