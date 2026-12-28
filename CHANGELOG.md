@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.2...v0.23.0) (2026-12-28)
+
+
+### Features
+
+* nicer icon - house with equalizer bars and padlock ([#182](https://github.com/JohannesHolzhaeuer/sonolocal/issues/182)) ([0d00db1](https://github.com/JohannesHolzhaeuer/sonolocal/commit/0d00db15fdfd0a2948fedf254d9e93e764fdf2ec))
+
 ## [0.22.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.1...v0.22.2) (2026-12-28)
 
 
