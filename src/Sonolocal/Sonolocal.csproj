@@ -165,4 +165,27 @@
           Outputs="Assets\Square310x310Logo.scale-400.png;Assets\SplashScreen.scale-400.png;Assets\app.ico">
     <Exec Command="pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)..\..\scripts\Generate-Icons.ps1&quot;" />
   </Target>
+
+  <!-- The PNG assets do not exist at project evaluation on a clean tree
+       (GenerateIcons creates them during the build), so the default
+       Assets\*.png glob misses them and a clean `dotnet publish` - the
+       release workflow's only step - packs an MSIX without the images
+       the manifest references (Partner Center: "image not found").
+       Re-glob them here, after generation, so the MSIX packaging and
+       the output/publish copy see them. When the files already existed
+       at evaluation this target is skipped with GenerateIcons and the
+       globbed items are used as before. -->
+  <Target Name="IncludeGeneratedIconAssets" AfterTargets="GenerateIcons">
+    <ItemGroup>
+      <Content Include="Assets\*.png"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" />
+      <!-- the same evaluation-time miss hits the app.ico Content Update
+           above: on a clean tree it matches nothing, so the icon is
+           neither copied nor packed -->
+      <Content Include="Assets\app.ico"
+               CopyToOutputDirectory="PreserveNewest"
+               CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

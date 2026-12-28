@@ -138,6 +138,14 @@ jobs:
               if ($null -ne $manifest.Package) {
                 $fullTrust = @($manifest.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.Name -eq 'runFullTrust' })
                 if ($fullTrust.Count -ne 1) { throw 'the MSIX must declare the runFullTrust restricted capability' }
+                # Every image the manifest references must be in the package:
+                # the assets are generated during the build, so a clean
+                # publish once packed an MSIX without them and the Store
+                # rejected it at acceptance validation.
+                $payload = @($package.Entries.FullName)
+                foreach ($image in @('Assets\StoreLogo.png', 'Assets\Square44x44Logo.png', 'Assets\Square150x150Logo.png', 'Assets\Square71x71Logo.png', 'Assets\Square310x310Logo.png', 'Assets\Wide310x150Logo.png', 'Assets\SplashScreen.png', 'Assets\BadgeLogo.png', 'Assets\app.ico')) {
+                  if ($payload -notcontains ($image -replace '\\', '/')) { throw "manifest image missing from the MSIX: $image" }
+                }
               }
             }
             finally { $package.Dispose() }
