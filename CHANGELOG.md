@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.1...v0.22.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* use Windows.FullTrustApplication as the packaged entry point ([#180](https://github.com/JohannesHolzhaeuer/sonolocal/issues/180)) ([c9067b9](https://github.com/JohannesHolzhaeuer/sonolocal/commit/c9067b9ee26215bd167e7315be9cc7083c521d99))
+
 ## [0.22.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.0...v0.22.1) (2026-12-28)
 
 
