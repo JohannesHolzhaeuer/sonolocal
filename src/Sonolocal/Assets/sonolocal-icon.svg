@@ -26,8 +26,8 @@
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
       <!-- roof beam: outer band, then the hollow core cut-out -->
-      <path fill="#ffffff" d="M 53.4 355.9 L 453.2 81.6 L 867.5 355.5 L 815.0 434.5 L 453.9 196.4 L 107.5 434.2 Z"/>
-      <path fill="#000000" d="M 62.9 369.4 L 453.2 101.7 L 858.5 369.0 L 824.0 420.9 L 453.9 176.3 L 98.0 420.6 Z"/>
+      <path fill="#ffffff" d="M 53.4 355.9 L 453.2 81.6 L 867.5 355.5 A 47.5 47.5 0 0 1 815.0 434.5 L 453.9 196.4 L 107.5 434.2 A 47.5 47.5 0 0 1 53.4 355.9 Z"/>
+      <path fill="#000000" d="M 62.9 369.4 L 453.2 101.7 L 858.5 369.0 A 31.1 31.1 0 0 1 824.0 420.9 L 453.9 176.3 L 98.0 420.6 A 31.1 31.1 0 0 1 62.9 369.4 Z"/>
       <!-- house body: outer pentagon, then the interior cut-out -->
       <path fill="#ffffff" d="M 131.7 482.7 L 453.5 263.3 L 775.3 482.7 L 775.3 848.5 L 131.7 848.5 Z"/>
       <path fill="#000000" d="M 148.1 491.1 L 453.5 283.1 L 758.8 491.1 L 758.8 832.0 L 148.1 832.0 Z"/>
