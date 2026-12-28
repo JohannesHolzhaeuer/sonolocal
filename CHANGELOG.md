@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.0...v0.22.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* pack generated icon assets on a clean publish ([#178](https://github.com/JohannesHolzhaeuer/sonolocal/issues/178)) ([2f57ec5](https://github.com/JohannesHolzhaeuer/sonolocal/commit/2f57ec56c179a293f0bf09ad16f19fed8208a2a2))
+
 ## [0.22.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.21.3...v0.22.0) (2026-12-27)
 
 
