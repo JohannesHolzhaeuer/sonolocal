@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.23.0...v0.24.0) (2026-12-28)
+
+
+### Features
+
+* loudspeaker in a rounded-corner house silhouette icon ([#184](https://github.com/JohannesHolzhaeuer/sonolocal/issues/184)) ([f64d3b5](https://github.com/JohannesHolzhaeuer/sonolocal/commit/f64d3b580444fab72b28495e93afd5cfc09f1ea0))
+
 ## [0.23.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.22.2...v0.23.0) (2026-12-28)
 
 
