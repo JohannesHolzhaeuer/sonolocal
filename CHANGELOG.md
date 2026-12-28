@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.27.0...v0.28.0) (2026-12-28)
+
+
+### Features
+
+* use approved house template as icon master for all images ([#192](https://github.com/JohannesHolzhaeuer/sonolocal/issues/192)) ([badba92](https://github.com/JohannesHolzhaeuer/sonolocal/commit/badba9271ab95e7e5c3565ed60b67043d2aaf31f))
+
 ## [0.27.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.26.0...v0.27.0) (2026-12-28)
 
 
