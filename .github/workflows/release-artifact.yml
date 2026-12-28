@@ -138,6 +138,11 @@ jobs:
               if ($null -ne $manifest.Package) {
                 $fullTrust = @($manifest.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.Name -eq 'runFullTrust' })
                 if ($fullTrust.Count -ne 1) { throw 'the MSIX must declare the runFullTrust restricted capability' }
+                # An activatable-class EntryPoint makes Windows treat the
+                # package as UWP and Application.Start fails
+                # (RPC_E_WRONG_THREAD).
+                $app = @($manifest.Package.Applications.Application)[0]
+                if ($app.EntryPoint -ne 'Windows.FullTrustApplication') { throw "the MSIX must use the Windows.FullTrustApplication entry point (found: $($app.EntryPoint))" }
                 # Every image the manifest references must be in the package:
                 # the assets are generated during the build, so a clean
                 # publish once packed an MSIX without them and the Store
