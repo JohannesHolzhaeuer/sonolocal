@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.28.0...v0.28.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* round the roof beam end caps in the icon master ([#194](https://github.com/JohannesHolzhaeuer/sonolocal/issues/194)) ([a254683](https://github.com/JohannesHolzhaeuer/sonolocal/commit/a25468392f09f09bf90e2b692a879ee0fa8eee34))
+
 ## [0.28.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.27.0...v0.28.0) (2026-12-28)
 
 
