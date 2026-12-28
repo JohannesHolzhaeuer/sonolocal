@@ -6,8 +6,8 @@ not part of the package); this folder is the source to copy from.
 
 The icon images in `images/` are generated, never committed: the single
 source of truth is the SVG icon master
-`src/Sonolocal/Assets/sonolocal-icon.svg` (a house with equalizer bars
-and a padlock - audio transcribed at home), rasterized by
+`src/Sonolocal/Assets/sonolocal-icon.svg` (a loudspeaker in a house
+with rounded corners - audio transcribed at home), rasterized by
 `scripts/Generate-Icons.ps1`. The `release-artifact` workflow generates
 them at release time and uploads them as the artifact
 `sonolocal-store-images-<tag>`; download that artifact for the submission.

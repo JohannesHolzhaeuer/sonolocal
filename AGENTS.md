@@ -132,7 +132,7 @@ packaging are part of this tree.
 │   └── AtomicWrite.cs               # atomic JSON state writes
 ├── src/Sonolocal/              # WinUI 3 UI (net11.0-windows, MSIX, x64)
 │   ├── Package.appxmanifest         # Identity Version is build-normalized (never hand-edit)
-│   ├── Assets/                      # sonolocal-icon.svg (the icon master: house + equalizer bars + padlock); all PNG/ICO raster assets are generated from it by the GenerateIcons build target and never committed
+│   ├── Assets/                      # sonolocal-icon.svg (the icon master: a loudspeaker in a house with rounded corners); all PNG/ICO raster assets are generated from it by the GenerateIcons build target and never committed
 │   ├── App.xaml(.cs)                # app entry
 │   ├── MainWindow.xaml(.cs)         # hosts the wizard or the workbench (dual mode) + the settings page overlay; the window-procedure hooks (minimum size, mouse Back button on the content's InputSiteWindowClass child)
 │   ├── SpeakerNamesDialog.xaml(.cs) # naming + playback panel (WASAPI endpoint selector, seek, pause/resume)
