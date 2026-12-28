@@ -38,7 +38,7 @@ TEAL_GRADIENT_END = (7, 55, 55)  # darker shade of the brand colour
 WHITE = (255, 255, 255)
 VIEWBOX = 1024
 # the glyph's bounding box in viewBox coordinates (roof peak to base)
-GLYPH_BBOX = (128, 112, 896, 864)
+GLYPH_BBOX = (112, 120, 912, 864)
 SCALES = [(100, "1"), (125, "1.25"), (150, "1.5"), (200, "2"), (250, "2.5"), (300, "3"), (400, "4")]
 TARGET_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256]
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
