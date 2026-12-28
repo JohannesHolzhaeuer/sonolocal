@@ -2,15 +2,15 @@
 <!--
   Sonolocal app icon - the single source of truth for every raster image.
 
-  Motif: a house (thick roof chevron, walls, base) containing three
-  equalizer bars (audio) above a padlock as the door (locked, local,
-  nothing leaves the machine) - audio transcribed at home. White glyph
-  on the brand teal #0F6B6B, the BackgroundColor of Package.appxmanifest.
+  Motif: a loudspeaker (speaker cone with sound waves) and a door cut
+  out of a solid house silhouette with rounded outer corners, a pitched
+  roof and a chimney - audio transcribed at home. White glyph on the
+  brand teal #0F6B6B, the BackgroundColor of Package.appxmanifest.
 
   Only filled shapes are used (no strokes, no gradients) so the icon stays
   legible at 16 px and rasterizes identically everywhere. The glyph is a
   mask: white shapes are the glyph, black shapes are cut-outs (the
-  keyhole). The mask is drawn over the teal plate below;
+  loudspeaker and the door). The mask is drawn over the teal plate below;
   scripts/Generate-Icons.py reads the same mask to produce the plated,
   unplated (white on transparent) and light-unplated (teal on
   transparent) variants.
@@ -21,24 +21,22 @@
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <title>Sonolocal - audio transcribed at home</title>
-  <desc>A house containing equalizer bars, with a padlock as the door.</desc>
+  <desc>A loudspeaker and a door cut out of a house with rounded corners.</desc>
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-      <!-- house: thick roof chevron, side walls, base -->
-      <path fill="#ffffff" d="M 112 408 L 512 120 L 912 408 L 800 408 L 512 232 L 224 408 Z"/>
-      <rect fill="#ffffff" x="224" y="384" width="104" height="432"/>
-      <rect fill="#ffffff" x="696" y="384" width="104" height="432"/>
-      <rect fill="#ffffff" x="224" y="800" width="576" height="64"/>
-      <!-- audio: equalizer bars -->
-      <rect fill="#ffffff" x="368" y="390" width="64" height="180" rx="32"/>
-      <rect fill="#ffffff" x="480" y="330" width="64" height="300" rx="32"/>
-      <rect fill="#ffffff" x="592" y="390" width="64" height="180" rx="32"/>
-      <!-- lock: shackle + body on the house base -->
-      <path fill="#ffffff" d="M 448 720 A 64 64 0 0 1 576 720 L 552 720 A 40 40 0 0 0 472 720 Z"/>
-      <rect fill="#ffffff" x="424" y="720" width="176" height="144" rx="28"/>
-      <!-- cut-out: keyhole -->
-      <circle fill="#000000" cx="512" cy="788" r="24"/>
-      <rect fill="#000000" x="504" y="800" width="16" height="36" rx="8"/>
+      <!-- house silhouette with rounded outer corners: pitched roof,
+           chimney, body -->
+      <path fill="#ffffff" d="M 160 408 Q 112 408 161 373 L 440 172 Q 512 120 584 172 L 863 373 Q 912 408 864 408 L 224 408 Z"/>
+      <rect fill="#ffffff" x="688" y="176" width="88" height="200" rx="24"/>
+      <rect fill="#ffffff" x="224" y="408" width="576" height="456" rx="40"/>
+      <!-- loudspeaker handle (white, painted before the cone cut-out) -->
+      <rect fill="#ffffff" x="312" y="496" width="56" height="88" rx="16"/>
+      <!-- cut-outs: loudspeaker (cone + three sound waves) and door -->
+      <path fill="#000000" d="M 360 460 L 460 420 L 460 660 L 360 620 Z"/>
+      <path fill="#000000" d="M 541 485 A 90 90 0 0 1 541 595 L 527 584 A 72 72 0 0 0 527 496 Z"/>
+      <path fill="#000000" d="M 580 454 A 140 140 0 0 1 580 626 L 566 615 A 122 122 0 0 0 566 465 Z"/>
+      <path fill="#000000" d="M 620 423 A 190 190 0 0 1 620 657 L 606 646 A 172 172 0 0 0 606 434 Z"/>
+      <rect fill="#000000" x="464" y="700" width="96" height="164" rx="32"/>
     </mask>
   </defs>
   <rect width="1024" height="1024" fill="#0F6B6B"/>
