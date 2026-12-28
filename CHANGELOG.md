@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.24.0...v0.25.0) (2026-12-28)
+
+
+### Features
+
+* rounder outer corners on the house icon ([#186](https://github.com/JohannesHolzhaeuer/sonolocal/issues/186)) ([ccb3259](https://github.com/JohannesHolzhaeuer/sonolocal/commit/ccb3259a179233ef9ef1800b8040ee273410c63f))
+
 ## [0.24.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.23.0...v0.24.0) (2026-12-28)
 
 
