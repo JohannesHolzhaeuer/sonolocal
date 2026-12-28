@@ -2,17 +2,15 @@
 <!--
   Sonolocal app icon - the single source of truth for every raster image.
 
-  Motif: the PremiumSVG "Free SVG House" silhouette (pitched roof band,
-  gable body, chimney, door - all edges sharp, unchanged) with a
-  loudspeaker (cone with three sound waves, as in the Wikipedia
-  loudspeaker pictograph) cut into the body - audio transcribed at
-  home. White glyph on the brand teal #0F6B6B, the BackgroundColor of
-  Package.appxmanifest.
+  Motif: a house outline (pitched roof, chimney, rectangular body, as
+  in the supplied outline drawing) with a loudspeaker (cone with three
+  sound waves) inside - audio transcribed at home. White glyph on the
+  brand teal #0F6B6B, the BackgroundColor of Package.appxmanifest.
 
   Only filled shapes are used (no strokes, no gradients) so the icon stays
   legible at 16 px and rasterizes identically everywhere. The glyph is a
   mask: white shapes are the glyph, black shapes are cut-outs (the
-  loudspeaker and the door). The mask is drawn over the teal plate below;
+  house interior). The mask is drawn over the teal plate below;
   scripts/Generate-Icons.py reads the same mask to produce the plated,
   unplated (white on transparent) and light-unplated (teal on
   transparent) variants.
@@ -23,19 +21,17 @@
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <title>Sonolocal - audio transcribed at home</title>
-  <desc>A loudspeaker cut into a house with a pitched roof, chimney and door.</desc>
+  <desc>A loudspeaker inside a house outline.</desc>
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-      <!-- house silhouette, edges sharp: roof band, chimney, gable body -->
-      <path fill="#ffffff" d="M 112 432 L 512 128 L 912 432 L 800 432 L 512 200 L 224 432 Z"/>
-      <rect fill="#ffffff" x="200" y="168" width="88" height="232"/>
-      <path fill="#ffffff" d="M 224 864 L 224 512 L 512 368 L 800 512 L 800 864 Z"/>
-      <!-- cut-outs: loudspeaker (cone + three sound waves) and door -->
-      <path fill="#000000" d="M 360 460 L 460 420 L 460 660 L 360 620 Z"/>
-      <path fill="#000000" d="M 541 485 A 90 90 0 0 1 541 595 L 527 584 A 72 72 0 0 0 527 496 Z"/>
-      <path fill="#000000" d="M 580 454 A 140 140 0 0 1 580 626 L 566 615 A 122 122 0 0 0 566 465 Z"/>
-      <path fill="#000000" d="M 620 423 A 190 190 0 0 1 620 657 L 606 646 A 172 172 0 0 0 606 434 Z"/>
-      <rect fill="#000000" x="464" y="688" width="96" height="176"/>
+      <!-- house outline: outer shape, then the interior cut-out -->
+      <path fill="#ffffff" d="M 189 516 Q 103 516 174 488 L 482 180 Q 511 138 540 180 L 666 310 L 666 204 L 793 204 L 793 426 L 846 488 Q 919 516 834 516 L 790 516 L 790 821 Q 790 865 746 865 L 277 865 Q 233 865 233 821 L 233 516 Z"/>
+      <path fill="#000000" d="M 255 472 L 484 243 Q 509 193 534 243 L 697 406 L 697 248 L 749 248 L 749 396 L 833 472 L 746 472 L 746 821 L 277 821 L 277 472 Z"/>
+      <!-- loudspeaker inside: cone + three sound waves -->
+      <path fill="#ffffff" d="M 360 560 L 460 520 L 460 760 L 360 720 Z"/>
+      <path fill="#ffffff" d="M 541 585 A 90 90 0 0 1 541 695 L 527 684 A 72 72 0 0 0 527 596 Z"/>
+      <path fill="#ffffff" d="M 580 554 A 140 140 0 0 1 580 726 L 566 715 A 122 122 0 0 0 566 565 Z"/>
+      <path fill="#ffffff" d="M 620 523 A 190 190 0 0 1 620 757 L 606 746 A 172 172 0 0 0 606 534 Z"/>
     </mask>
   </defs>
   <rect width="1024" height="1024" fill="#0F6B6B"/>
