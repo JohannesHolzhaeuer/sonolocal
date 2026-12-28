@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.25.0...v0.26.0) (2026-12-28)
+
+
+### Features
+
+* loudspeaker cut into the PremiumSVG house silhouette ([#188](https://github.com/JohannesHolzhaeuer/sonolocal/issues/188)) ([7d0551f](https://github.com/JohannesHolzhaeuer/sonolocal/commit/7d0551f16dbc8a09b53463d28ee5e35ed3f58116))
+
 ## [0.25.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.24.0...v0.25.0) (2026-12-28)
 
 
