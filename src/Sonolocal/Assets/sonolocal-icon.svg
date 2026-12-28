@@ -26,9 +26,9 @@
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
       <!-- house silhouette with rounded outer corners: pitched roof,
            chimney, body -->
-      <path fill="#ffffff" d="M 160 408 Q 112 408 161 373 L 440 172 Q 512 120 584 172 L 863 373 Q 912 408 864 408 L 224 408 Z"/>
-      <rect fill="#ffffff" x="688" y="176" width="88" height="200" rx="24"/>
-      <rect fill="#ffffff" x="224" y="408" width="576" height="456" rx="40"/>
+      <path fill="#ffffff" d="M 192 408 Q 112 408 177 361 L 414 190 Q 512 120 610 190 L 847 361 Q 912 408 832 408 L 224 408 Z"/>
+      <rect fill="#ffffff" x="688" y="176" width="88" height="200" rx="32"/>
+      <rect fill="#ffffff" x="224" y="408" width="576" height="456" rx="56"/>
       <!-- loudspeaker handle (white, painted before the cone cut-out) -->
       <rect fill="#ffffff" x="312" y="496" width="56" height="88" rx="16"/>
       <!-- cut-outs: loudspeaker (cone + three sound waves) and door -->
