@@ -2,18 +2,19 @@
 <!--
   Sonolocal app icon - the single source of truth for every raster image.
 
-  Motif: a house outline (pitched roof, chimney, rectangular body, as
-  in the supplied outline drawing) with a loudspeaker (cone with three
-  sound waves) inside - audio transcribed at home. White glyph on the
-  brand teal #0F6B6B, the BackgroundColor of Package.appxmanifest.
+  Motif: the approved house template (haus-lautsprecher.svg, 280x280,
+  scaled to 1024): a hollow roof beam (outer band, inner cut-out), a
+  house body outline and a loudspeaker (cone with three sound waves)
+  inside - audio transcribed at home. White glyph on the brand teal
+  #0F6B6B, the BackgroundColor of Package.appxmanifest.
 
   Only filled shapes are used (no strokes, no gradients) so the icon stays
   legible at 16 px and rasterizes identically everywhere. The glyph is a
-  mask: white shapes are the glyph, black shapes are cut-outs (the
-  house interior). The mask is drawn over the teal plate below;
-  scripts/Generate-Icons.py reads the same mask to produce the plated,
-  unplated (white on transparent) and light-unplated (teal on
-  transparent) variants.
+  mask: white shapes are the glyph, black shapes are cut-outs (the roof
+  beam's hollow core and the house interior). The mask is drawn over the
+  teal plate below; scripts/Generate-Icons.py reads the same mask to
+  produce the plated, unplated (white on transparent) and light-unplated
+  (teal on transparent) variants.
 
   Raster files are generated, never committed: the GenerateIcons MSBuild
   target runs the generator before every build, and the release workflow
@@ -21,17 +22,20 @@
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <title>Sonolocal - audio transcribed at home</title>
-  <desc>A loudspeaker inside a house outline.</desc>
+  <desc>A loudspeaker inside a house with a hollow roof beam.</desc>
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
-      <!-- house outline: outer shape, then the interior cut-out -->
-      <path fill="#ffffff" d="M 189 516 Q 103 516 174 488 L 482 180 Q 511 138 540 180 L 666 310 L 666 204 L 793 204 L 793 426 L 846 488 Q 919 516 834 516 L 790 516 L 790 821 Q 790 865 746 865 L 277 865 Q 233 865 233 821 L 233 516 Z"/>
-      <path fill="#000000" d="M 255 472 L 484 243 Q 509 193 534 243 L 697 406 L 697 248 L 749 248 L 749 396 L 833 472 L 746 472 L 746 821 L 277 821 L 277 472 Z"/>
+      <!-- roof beam: outer band, then the hollow core cut-out -->
+      <path fill="#ffffff" d="M 53.4 355.9 L 453.2 81.6 L 867.5 355.5 L 815.0 434.5 L 453.9 196.4 L 107.5 434.2 Z"/>
+      <path fill="#000000" d="M 62.9 369.4 L 453.2 101.7 L 858.5 369.0 L 824.0 420.9 L 453.9 176.3 L 98.0 420.6 Z"/>
+      <!-- house body: outer pentagon, then the interior cut-out -->
+      <path fill="#ffffff" d="M 131.7 482.7 L 453.5 263.3 L 775.3 482.7 L 775.3 848.5 L 131.7 848.5 Z"/>
+      <path fill="#000000" d="M 148.1 491.1 L 453.5 283.1 L 758.8 491.1 L 758.8 832.0 L 148.1 832.0 Z"/>
       <!-- loudspeaker inside: cone + three sound waves -->
-      <path fill="#ffffff" d="M 360 560 L 460 520 L 460 760 L 360 720 Z"/>
-      <path fill="#ffffff" d="M 541 585 A 90 90 0 0 1 541 695 L 527 684 A 72 72 0 0 0 527 596 Z"/>
-      <path fill="#ffffff" d="M 580 554 A 140 140 0 0 1 580 726 L 566 715 A 122 122 0 0 0 566 565 Z"/>
-      <path fill="#ffffff" d="M 620 523 A 190 190 0 0 1 620 757 L 606 746 A 172 172 0 0 0 606 534 Z"/>
+      <path fill="#ffffff" d="M 256.0 533.9 L 457.1 479.1 L 457.1 735.1 L 256.0 680.2 Z"/>
+      <path fill="#ffffff" d="M 509.0 545.4 A 80.5 80.5 0 0 1 509.0 669.0 L 495.9 653.1 A 60.3 60.3 0 0 0 495.9 561.0 Z"/>
+      <path fill="#ffffff" d="M 546.8 500.7 A 139.0 139.0 0 0 1 546.8 713.6 L 533.6 698.2 A 118.9 118.9 0 0 0 533.6 516.0 Z"/>
+      <path fill="#ffffff" d="M 584.0 455.8 A 197.5 197.5 0 0 1 584.0 758.5 L 571.2 743.1 A 177.4 177.4 0 0 0 571.2 471.1 Z"/>
     </mask>
   </defs>
   <rect width="1024" height="1024" fill="#0F6B6B"/>
