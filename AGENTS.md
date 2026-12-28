@@ -358,11 +358,15 @@ Test-suite conventions (keep them when adding tests):
   `Application.Start` fails with `RPC_E_WRONG_THREAD` (0x8001010E) and the
   packaged app exits immediately (the self-contained unpackaged build
   defaults it off and starts fine, so only a packaged launch reproduces it).
-* **The manifest must declare `runFullTrust`** (`rescap:Capability` in
-  `Package.appxmanifest`): without it the packaged app is sandboxed and
-  `Application.Start` fails with the same `RPC_E_WRONG_THREAD`
-  (0x8001010E) - the Store build 0.21.3 still crashed after the
-  Deployment Manager fix above, with the apartment already STA at module
-  load. CI and the release workflow validate the packaged manifest for
-  the capability. The unpackaged build needs no package identity, so only
-  a packaged launch reproduces either failure.
+* **The manifest's `Application` must use
+  `EntryPoint="Windows.FullTrustApplication"`** (with
+  `uap10:TrustLevel="mediumIL"` / `RuntimeBehavior="packagedClassicApp"`
+  and the `runFullTrust` `rescap:Capability`): an activatable-class
+  entry point such as `Sonolocal.App.App` makes Windows treat the
+  package as a UWP app, and `Application.Start` fails with
+  `RPC_E_WRONG_THREAD` (0x8001010E) before the first window - the
+  Store builds 0.21.3-0.22.1 all crashed this way, with `runFullTrust`
+  already present and the apartment STA at module load. CI and the
+  release workflow validate the packaged manifest for both. The
+  unpackaged build needs no package identity, so only a packaged
+  launch reproduces the failure.

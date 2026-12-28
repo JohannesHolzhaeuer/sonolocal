@@ -140,6 +140,10 @@ jobs:
             # (RPC_E_WRONG_THREAD); the unpackaged build never notices.
             $fullTrust = @($manifest.Package.Capabilities.ChildNodes | Where-Object { $_.LocalName -eq 'Capability' -and $_.Name -eq 'runFullTrust' })
             if ($fullTrust.Count -ne 1) { throw 'the MSIX must declare the runFullTrust restricted capability' }
+            # An activatable-class EntryPoint makes Windows treat the package
+            # as UWP and Application.Start fails (RPC_E_WRONG_THREAD).
+            $app = @($manifest.Package.Applications.Application)[0]
+            if ($app.EntryPoint -ne 'Windows.FullTrustApplication') { throw "the MSIX must use the Windows.FullTrustApplication entry point (found: $($app.EntryPoint))" }
             $payload = @($archive.Entries.FullName)
             foreach ($unused in @('onnxruntime.dll', 'DirectML.dll')) {
               if ($payload -contains $unused) { throw "unused Windows AI payload found: $unused" }
