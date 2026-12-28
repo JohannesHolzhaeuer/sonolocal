@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.26.0...v0.27.0) (2026-12-28)
+
+
+### Features
+
+* redraw icon as house outline with loudspeaker from supplied drawing ([#190](https://github.com/JohannesHolzhaeuer/sonolocal/issues/190)) ([e4da12f](https://github.com/JohannesHolzhaeuer/sonolocal/commit/e4da12f7c03cff938a8c30db7a73a461066d1b30))
+
 ## [0.26.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.25.0...v0.26.0) (2026-12-28)
 
 
