@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.28.1...v0.28.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* center the icon glyph in the viewBox ([#196](https://github.com/JohannesHolzhaeuer/sonolocal/issues/196)) ([5570a9d](https://github.com/JohannesHolzhaeuer/sonolocal/commit/5570a9d7f99f5cc9ab17d61d5d600a6c0cc01057))
+
 ## [0.28.1](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.28.0...v0.28.1) (2026-12-28)
 
 
