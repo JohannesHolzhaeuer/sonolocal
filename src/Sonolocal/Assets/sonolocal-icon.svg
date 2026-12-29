@@ -5,8 +5,10 @@
   Motif: the approved house template (haus-lautsprecher.svg, 280x280,
   scaled to 1024): a hollow roof beam (outer band, inner cut-out), a
   house body outline and a loudspeaker (cone with three sound waves)
-  inside - audio transcribed at home. The glyph is centred in the
-  viewBox (bbox 92..932 x 129..896). White glyph on the brand teal
+  inside - audio transcribed at home. The outlines are drawn thick
+  (roof rims 9, body 10, waves 10 in template units) so the icon stays
+  legible in the taskbar. The glyph is centred in the viewBox
+  (bbox 77..947 x 118..907). White glyph on the brand teal
   #0F6B6B, the BackgroundColor of Package.appxmanifest.
 
   Only filled shapes are used (no strokes, no gradients) so the icon stays
@@ -27,16 +29,16 @@
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
       <!-- roof beam: outer band, then the hollow core cut-out -->
-      <path fill="#ffffff" d="M 104.4 402.9 L 504.2 128.6 L 918.5 402.5 A 47.5 47.5 0 0 1 866.0 481.5 L 504.9 243.4 L 158.5 481.2 A 47.5 47.5 0 0 1 104.4 402.9 Z"/>
-      <path fill="#000000" d="M 113.9 416.4 L 504.2 148.7 L 909.5 416.0 A 31.1 31.1 0 0 1 875.0 467.9 L 504.9 223.3 L 149.0 467.6 A 31.1 31.1 0 0 1 113.9 416.4 Z"/>
+      <path fill="#ffffff" d="M 94.2 398.9 L 503.8 117.6 L 928.3 398.1 A 65.8 65.8 0 0 1 856.0 507.8 L 505.3 276.0 L 168.8 507.1 A 65.8 65.8 0 0 1 94.2 398.9 Z"/>
+      <path fill="#000000" d="M 112.8 425.9 L 504.2 157.1 L 910.4 425.6 A 32.9 32.9 0 0 1 873.9 480.5 L 504.9 236.9 L 150.1 480.0 A 32.9 32.9 0 0 1 112.8 425.9 Z"/>
       <!-- house body: outer pentagon, then the interior cut-out -->
-      <path fill="#ffffff" d="M 182.7 529.7 L 504.5 310.3 L 826.3 529.7 L 826.3 895.5 L 182.7 895.5 Z"/>
-      <path fill="#000000" d="M 199.1 538.1 L 504.5 330.1 L 809.8 538.1 L 809.8 879.0 L 199.1 879.0 Z"/>
+      <path fill="#ffffff" d="M 182.7 540.7 L 504.5 321.3 L 826.3 540.7 L 826.3 906.5 L 182.7 906.5 Z"/>
+      <path fill="#000000" d="M 219.2 560.2 L 504.5 365.6 L 789.7 560.2 L 789.7 870.0 L 219.2 870.0 Z"/>
       <!-- loudspeaker inside: cone + three sound waves -->
-      <path fill="#ffffff" d="M 307.0 580.9 L 508.1 526.1 L 508.1 782.1 L 307.0 727.2 Z"/>
-      <path fill="#ffffff" d="M 560.0 592.4 A 80.5 80.5 0 0 1 560.0 716.0 L 546.9 700.1 A 60.3 60.3 0 0 0 546.9 608.0 Z"/>
-      <path fill="#ffffff" d="M 597.8 547.7 A 139.0 139.0 0 0 1 597.8 760.6 L 584.6 745.2 A 118.9 118.9 0 0 0 584.6 563.0 Z"/>
-      <path fill="#ffffff" d="M 635.0 502.8 A 197.5 197.5 0 0 1 635.0 805.5 L 622.2 790.1 A 177.4 177.4 0 0 0 622.2 518.1 Z"/>
+      <path fill="#ffffff" d="M 307.0 591.9 L 508.1 537.1 L 508.1 793.1 L 307.0 738.2 Z"/>
+      <path fill="#ffffff" d="M 559.8 603.4 A 80.5 80.5 0 0 1 559.8 727.0 L 536.4 699.0 A 43.9 43.9 0 0 0 536.4 631.5 Z"/>
+      <path fill="#ffffff" d="M 597.5 558.7 A 139.0 139.0 0 0 1 597.5 771.6 L 574.0 744.0 A 102.4 102.4 0 0 0 574.0 586.9 Z"/>
+      <path fill="#ffffff" d="M 635.0 513.8 A 197.5 197.5 0 0 1 635.0 816.5 L 611.7 788.3 A 161.0 161.0 0 0 0 611.7 542.0 Z"/>
     </mask>
   </defs>
   <rect width="1024" height="1024" fill="#0F6B6B"/>
