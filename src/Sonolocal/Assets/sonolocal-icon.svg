@@ -5,7 +5,8 @@
   Motif: the approved house template (haus-lautsprecher.svg, 280x280,
   scaled to 1024): a hollow roof beam (outer band, inner cut-out), a
   house body outline and a loudspeaker (cone with three sound waves)
-  inside - audio transcribed at home. White glyph on the brand teal
+  inside - audio transcribed at home. The glyph is centred in the
+  viewBox (bbox 92..932 x 129..896). White glyph on the brand teal
   #0F6B6B, the BackgroundColor of Package.appxmanifest.
 
   Only filled shapes are used (no strokes, no gradients) so the icon stays
@@ -26,16 +27,16 @@
   <defs>
     <mask id="glyph" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
       <!-- roof beam: outer band, then the hollow core cut-out -->
-      <path fill="#ffffff" d="M 53.4 355.9 L 453.2 81.6 L 867.5 355.5 A 47.5 47.5 0 0 1 815.0 434.5 L 453.9 196.4 L 107.5 434.2 A 47.5 47.5 0 0 1 53.4 355.9 Z"/>
-      <path fill="#000000" d="M 62.9 369.4 L 453.2 101.7 L 858.5 369.0 A 31.1 31.1 0 0 1 824.0 420.9 L 453.9 176.3 L 98.0 420.6 A 31.1 31.1 0 0 1 62.9 369.4 Z"/>
+      <path fill="#ffffff" d="M 104.4 402.9 L 504.2 128.6 L 918.5 402.5 A 47.5 47.5 0 0 1 866.0 481.5 L 504.9 243.4 L 158.5 481.2 A 47.5 47.5 0 0 1 104.4 402.9 Z"/>
+      <path fill="#000000" d="M 113.9 416.4 L 504.2 148.7 L 909.5 416.0 A 31.1 31.1 0 0 1 875.0 467.9 L 504.9 223.3 L 149.0 467.6 A 31.1 31.1 0 0 1 113.9 416.4 Z"/>
       <!-- house body: outer pentagon, then the interior cut-out -->
-      <path fill="#ffffff" d="M 131.7 482.7 L 453.5 263.3 L 775.3 482.7 L 775.3 848.5 L 131.7 848.5 Z"/>
-      <path fill="#000000" d="M 148.1 491.1 L 453.5 283.1 L 758.8 491.1 L 758.8 832.0 L 148.1 832.0 Z"/>
+      <path fill="#ffffff" d="M 182.7 529.7 L 504.5 310.3 L 826.3 529.7 L 826.3 895.5 L 182.7 895.5 Z"/>
+      <path fill="#000000" d="M 199.1 538.1 L 504.5 330.1 L 809.8 538.1 L 809.8 879.0 L 199.1 879.0 Z"/>
       <!-- loudspeaker inside: cone + three sound waves -->
-      <path fill="#ffffff" d="M 256.0 533.9 L 457.1 479.1 L 457.1 735.1 L 256.0 680.2 Z"/>
-      <path fill="#ffffff" d="M 509.0 545.4 A 80.5 80.5 0 0 1 509.0 669.0 L 495.9 653.1 A 60.3 60.3 0 0 0 495.9 561.0 Z"/>
-      <path fill="#ffffff" d="M 546.8 500.7 A 139.0 139.0 0 0 1 546.8 713.6 L 533.6 698.2 A 118.9 118.9 0 0 0 533.6 516.0 Z"/>
-      <path fill="#ffffff" d="M 584.0 455.8 A 197.5 197.5 0 0 1 584.0 758.5 L 571.2 743.1 A 177.4 177.4 0 0 0 571.2 471.1 Z"/>
+      <path fill="#ffffff" d="M 307.0 580.9 L 508.1 526.1 L 508.1 782.1 L 307.0 727.2 Z"/>
+      <path fill="#ffffff" d="M 560.0 592.4 A 80.5 80.5 0 0 1 560.0 716.0 L 546.9 700.1 A 60.3 60.3 0 0 0 546.9 608.0 Z"/>
+      <path fill="#ffffff" d="M 597.8 547.7 A 139.0 139.0 0 0 1 597.8 760.6 L 584.6 745.2 A 118.9 118.9 0 0 0 584.6 563.0 Z"/>
+      <path fill="#ffffff" d="M 635.0 502.8 A 197.5 197.5 0 0 1 635.0 805.5 L 622.2 790.1 A 177.4 177.4 0 0 0 622.2 518.1 Z"/>
     </mask>
   </defs>
   <rect width="1024" height="1024" fill="#0F6B6B"/>
