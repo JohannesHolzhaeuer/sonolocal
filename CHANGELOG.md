@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.29.0](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.28.2...v0.29.0) (2026-12-29)
+
+
+### Features
+
+* thicken icon outlines for taskbar legibility ([#199](https://github.com/JohannesHolzhaeuer/sonolocal/issues/199)) ([7167e80](https://github.com/JohannesHolzhaeuer/sonolocal/commit/7167e80085aaa68799808023bd80a5395033bbc7))
+
+
+### CI / Build
+
+* **deps:** bump codecov/codecov-action from 7.1.1 to 7.2.0 ([#177](https://github.com/JohannesHolzhaeuer/sonolocal/issues/177)) ([c3849ea](https://github.com/JohannesHolzhaeuer/sonolocal/commit/c3849ea70c92dd9d2ce1330f44701767cae2eee1))
+
 ## [0.28.2](https://github.com/JohannesHolzhaeuer/sonolocal/compare/v0.28.1...v0.28.2) (2026-12-29)
 
 
